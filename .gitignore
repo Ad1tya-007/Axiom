@@ -81,3 +81,7 @@ backend/tmp/
 # OS and key material.
 .DS_Store
 *.pem
+
+# Dont commit the following files
+FRONTEND_INSTRUCTIONS.md
+INSTRUCTIONS.md
