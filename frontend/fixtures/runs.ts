@@ -1,0 +1,91 @@
+import type { Run } from "@/lib/types";
+
+export const fixtureRuns: Run[] = [
+  {
+    id: "run_2b80d4",
+    question:
+      "Which open-weight models released in 2026 match proprietary systems on multi-hop questions that require citing a specific passage?",
+    status: "running",
+    sourceCount: 7,
+    startedAt: null,
+    updatedAt: "2026-12-06T10:19:00.000Z",
+    completedAt: null,
+    durationMs: null,
+    liveElapsedMs: 8 * 60 * 1000 + 24 * 1000,
+    phase: "Research",
+    config: { depth: "deep", sources: "mixed", budget: "standard" },
+    hasReport: false,
+  },
+  {
+    id: "run_61af07",
+    question:
+      "What changed in PostgreSQL crash recovery between versions 16 and 18, and which vendor-blog claims are not supported by the source notes?",
+    status: "awaiting_review",
+    sourceCount: 11,
+    startedAt: "2026-12-06T04:22:00.000Z",
+    updatedAt: "2026-12-06T05:34:00.000Z",
+    completedAt: null,
+    durationMs: 11 * 60 * 1000 + 5 * 1000,
+    phase: "Awaiting approval",
+    config: { depth: "standard", sources: "primary", budget: "standard" },
+    hasReport: false,
+  },
+  {
+    id: "run_e31c58",
+    question:
+      "Can a single-node SQLite deployment replace PostgreSQL for checkpointed agent runs above fifty concurrent writers?",
+    status: "failed",
+    sourceCount: 4,
+    startedAt: "2026-12-05T16:02:00.000Z",
+    updatedAt: "2026-12-05T16:40:00.000Z",
+    completedAt: "2026-12-05T16:40:00.000Z",
+    durationMs: 4 * 60 * 1000 + 18 * 1000,
+    phase: "Failed",
+    errorSummary:
+      "Tool budget exhausted after repeated fetch timeouts against three primary sources. The run stopped with partial evidence and no synthesis.",
+    config: { depth: "deep", sources: "primary", budget: "tight" },
+    hasReport: false,
+  },
+  {
+    id: "run_9c4e1a",
+    question:
+      "How have research-evaluation suites measured citation faithfulness since 2023, and where do the published metrics disagree?",
+    status: "completed",
+    sourceCount: 18,
+    startedAt: "2026-12-05T13:41:00.000Z",
+    updatedAt: "2026-12-05T13:48:00.000Z",
+    completedAt: "2026-12-05T13:48:00.000Z",
+    durationMs: 6 * 60 * 1000 + 42 * 1000,
+    phase: "Completed",
+    config: { depth: "deep", sources: "primary", budget: "standard" },
+    hasReport: true,
+  },
+  {
+    id: "run_a77d12",
+    question:
+      "How do scientific publishers assign persistent identifiers to retractions, and how complete is the public Crossref record through 2026?",
+    status: "paused",
+    sourceCount: 6,
+    startedAt: "2026-12-04T08:05:00.000Z",
+    updatedAt: "2026-12-04T08:20:00.000Z",
+    completedAt: null,
+    durationMs: 9 * 60 * 1000 + 40 * 1000,
+    phase: "Paused",
+    config: { depth: "standard", sources: "mixed", budget: "standard" },
+    hasReport: false,
+  },
+  {
+    id: "run_c0b3e6",
+    question:
+      "How large are typical revisions to national GDP flash estimates, and which statistical offices publish the full revision path?",
+    status: "completed",
+    sourceCount: 9,
+    startedAt: "2026-11-28T05:51:00.000Z",
+    updatedAt: "2026-11-28T06:05:00.000Z",
+    completedAt: "2026-11-28T06:05:00.000Z",
+    durationMs: 8 * 60 * 1000 + 3 * 1000,
+    phase: "Completed",
+    config: { depth: "survey", sources: "primary", budget: "tight" },
+    hasReport: true,
+  },
+];

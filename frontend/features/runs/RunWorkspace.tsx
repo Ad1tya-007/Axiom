@@ -1,0 +1,257 @@
+"use client";
+
+import { useState, useSyncExternalStore } from "react";
+import dynamic from "next/dynamic";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Resizable, ResizableHandle, ResizablePanel } from "@ui-sdk/react/resizable";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
+import { Drawer, DrawerBackdrop, DrawerContent, DrawerTitle } from "@ui-sdk/react/drawer";
+import { DropdownMenu } from "@/components/ui/DropdownMenu";
+import { ErrorState } from "@/components/ui/ErrorState";
+import { LiveDuration, LiveStarted } from "@/components/ui/LiveDuration";
+import { LoadingSkeleton } from "@/components/ui/LoadingSkeleton";
+import { StatusBadge } from "@/components/ui/StatusBadge";
+import { ActivityTimeline } from "@/features/graph/ActivityTimeline";
+import { ApprovalPanel } from "@/features/graph/ApprovalPanel";
+import { NodeInspector } from "@/features/graph/NodeInspector";
+import { formatConfig, formatDuration, formatTimestamp } from "@/lib/formatters";
+import type { GraphNode, RunStatus } from "@/lib/types";
+import { useWorkspace } from "@/lib/workspace";
+
+const GraphCanvas = dynamic(
+  () => import("@/features/graph/GraphCanvas").then((mod) => mod.GraphCanvas),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="graph-frame">
+        <LoadingSkeleton label="Loading graph" />
+      </div>
+    ),
+  },
+);
+
+function subscribeWide(onChange: () => void) {
+  const media = window.matchMedia("(min-width: 1280px)");
+  media.addEventListener("change", onChange);
+  return () => media.removeEventListener("change", onChange);
+}
+
+function preferredNode(nodes: GraphNode[]) {
+  return (
+    nodes.find((node) => node.state === "running") ??
+    nodes.find((node) => node.state === "waiting_approval") ??
+    nodes.find((node) => node.state === "failed") ??
+    nodes.find((node) => node.state === "retry") ??
+    nodes[0]
+  )?.id ?? null;
+}
+
+export function RunWorkspace({ runId }: { runId: string }) {
+  const router = useRouter();
+  const workspace = useWorkspace();
+  const run = workspace.getRun(runId);
+  const graph = workspace.getGraph(runId);
+  const events = workspace.getActivity(runId);
+  const [picked, setPicked] = useState<{ runId: string; id: string | null } | null>(null);
+  const [inspectOpen, setInspectOpen] = useState(false);
+  const wide = useSyncExternalStore(
+    subscribeWide,
+    () => window.matchMedia("(min-width: 1280px)").matches,
+    () => true,
+  );
+  const selectedId = picked?.runId === runId ? picked.id : graph ? preferredNode(graph.nodes) : null;
+
+  if (!run || !graph) {
+    return (
+      <div className="page">
+        <ErrorState
+          title="Run not in the sample"
+          body={`No fixture or local preview uses the id “${runId}”.`}
+          action={
+            <Link className="btn" href="/runs">
+              Back to runs
+            </Link>
+          }
+        />
+      </div>
+    );
+  }
+
+  const selected = graph.nodes.find((node) => node.id === selectedId) ?? null;
+  const approval = workspace.approvalFor(run.id);
+  const canPause = run.status === "running";
+  const canResume = run.status === "paused";
+  const canCancel = run.status === "running" || run.status === "paused" || run.status === "awaiting_review" || run.status === "queued";
+
+  function select(id: string | null) {
+    setPicked({ runId, id });
+    if (!wide && id) setInspectOpen(true);
+  }
+
+  function control(status: RunStatus, note: string) {
+    workspace.previewControl(run!.id, status, note);
+  }
+
+  const graphPane = <GraphCanvas graph={graph} selectedId={selectedId} onSelect={select} />;
+  const activity = <ActivityTimeline events={events} />;
+  const inspector = <NodeInspector node={selected} />;
+
+  return (
+    <div className="run-screen">
+      <header className="run-header">
+        <h1>{run.question}</h1>
+        <div className="run-meta">
+          <StatusBadge status={run.status} />
+          <span className="meta">{run.id}</span>
+          <span className="meta">{formatConfig(run.config)}</span>
+          {run.liveElapsedMs != null && run.status === "running" ? (
+            <>
+              <span className="meta"><LiveStarted baseMs={run.liveElapsedMs} /></span>
+              <span className="meta">Elapsed <LiveDuration baseMs={run.liveElapsedMs} /></span>
+            </>
+          ) : (
+            <>
+              <span className="meta">{run.startedAt ? `Started ${formatTimestamp(run.startedAt)}` : "Not started"}</span>
+              <span className="meta">{run.durationMs != null ? formatDuration(run.durationMs) : "—"}</span>
+            </>
+          )}
+        </div>
+        <div className="run-actions">
+          <ControlButton
+            label="Pause"
+            disabled={!canPause}
+            hint={canPause ? "Preview only. No worker receives this." : "Pause is available while a run is marked running."}
+            onClick={() => control("paused", "Control preview — pause was not sent to a worker.")}
+          />
+          <ControlButton
+            label="Resume"
+            disabled={!canResume}
+            hint={canResume ? "Preview only. No worker receives this." : "Resume is available while a run is marked paused."}
+            onClick={() => control("running", "Control preview — resume was not sent to a worker.")}
+          />
+          <ControlButton
+            label="Cancel"
+            disabled={!canCancel}
+            hint={canCancel ? "Preview only. No worker receives this." : "This sample run is already finished."}
+            onClick={() => control("cancelled", "Control preview — cancellation was not sent to a worker.")}
+          />
+          {run.hasReport ? (
+            <Link className="btn" href={`/runs/${run.id}/report`}>
+              Open report
+            </Link>
+          ) : (
+            <Tooltip>
+              <TooltipTrigger className="btn" aria-disabled="true">
+                Open report
+              </TooltipTrigger>
+              <TooltipContent>No report exists for this run yet.</TooltipContent>
+            </Tooltip>
+          )}
+          <DropdownMenu
+            items={[
+              { value: "copy", label: "Copy run id" },
+              { value: "report", label: run.hasReport ? "Open report" : "Report not ready", disabled: !run.hasReport },
+            ]}
+            onAction={(value) => {
+              if (value === "copy") {
+                void navigator.clipboard.writeText(run.id);
+                workspace.announce(`Copied ${run.id}`);
+              }
+              if (value === "report" && run.hasReport) router.push(`/runs/${run.id}/report`);
+            }}
+          />
+        </div>
+      </header>
+
+      {run.preview ? (
+        <p className="banner">
+          <strong>Local preview. </strong>
+          This run was recorded in the browser. The graph is a placeholder until a worker exists.
+        </p>
+      ) : null}
+      {run.status === "failed" && run.errorSummary ? (
+        <p className="banner banner-error" role="alert">
+          <strong>Run failed. </strong>
+          {run.errorSummary}
+        </p>
+      ) : null}
+      {run.status === "awaiting_review" ? (
+        <div style={{ padding: "0 0 4px" }}>
+          <ApprovalPanel
+            decision={approval}
+            onDecide={(decision, note) => workspace.recordApproval(run.id, decision, note)}
+          />
+        </div>
+      ) : null}
+
+      {wide ? (
+        <div className="workspace">
+          <Resizable style={{ flex: 1, minHeight: 0 }}>
+            <ResizablePanel defaultSize={68} minSize={46}>
+              <Resizable orientation="vertical" style={{ height: "100%" }}>
+                <ResizablePanel defaultSize={70} minSize={38}>
+                  {graphPane}
+                </ResizablePanel>
+                <ResizableHandle aria-label="Resize activity" />
+                <ResizablePanel defaultSize={30} minSize={16}>
+                  {activity}
+                </ResizablePanel>
+              </Resizable>
+            </ResizablePanel>
+            <ResizableHandle aria-label="Resize inspector" />
+            <ResizablePanel defaultSize={32} minSize={22} maxSize={44}>
+              {inspector}
+            </ResizablePanel>
+          </Resizable>
+        </div>
+      ) : (
+        <div className="workspace">
+          <div className="compact-stack">
+            {graphPane}
+            <div className="run-actions" style={{ marginTop: 0 }}>
+              <button type="button" className="btn" onClick={() => setInspectOpen(true)}>
+                {selected ? `Inspect ${selected.title}` : "Open inspector"}
+              </button>
+            </div>
+            {activity}
+          </div>
+          <Drawer open={inspectOpen} onOpenChange={setInspectOpen} side="right">
+            <DrawerBackdrop />
+            <DrawerContent>
+              <DrawerTitle className="sr-only">Inspector</DrawerTitle>
+              {inspector}
+            </DrawerContent>
+          </Drawer>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ControlButton({
+  label,
+  hint,
+  disabled,
+  onClick,
+}: {
+  label: string;
+  hint: string;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        className="btn"
+        aria-disabled={disabled || undefined}
+        onClick={() => {
+          if (!disabled) onClick();
+        }}
+      >
+        {label}
+      </TooltipTrigger>
+      <TooltipContent>{hint}</TooltipContent>
+    </Tooltip>
+  );
+}
