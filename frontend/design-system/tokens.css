@@ -1,0 +1,46 @@
+/* Axiom instrument palette. Components use these variables, not raw colors. */
+:root {
+  color-scheme: dark;
+
+  --canvas: #101211;
+  --surface-1: #171a18;
+  --surface-2: #1d211e;
+  --surface-3: #242925;
+  --surface-raised: #292f2b;
+  --graph-canvas: #0d0f0e;
+
+  --border-subtle: #282e2a;
+  --border-default: #343b36;
+  --border-strong: #48514a;
+
+  --text-primary: #f1f2e9;
+  --text-secondary: #a4ada5;
+  --text-muted: #737d75;
+
+  --signal: #c7f36b;
+  --signal-foreground: #17200c;
+  --signal-soft: rgba(199, 243, 107, 0.12);
+
+  --status-running: #c7f36b;
+  --status-success: #83d5aa;
+  --status-warning: #e9b96e;
+  --status-error: #ef8585;
+  --status-info: #91b9d7;
+  --status-idle: #818a83;
+
+  --shadow-overlay: 0 16px 48px rgba(0, 0, 0, 0.42);
+
+  --radius-shell: 12px;
+  --radius-panel: 8px;
+  --radius-control: 8px;
+
+  --sidebar-width: 224px;
+  --rail-width: 64px;
+  --topbar-height: 48px;
+
+  --font-sans: var(--font-geist-sans), "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), "IBM Plex Mono", ui-monospace, monospace;
+
+  --duration-fast: 140ms;
+  --duration-panel: 200ms;
+}

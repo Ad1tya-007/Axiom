@@ -1,0 +1,196 @@
+export type RunStatus =
+  | "queued"
+  | "running"
+  | "paused"
+  | "awaiting_review"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
+export type NodeState =
+  | "queued"
+  | "ready"
+  | "running"
+  | "completed"
+  | "retry"
+  | "failed"
+  | "waiting_approval";
+
+export type NodeKind = "supervisor" | "research" | "critic" | "synthesis";
+
+export type RunConfig = {
+  depth: "survey" | "standard" | "deep";
+  sources: "open-web" | "primary" | "mixed";
+  budget: "tight" | "standard" | "extended";
+};
+
+export type Run = {
+  id: string;
+  question: string;
+  status: RunStatus;
+  sourceCount: number;
+  startedAt: string | null;
+  updatedAt: string;
+  completedAt: string | null;
+  /** Fixed duration for terminal or paused runs. Null while the clock is live. */
+  durationMs: number | null;
+  /** Seed elapsed time for a live running fixture, measured from page load. */
+  liveElapsedMs?: number;
+  phase: string;
+  errorSummary?: string;
+  config: RunConfig;
+  /** True when the run exists only in this browser session. */
+  preview?: boolean;
+  hasReport: boolean;
+};
+
+export type Source = {
+  id: string;
+  title: string;
+  domain: string;
+  url: string;
+  publisher: string;
+  retrievedAt: string;
+  excerpt: string;
+};
+
+export type NodeError = {
+  class: "transient" | "permanent" | "budget" | "schema";
+  message: string;
+};
+
+export type GraphNode = {
+  id: string;
+  kind: NodeKind;
+  title: string;
+  subtitle: string;
+  state: NodeState;
+  taskNumber?: number;
+  worker: string;
+  attempt: number;
+  maxAttempts: number;
+  durationMs: number | null;
+  sourceCount?: number;
+  evidence?: { accepted: number; flagged: number };
+  summary: string;
+  input: Record<string, unknown>;
+  output: Record<string, unknown> | null;
+  error?: NodeError;
+  sources: Source[];
+  position: { x: number; y: number };
+};
+
+export type EdgeTone = "neutral" | "active" | "done" | "failed";
+
+export type GraphEdge = {
+  id: string;
+  source: string;
+  target: string;
+  tone: EdgeTone;
+};
+
+export type Graph = {
+  runId: string;
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+};
+
+export type ActivitySeverity = "info" | "success" | "warning" | "error";
+
+export type ActivityEvent = {
+  id: string;
+  at: string;
+  severity: ActivitySeverity;
+  message: string;
+  taskId?: string;
+  taskLabel?: string;
+};
+
+export type ReportBlock =
+  | { type: "paragraph"; text: string }
+  | { type: "heading"; id: string; text: string }
+  | { type: "list"; items: string[] }
+  | {
+      type: "callout";
+      tone: "findings" | "conflict" | "limitation" | "method";
+      title: string;
+      body: string;
+    }
+  | {
+      type: "table";
+      caption: string;
+      columns: string[];
+      rows: string[][];
+    };
+
+export type Report = {
+  runId: string;
+  title: string;
+  summary: string;
+  generatedAt: string;
+  citationCoverage: { cited: number; claims: number };
+  outline: { id: string; label: string }[];
+  blocks: ReportBlock[];
+  sources: Source[];
+  limitations: string[];
+};
+
+export type EvalStatus = "passed" | "partial" | "failed" | "not_run";
+
+export type BenchmarkRow = {
+  id: string;
+  question: string;
+  category: "Technical" | "Factual" | "Science" | "History" | "Current";
+  completion: "yes" | "no" | null;
+  citation: { supported: number; sampled: number } | null;
+  recovery: string;
+  status: EvalStatus;
+  notes: string;
+  rubric: string;
+};
+
+export type HistoryPoint = {
+  label: string;
+  completion: number;
+};
+
+export type RecoveryBar = {
+  label: string;
+  recovered: number;
+  total: number;
+};
+
+export type EfficiencyPoint = {
+  id: string;
+  toolCalls: number;
+  citationPrecision: number;
+  coverage: number;
+};
+
+export type EvaluationFixture = {
+  suiteVersion: string;
+  metrics: {
+    id: string;
+    label: string;
+    numerator: number;
+    denominator: number;
+    hint: string;
+    /** Present only when history points support a comparison. */
+    trend?: string;
+  }[];
+  history: HistoryPoint[];
+  recovery: RecoveryBar[];
+  efficiency: EfficiencyPoint[];
+  benchmarks: BenchmarkRow[];
+};
+
+export type ApprovalDecision = {
+  decision: "approved" | "revision";
+  note: string;
+  at: string;
+};
+
+export type ControlPreview = {
+  status: RunStatus;
+  note: string;
+};
