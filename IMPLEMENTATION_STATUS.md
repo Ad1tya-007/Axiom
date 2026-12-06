@@ -1,11 +1,11 @@
 # Implementation status
 
-Step 1 is in place: the backend package installs, pytest passes, and `GET /health` returns `{"status":"ok"}`. Nothing past that step is built.
+Step 2 is in place: settings load from the process environment, a missing model or search key forces demo mode, and `GET /health` returns `demoMode`. `pytest` covers the config rules. Nothing past that step is built.
 
 ## Checklist
 
 - [x] Step 1 — Scaffold the backend package
-- [ ] Step 2 — Configuration and the env template
+- [x] Step 2 — Configuration and the env template
 - [ ] Step 3 — PostgreSQL in Docker Compose
 - [ ] Step 4 — Tables, constraints, and the first migration
 - [ ] Step 5 — Pydantic domain contracts
