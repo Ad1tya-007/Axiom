@@ -1,0 +1,83 @@
+# Frontend artifacts. The same rules live in frontend/.gitignore (paths there
+# are relative to frontend/). That file stays. The frontend/ prefixes below
+# cover the same artifacts from the repository root.
+
+frontend/node_modules/
+frontend/.pnp
+frontend/.pnp.*
+frontend/.yarn/*
+!frontend/.yarn/patches
+!frontend/.yarn/plugins
+!frontend/.yarn/releases
+!frontend/.yarn/versions
+frontend/coverage/
+frontend/.next/
+frontend/out/
+frontend/build/
+frontend/.vercel/
+frontend/*.tsbuildinfo
+frontend/next-env.d.ts
+
+# Dependencies and package-manager debug logs (any directory).
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# Secrets and local environment. The committed template is .env.example.
+.env
+.env.*
+!.env.example
+
+# Python environments, bytecode, and build output.
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+*.egg
+*.whl
+pip-wheel-metadata/
+backend/build/
+backend/dist/
+
+# Test, type-check, and coverage caches.
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pyre/
+.tox/
+.nox/
+.hypothesis/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+backend/.coverage
+
+# Local databases, Docker data, and process leftovers.
+*.sqlite
+*.sqlite3
+*.db
+pgdata/
+postgres-data/
+data/postgres/
+backend/var/
+backend/data/
+*.pid
+docker-compose.override.yml
+
+# Local logs, traces, and crash-test output.
+*.log
+logs/
+traces/
+otel-spans/
+*.trace.jsonl
+backend/tmp/
+
+# OS and key material.
+.DS_Store
+*.pem
