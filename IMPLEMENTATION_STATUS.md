@@ -1,6 +1,6 @@
 # Implementation status
 
-Step 6 is in place: `transition` allows only the legal run-status edges and raises `InvalidTransition` otherwise. Each persisted status maps to the frontend status and phase strings. Nothing past that step is built.
+Step 7 is in place: `validate_plan` checks task ids, dependencies, cycles, depth caps, and roles, and returns a stable topological order. `ready` reports tasks whose dependencies are complete. Nothing past that step is built.
 
 ## Checklist
 
@@ -10,7 +10,7 @@ Step 6 is in place: `transition` allows only the legal run-status edges and rais
 - [x] Step 4 — Tables, constraints, and the first migration
 - [x] Step 5 — Pydantic domain contracts
 - [x] Step 6 — Run state machine
-- [ ] Step 7 — Plan graph validation
+- [x] Step 7 — Plan graph validation
 - [ ] Step 8 — Budgets and error classification
 - [ ] Step 9 — Repositories and transactional commits
 - [ ] Step 10 — Deterministic demo providers
