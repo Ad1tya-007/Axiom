@@ -1,6 +1,6 @@
 # Implementation status
 
-Step 7 is in place: `validate_plan` checks task ids, dependencies, cycles, depth caps, and roles, and returns a stable topological order. `ready` reports tasks whose dependencies are complete. Nothing past that step is built.
+Step 8 is in place: `Budget` enforces tool-call, iteration, repair, revision, and wall-clock caps, and `classify_error` labels failures. Nothing past that step is built.
 
 ## Checklist
 
@@ -11,7 +11,7 @@ Step 7 is in place: `validate_plan` checks task ids, dependencies, cycles, depth
 - [x] Step 5 — Pydantic domain contracts
 - [x] Step 6 — Run state machine
 - [x] Step 7 — Plan graph validation
-- [ ] Step 8 — Budgets and error classification
+- [x] Step 8 — Budgets and error classification
 - [ ] Step 9 — Repositories and transactional commits
 - [ ] Step 10 — Deterministic demo providers
 - [ ] Step 11 — Safe calculator
