@@ -548,6 +548,12 @@ class ResearchRepository:
             task.lease_expires_at = None
             task.version += 1
 
+    async def set_evidence_support(self, evidence_id: uuid.UUID, support_status: str) -> None:
+        async with self.session.begin():
+            row = await self.session.get(Evidence, evidence_id)
+            if row is not None:
+                row.support_status = support_status
+
     async def count_tool_calls(self, idempotency_key: str) -> int:
         count = await self.session.scalar(
             select(func.count())

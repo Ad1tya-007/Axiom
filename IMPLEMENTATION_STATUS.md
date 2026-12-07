@@ -1,6 +1,6 @@
 # Implementation status
 
-Step 17 is in place: while a run is `RUNNING`, the scheduler starts ready research tasks, up to three at a time, and stores fetched passages. Nothing past that step is built.
+Step 18 is in place: the critic checks citations, may request one revision, and leaves the run `RUNNING`. Nothing past that step is built.
 
 ## Checklist
 
@@ -21,7 +21,7 @@ Step 17 is in place: while a run is `RUNNING`, the scheduler starts ready resear
 - [x] Step 15 — Supervisor planning and one repair
 - [x] Step 16 — Create-run API and the planning worker
 - [x] Step 17 — Research worker and the scheduler
-- [ ] Step 18 — Evidence critic and citation checks
+- [x] Step 18 — Evidence critic and citation checks
 - [ ] Step 19 — Human approval gate
 - [ ] Step 20 — Synthesizer, report persistence, and Markdown download
 - [ ] Step 21 — Pause, resume, and cancel
