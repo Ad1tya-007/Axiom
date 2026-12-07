@@ -1,6 +1,6 @@
 # Implementation status
 
-Step 11 is in place: `calculate` evaluates an allowlisted expression or a small operation object and rejects unsafe input as a permanent error. Nothing past that step is built.
+Step 12 is in place: `web_search` validates the query, calls the selected provider, trims snippets to 500 characters, and marks demo hits as simulated. Nothing past that step is built.
 
 ## Checklist
 
@@ -15,7 +15,7 @@ Step 11 is in place: `calculate` evaluates an allowlisted expression or a small 
 - [x] Step 9 — Repositories and transactional commits
 - [x] Step 10 — Deterministic demo providers
 - [x] Step 11 — Safe calculator
-- [ ] Step 12 — Search tool on the demo provider
+- [x] Step 12 — Search tool on the demo provider
 - [ ] Step 13 — Page fetch and SSRF defenses
 - [ ] Step 14 — Tool gateway
 - [ ] Step 15 — Supervisor planning and one repair
