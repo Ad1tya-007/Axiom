@@ -1,6 +1,6 @@
 # Implementation status
 
-Step 5 is in place: Pydantic models validate a plan, a task, evidence, a source, a tool call, an approval decision, a report, and the create-run request. `pytest tests/unit/test_schemas.py` covers the bounds. Nothing past that step is built.
+Step 6 is in place: `transition` allows only the legal run-status edges and raises `InvalidTransition` otherwise. Each persisted status maps to the frontend status and phase strings. Nothing past that step is built.
 
 ## Checklist
 
@@ -9,7 +9,7 @@ Step 5 is in place: Pydantic models validate a plan, a task, evidence, a source,
 - [x] Step 3 — PostgreSQL in Docker Compose
 - [x] Step 4 — Tables, constraints, and the first migration
 - [x] Step 5 — Pydantic domain contracts
-- [ ] Step 6 — Run state machine
+- [x] Step 6 — Run state machine
 - [ ] Step 7 — Plan graph validation
 - [ ] Step 8 — Budgets and error classification
 - [ ] Step 9 — Repositories and transactional commits
