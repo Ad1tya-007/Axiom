@@ -6,12 +6,28 @@ from app.main import app
 client = TestClient(app)
 
 
+async def _database_up() -> bool:
+    return True
+
+
+async def _database_down() -> bool:
+    return False
+
+
 def test_health_ok(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.main.database_is_up", _database_up)
     for name in ("LLM_API_KEY", "SEARCH_API_KEY", "AXIOM_DEMO_MODE"):
         monkeypatch.delenv(name, raising=False)
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "demoMode": True, "database": "skipped"}
+    assert response.json() == {"status": "ok", "demoMode": True, "database": "up"}
+
+
+def test_health_reports_database_down(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.main.database_is_up", _database_down)
+    response = client.get("/health")
+    assert response.status_code == 503
+    assert response.json()["database"] == "down"
 
 
 def test_openapi_lists_only_health() -> None:
