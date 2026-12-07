@@ -1,0 +1,246 @@
+"""The only path that runs a tool. Results are data, not instructions."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+import uuid
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
+from app.domain.budgets import (
+    TRANSIENT_ATTEMPT_CAP,
+    Budget,
+    BudgetExhausted,
+    ErrorClass,
+    backoff_delay,
+    classify_error,
+)
+from app.persistence.models import ExecutionEvent, ToolCall
+from app.persistence.repositories import ResearchRepository
+from app.tools.calculate import calculate
+from app.tools.fetch import fetch_page
+from app.tools.search import web_search
+
+_OUTPUT_LIMIT = 64 * 1024
+_LEASE = timedelta(seconds=60)
+ToolFunc = Callable[[Any], Any]
+
+
+class ToolError(Exception):
+    def __init__(self, message: str, error_class: ErrorClass) -> None:
+        self.error_class = error_class
+        super().__init__(message)
+
+
+class GatewayConflict(Exception):
+    """A fresh in-flight call already owns this idempotency key."""
+
+
+class _Stored(Exception):
+    def __init__(self, result: Any) -> None:
+        self.result = result
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _canonical(payload: Any) -> str:
+    if hasattr(payload, "model_dump"):
+        payload = payload.model_dump()
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def _key(run_id: uuid.UUID, task_id: str, attempt: int, name: str, payload: Any) -> str:
+    digest = hashlib.sha256(_canonical(payload).encode()).hexdigest()
+    return f"{run_id}:{task_id}:{attempt}:{name}:{digest}"
+
+
+def _truncate(value: Any) -> Any:
+    encoded = json.dumps(value, default=str).encode()
+    if len(encoded) <= _OUTPUT_LIMIT:
+        return value
+    return {"truncated": True, "preview": encoded[:_OUTPUT_LIMIT].decode(errors="replace")}
+
+
+class ToolGateway:
+    def __init__(
+        self,
+        session,
+        budget: Budget,
+        *,
+        tools: dict[str, ToolFunc] | None = None,
+        sleeper: Callable[[float], None] | None = None,
+        now: Callable[[], datetime] | None = None,
+        lease: timedelta = _LEASE,
+    ) -> None:
+        self.session = session
+        self.budget = budget
+        self.repo = ResearchRepository(session)
+        self.tools = tools if tools is not None else default_tools()
+        self.sleeper = sleeper or time.sleep
+        self.now = now or _now
+        self.lease = lease
+
+    async def call(
+        self,
+        name: str,
+        payload: Any,
+        *,
+        run_id: uuid.UUID,
+        task_id: str,
+        attempt: int,
+    ) -> Any:
+        if name not in self.tools:
+            raise ToolError(f"unknown tool {name}", ErrorClass.PERMANENT)
+        if name == "web_search":
+            from app.domain.schemas import WebSearchInput
+
+            payload = WebSearchInput.model_validate(payload).model_dump()
+        key = _key(run_id, task_id, attempt, name, payload)
+        try:
+            await self._claim(run_id, task_id, attempt, name, key, payload)
+        except _Stored as stored:
+            return stored.result
+        try:
+            self.budget.consume_tool_call()
+        except BudgetExhausted as exc:
+            await self._record(run_id, task_id, "tool.failed", ErrorClass.BUDGET, str(exc), None)
+            raise
+        result, error_class, message = self._invoke(name, payload)
+        if error_class is not None:
+            await self._record(run_id, task_id, "tool.failed", error_class, message, None)
+            raise ToolError(message, error_class)
+        stored = _truncate(result)
+        await self._record(run_id, task_id, "tool.completed", None, "", stored, key)
+        return stored
+
+    async def _claim(
+        self,
+        run_id: uuid.UUID,
+        task_id: str,
+        attempt: int,
+        name: str,
+        key: str,
+        payload: Any,
+    ) -> None:
+        try:
+            async with self.session.begin():
+                existing = await self._locked(key)
+                if existing is None:
+                    self.session.add(
+                        ToolCall(
+                            id=uuid.uuid4(),
+                            run_id=run_id,
+                            task_id=task_id,
+                            attempt=attempt,
+                            tool_name=name,
+                            idempotency_key=key,
+                            status="started",
+                            request_json={"payload": _canonical(payload)},
+                            created_at=self.now(),
+                        )
+                    )
+                    return
+                self._reuse(existing)
+        except IntegrityError:
+            async with self.session.begin():
+                existing = await self._locked(key)
+                if existing is None:
+                    raise
+                self._reuse(existing)
+
+    def _reuse(self, existing: ToolCall) -> None:
+        if existing.status == "committed" and existing.response_json is not None:
+            raise _Stored(existing.response_json.get("result"))
+        if existing.created_at + self.lease > self.now():
+            raise GatewayConflict(existing.idempotency_key)
+
+    async def _locked(self, key: str) -> ToolCall | None:
+        return await self.session.scalar(
+            select(ToolCall).where(ToolCall.idempotency_key == key).with_for_update()
+        )
+
+    def _invoke(self, name: str, payload: Any) -> tuple[Any, ErrorClass | None, str]:
+        last_class = ErrorClass.PERMANENT
+        last_message = "tool failed"
+        for used in range(1, TRANSIENT_ATTEMPT_CAP + 1):
+            try:
+                return self.tools[name](payload), None, ""
+            except Exception as exc:
+                last_class = getattr(exc, "error_class", None) or classify_error(exc)
+                last_message = str(exc)
+                if last_class is not ErrorClass.TRANSIENT or used == TRANSIENT_ATTEMPT_CAP:
+                    break
+                self.sleeper(backoff_delay(used))
+        return None, last_class, last_message
+
+    async def _record(
+        self,
+        run_id: uuid.UUID,
+        task_id: str,
+        event_type: str,
+        error_class: ErrorClass | None,
+        message: str,
+        result: Any,
+        key: str | None = None,
+    ) -> None:
+        async with self.session.begin():
+            if key is not None and result is not None:
+                row = await self._locked(key)
+                if row is not None:
+                    row.status = "committed"
+                    row.response_json = {"result": result}
+                    row.committed_at = self.now()
+            payload: dict[str, object] = {"message": message}
+            if error_class is not None:
+                payload["error_class"] = error_class.value
+            if result is not None:
+                payload["result"] = result
+            await self.repo._append_event(
+                run_id=run_id,
+                task_id=task_id,
+                event_type=event_type,
+                payload=payload,
+                timestamp=self.now(),
+            )
+
+
+def default_tools() -> dict[str, ToolFunc]:
+    def run_calculate(payload: Any) -> dict[str, object]:
+        return calculate(payload)
+
+    def run_search(payload: Any) -> list[dict[str, object]]:
+        return [hit.model_dump() for hit in web_search(payload)]
+
+    def run_fetch(payload: Any) -> dict[str, object]:
+        url = payload["url"] if isinstance(payload, dict) else payload.url
+        fetched = fetch_page(str(url))
+        if fetched.error_class is not None:
+            raise ToolError(fetched.fetch_status, fetched.error_class)
+        return {
+            "title": fetched.title,
+            "canonical_url": fetched.canonical_url,
+            "text": fetched.text,
+            "content_hash": fetched.content_hash,
+            "fetch_status": fetched.fetch_status,
+            "simulated": fetched.simulated,
+        }
+
+    return {"calculate": run_calculate, "web_search": run_search, "fetch_page": run_fetch}
+
+
+async def events_of(session, run_id: uuid.UUID, event_type: str) -> list[ExecutionEvent]:
+    result = await session.scalars(
+        select(ExecutionEvent).where(
+            ExecutionEvent.run_id == run_id,
+            ExecutionEvent.event_type == event_type,
+        )
+    )
+    return list(result.all())
