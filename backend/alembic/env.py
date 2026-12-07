@@ -24,6 +24,15 @@ if config.config_file_name is not None:
 target_metadata = Base.metadata
 
 
+def include_object(obj: object, name: str, type_: str, reflected: bool, compare_to: object) -> bool:
+    """LangGraph owns the checkpoint tables. Alembic does not migrate them."""
+
+    del obj, reflected, compare_to
+    if type_ in {"table", "index"} and name.startswith("checkpoint"):
+        return False
+    return True
+
+
 def _database_url() -> str:
     return get_settings().database_url
 
@@ -34,13 +43,18 @@ def run_migrations_offline() -> None:
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
+        include_object=include_object,
     )
     with context.begin_transaction():
         context.run_migrations()
 
 
 def _run_migrations(connection: Connection) -> None:
-    context.configure(connection=connection, target_metadata=target_metadata)
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        include_object=include_object,
+    )
     with context.begin_transaction():
         context.run_migrations()
 
