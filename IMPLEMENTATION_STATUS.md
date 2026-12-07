@@ -1,6 +1,6 @@
 # Implementation status
 
-Step 10 is in place: the demo provider returns deterministic plans, search hits, and page text, and is not selected when demo mode is off. Nothing past that step is built.
+Step 11 is in place: `calculate` evaluates an allowlisted expression or a small operation object and rejects unsafe input as a permanent error. Nothing past that step is built.
 
 ## Checklist
 
@@ -14,7 +14,7 @@ Step 10 is in place: the demo provider returns deterministic plans, search hits,
 - [x] Step 8 — Budgets and error classification
 - [x] Step 9 — Repositories and transactional commits
 - [x] Step 10 — Deterministic demo providers
-- [ ] Step 11 — Safe calculator
+- [x] Step 11 — Safe calculator
 - [ ] Step 12 — Search tool on the demo provider
 - [ ] Step 13 — Page fetch and SSRF defenses
 - [ ] Step 14 — Tool gateway
