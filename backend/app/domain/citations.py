@@ -56,3 +56,82 @@ def _passage_supported(passage: str, excerpt: str) -> bool:
 
 def _tokens(text: str) -> list[str]:
     return [token for token in text.lower().split() if token]
+
+
+_CITATION = __import__("re").compile(r"\{\{([^{}]+)\}\}")
+
+
+class ReportValidationError(ValueError):
+    """A report citation does not match a persisted source."""
+
+
+def validate_report(
+    *,
+    markdown: str,
+    blocks: list[dict[str, object]],
+    limitations: list[str],
+    sources: list[object],
+    evidence: list[object],
+) -> None:
+    """Reject unknown {{sourceId}} tokens and citations the evidence does not support."""
+
+    tokens = _citation_tokens(markdown, limitations, blocks)
+    known = {_source_id(source) for source in sources}
+    for token in tokens:
+        if token not in known:
+            raise ReportValidationError(f"unknown citation {token}")
+    limitations_text = " ".join(limitations).lower()
+    for token in tokens:
+        rows = [item for item in evidence if _source_id(item, "source_id") == token]
+        if not _evidence_allows(rows, limitations_text):
+            raise ReportValidationError(f"citation {token} is not supported")
+
+
+def _citation_tokens(markdown: str, limitations: list[str], blocks: list[dict[str, object]]) -> list[str]:
+    texts = [markdown, *limitations]
+    for block in blocks:
+        texts.append(_block_text(block))
+    found: list[str] = []
+    for text in texts:
+        found.extend(_CITATION.findall(text))
+    return found
+
+
+def _block_text(block: dict[str, object]) -> str:
+    parts: list[str] = []
+    for key in ("text", "title", "body", "caption"):
+        value = block.get(key)
+        if isinstance(value, str):
+            parts.append(value)
+    items = block.get("items")
+    if isinstance(items, list):
+        parts.extend(str(item) for item in items)
+    rows = block.get("rows")
+    if isinstance(rows, list):
+        for row in rows:
+            if isinstance(row, list):
+                parts.extend(str(cell) for cell in row)
+    return "\n".join(parts)
+
+
+def _source_id(item: object, field: str = "id") -> str:
+    if isinstance(item, dict):
+        return str(item[field])
+    return str(getattr(item, field))
+
+
+def _status(item: object) -> str:
+    if isinstance(item, dict):
+        return str(item.get("support_status", ""))
+    return str(getattr(item, "support_status", ""))
+
+
+def _evidence_allows(rows: list[object], limitations_text: str) -> bool:
+    if not rows:
+        return False
+    statuses = {_status(row) for row in rows}
+    if statuses <= {"supported"}:
+        return True
+    if "snippet_only" in statuses and "snippet_only" in limitations_text:
+        return statuses <= {"supported", "snippet_only"}
+    return False

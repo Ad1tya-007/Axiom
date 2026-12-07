@@ -142,3 +142,14 @@ curl -sS -X POST http://127.0.0.1:8000/api/runs/$ID/revise \
 ```
 
 Expect `200`, `backendStatus` `RUNNING`, and one new research task. A second revise returns `409`. Approve on a `RUNNING` run returns `409`.
+
+## Report
+
+After approve, the worker writes the report and the run becomes `COMPLETED`. `hasReport` is true. `durationMs` is `completedAt` minus `startedAt`. A run that has not been approved returns `404` on the report route.
+
+```bash
+curl -sS http://127.0.0.1:8000/api/runs/$ID/report
+curl -sS -D - -o /tmp/axiom-report.md http://127.0.0.1:8000/api/runs/$ID/report/download
+```
+
+The download status is 200, the content type is `text/markdown`, and the filename is `axiom-<run_id>.md`.

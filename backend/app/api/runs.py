@@ -8,16 +8,17 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import ApiError
 from app.core.config import get_settings
 from app.domain.schemas import CreateRunRequest
+from app.persistence.models import Report
 from app.persistence.repositories import ResearchRepository, RunNotFound, TransitionConflict
 from app.persistence.session import get_sessionmaker
-from app.presenters.frontend import approval_payload, present_graph, present_run
+from app.presenters.frontend import approval_payload, present_graph, present_report, present_run
 
 router = APIRouter(prefix="/api")
 
@@ -169,6 +170,44 @@ async def _approval_view(repo: ResearchRepository, run_id: uuid.UUID) -> dict[st
         if isinstance(raw, list):
             unresolved = [str(item) for item in raw]
     return approval_payload(chosen, unresolved)
+
+
+@router.get("/runs/{run_id}/report")
+async def read_report(
+    run_id: str,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> dict[str, object]:
+    run, report, sources = await _stored_report(session, run_id)
+    return present_report(run, report, sources)
+
+
+@router.get("/runs/{run_id}/report/download")
+async def download_report(
+    run_id: str,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> Response:
+    run, report, _sources = await _stored_report(session, run_id)
+    filename = f"axiom-{run.id}.md"
+    return Response(
+        content=report.markdown,
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+async def _stored_report(session: AsyncSession, run_id: str):
+    repo = ResearchRepository(session)
+    parsed = _parse_run_id(run_id)
+    try:
+        run = await repo.get_run(parsed)
+    except RunNotFound as exc:
+        raise ApiError(404, "not_found", "Run not found.") from exc
+    if run.final_report_id is None:
+        raise ApiError(404, "not_found", "Report not found.")
+    report = await session.get(Report, run.final_report_id)
+    if report is None:
+        raise ApiError(404, "not_found", "Report not found.")
+    return run, report, await repo.list_sources(parsed)
 
 
 @router.get("/runs/{run_id}/graph")
