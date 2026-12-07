@@ -1,0 +1,223 @@
+"""Page fetch. Demo mode does not open sockets. Live fetches re-check every address."""
+
+from __future__ import annotations
+
+import hashlib
+import hashlib
+from collections.abc import Callable
+from dataclasses import dataclass
+from html.parser import HTMLParser
+from typing import Literal
+from urllib.parse import urljoin
+
+import httpx
+
+from app.agents.providers.demo import CORPUS
+from app.core.config import get_settings
+from app.core.security import AddressBlocked, assert_addresses_allowed, default_resolve, parse_http_url
+from app.domain.budgets import ErrorClass
+
+FetchStatus = Literal["ok", "blocked", "unsupported_type", "error"]
+Resolver = Callable[[str, int], list[str]]
+Transport = Callable[[str, float], "HttpResponse"]
+_MAX_REDIRECTS = 3
+_TIMEOUT_SECONDS = 10.0
+
+
+@dataclass(frozen=True)
+class HttpResponse:
+    status_code: int
+    headers: dict[str, str]
+    body: bytes
+
+
+@dataclass(frozen=True)
+class FetchResult:
+    url: str
+    title: str
+    canonical_url: str | None
+    text: str
+    content_hash: str
+    fetch_status: FetchStatus
+    error_class: ErrorClass | None
+    simulated: bool
+
+
+class _TextExtractor(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._skip = 0
+        self._in_title = False
+        self.title_parts: list[str] = []
+        self.text_parts: list[str] = []
+        self.canonical: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in {"script", "style"}:
+            self._skip += 1
+        if tag == "title":
+            self._in_title = True
+        if tag == "link":
+            values = {key.lower(): value or "" for key, value in attrs}
+            if "canonical" in values.get("rel", "").lower():
+                self.canonical = values.get("href") or None
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in {"script", "style"} and self._skip:
+            self._skip -= 1
+        if tag == "title":
+            self._in_title = False
+
+    def handle_data(self, data: str) -> None:
+        if self._skip:
+            return
+        if self._in_title:
+            self.title_parts.append(data)
+        else:
+            self.text_parts.append(data)
+
+
+def extract_html(markup: str) -> tuple[str, str | None, str]:
+    parser = _TextExtractor()
+    parser.feed(markup)
+    parser.close()
+    title = " ".join(part.strip() for part in parser.title_parts if part.strip())
+    text = " ".join(part.strip() for part in parser.text_parts if part.strip())
+    return title, parser.canonical, text
+
+
+def fetch_page(
+    url: str,
+    max_bytes: int = 500_000,
+    *,
+    demo_mode: bool | None = None,
+    resolver: Resolver | None = None,
+    transport: Transport | None = None,
+) -> FetchResult:
+    """Fetch a page, or return a fixture when demo mode is on."""
+
+    simulated = get_settings().demo_mode if demo_mode is None else demo_mode
+    if simulated:
+        return _demo_fetch(url)
+    return _live_fetch(
+        url,
+        max_bytes,
+        resolver or default_resolve,
+        transport or _httpx_transport,
+    )
+
+
+def _demo_fetch(url: str) -> FetchResult:
+    for document in CORPUS:
+        if document.url == url:
+            markup = document.html or f"<p>{document.text}</p>"
+            title, canonical, text = extract_html(markup)
+            return _ok(
+                url,
+                title or document.title,
+                canonical or document.url,
+                text or document.text,
+                simulated=True,
+            )
+    return _blocked(url, simulated=True)
+
+
+def _live_fetch(url: str, max_bytes: int, resolver: Resolver, transport: Transport) -> FetchResult:
+    try:
+        current = url
+        for hop in range(_MAX_REDIRECTS + 1):
+            _guard(current, resolver)
+            response = transport(current, _TIMEOUT_SECONDS)
+            location = _redirect_target(current, response)
+            if location is None:
+                return _from_response(current, response, max_bytes)
+            if hop == _MAX_REDIRECTS:
+                return _error(url, "too many redirects", ErrorClass.PERMANENT)
+            current = location
+    except AddressBlocked:
+        return _blocked(url, simulated=False)
+    except TimeoutError:
+        return _error(url, "timeout", ErrorClass.TRANSIENT)
+    except Exception:
+        return _error(url, "fetch failed", ErrorClass.PERMANENT)
+    return _error(url, "fetch failed", ErrorClass.PERMANENT)
+
+
+def _guard(url: str, resolver: Resolver) -> None:
+    parsed = parse_http_url(url)
+    host = parsed.hostname or ""
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    assert_addresses_allowed(resolver(host, port))
+    assert_addresses_allowed(resolver(host, port))
+
+
+def _redirect_target(url: str, response: HttpResponse) -> str | None:
+    if response.status_code not in {301, 302, 303, 307, 308}:
+        return None
+    location = ""
+    for key, value in response.headers.items():
+        if key.lower() == "location":
+            location = value
+            break
+    if not location:
+        return None
+    return urljoin(url, location)
+
+
+def _from_response(url: str, response: HttpResponse, max_bytes: int) -> FetchResult:
+    content_type = ""
+    for key, value in response.headers.items():
+        if key.lower() == "content-type":
+            content_type = value.split(";", 1)[0].strip().lower()
+            break
+    if content_type not in {"text/html", "text/plain"}:
+        return _status(url, "unsupported_type", ErrorClass.PERMANENT, simulated=False)
+    body = response.body[:max_bytes].decode("utf-8", errors="replace")
+    if content_type == "text/plain":
+        return _ok(url, "", url, " ".join(body.split()), simulated=False)
+    title, canonical, text = extract_html(body)
+    return _ok(url, title, canonical or url, text, simulated=False)
+
+
+def _httpx_transport(url: str, timeout: float) -> HttpResponse:
+    with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+        response = client.get(url)
+    return HttpResponse(response.status_code, dict(response.headers), response.content)
+
+
+def _hash(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _ok(url: str, title: str, canonical: str | None, text: str, *, simulated: bool) -> FetchResult:
+    return FetchResult(
+        url=url,
+        title=title,
+        canonical_url=canonical,
+        text=text,
+        content_hash=_hash(text),
+        fetch_status="ok",
+        error_class=None,
+        simulated=simulated,
+    )
+
+
+def _blocked(url: str, *, simulated: bool) -> FetchResult:
+    return _status(url, "blocked", ErrorClass.PERMANENT, simulated=simulated)
+
+
+def _error(url: str, _message: str, error_class: ErrorClass) -> FetchResult:
+    return _status(url, "error", error_class, simulated=False)
+
+
+def _status(url: str, status: FetchStatus, error_class: ErrorClass, *, simulated: bool) -> FetchResult:
+    return FetchResult(
+        url=url,
+        title="",
+        canonical_url=None,
+        text="",
+        content_hash=_hash(""),
+        fetch_status=status,
+        error_class=error_class,
+        simulated=simulated,
+    )

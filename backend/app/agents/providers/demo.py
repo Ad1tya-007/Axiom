@@ -25,6 +25,7 @@ class FixtureDocument:
     snippet: str
     text: str
     source_class: SourceClass
+    html: str | None = None
 
 
 def _doc(
@@ -34,6 +35,7 @@ def _doc(
     slug: str,
     snippet: str,
     source_class: SourceClass,
+    html: str | None = None,
 ) -> FixtureDocument:
     return FixtureDocument(
         doc_id=doc_id,
@@ -43,6 +45,7 @@ def _doc(
         snippet=snippet,
         text=f"{title}. {snippet}",
         source_class=source_class,
+        html=html,
     )
 
 
@@ -54,6 +57,13 @@ CORPUS: tuple[FixtureDocument, ...] = (
         "docs/checkpoint-replay",
         "A completed task is not run again. A tool that returned before the commit can run twice.",
         "primary",
+        html=(
+            "<html><head><title>Checkpoint replay after a worker dies</title>"
+            '<link rel="canonical" href="https://example.org/docs/checkpoint-replay">'
+            "</head><body><script>alert(1)</script><style>p{}</style>"
+            "<p>A completed task is not run again. A tool that returned before the commit can run twice.</p>"
+            "</body></html>"
+        ),
     ),
     _doc(
         "checkpoint-blog",

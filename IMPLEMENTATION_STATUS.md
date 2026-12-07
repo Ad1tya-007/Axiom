@@ -1,6 +1,6 @@
 # Implementation status
 
-Step 12 is in place: `web_search` validates the query, calls the selected provider, trims snippets to 500 characters, and marks demo hits as simulated. Nothing past that step is built.
+Step 13 is in place: `fetch_page` returns demo fixtures without opening sockets, and live fetches block private, loopback, link-local, and rebinding targets. Nothing past that step is built.
 
 ## Checklist
 
@@ -16,7 +16,7 @@ Step 12 is in place: `web_search` validates the query, calls the selected provid
 - [x] Step 10 — Deterministic demo providers
 - [x] Step 11 — Safe calculator
 - [x] Step 12 — Search tool on the demo provider
-- [ ] Step 13 — Page fetch and SSRF defenses
+- [x] Step 13 — Page fetch and SSRF defenses
 - [ ] Step 14 — Tool gateway
 - [ ] Step 15 — Supervisor planning and one repair
 - [ ] Step 16 — Create-run API and the planning worker
