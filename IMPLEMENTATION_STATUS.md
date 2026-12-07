@@ -1,6 +1,6 @@
 # Implementation status
 
-Step 13 is in place: `fetch_page` returns demo fixtures without opening sockets, and live fetches block private, loopback, link-local, and rebinding targets. Nothing past that step is built.
+Step 14 is in place: the tool gateway is the only path that runs a tool. It enforces idempotency, budgets, retries, and records `tool.completed` or `tool.failed`. Nothing past that step is built.
 
 ## Checklist
 
@@ -17,7 +17,7 @@ Step 13 is in place: `fetch_page` returns demo fixtures without opening sockets,
 - [x] Step 11 — Safe calculator
 - [x] Step 12 — Search tool on the demo provider
 - [x] Step 13 — Page fetch and SSRF defenses
-- [ ] Step 14 — Tool gateway
+- [x] Step 14 — Tool gateway
 - [ ] Step 15 — Supervisor planning and one repair
 - [ ] Step 16 — Create-run API and the planning worker
 - [ ] Step 17 — Research worker and the scheduler
