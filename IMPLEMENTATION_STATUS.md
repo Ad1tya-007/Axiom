@@ -1,6 +1,6 @@
 # Implementation status
 
-Step 4 is in place: Alembic revision `0001_initial` creates the normalized tables, foreign keys, and uniqueness rules. `GET /health` runs `SELECT 1` and reports `database: "up"`, or HTTP 503 with `database: "down"` when Postgres is unreachable. Nothing past that step is built.
+Step 5 is in place: Pydantic models validate a plan, a task, evidence, a source, a tool call, an approval decision, a report, and the create-run request. `pytest tests/unit/test_schemas.py` covers the bounds. Nothing past that step is built.
 
 ## Checklist
 
@@ -8,7 +8,7 @@ Step 4 is in place: Alembic revision `0001_initial` creates the normalized table
 - [x] Step 2 — Configuration and the env template
 - [x] Step 3 — PostgreSQL in Docker Compose
 - [x] Step 4 — Tables, constraints, and the first migration
-- [ ] Step 5 — Pydantic domain contracts
+- [x] Step 5 — Pydantic domain contracts
 - [ ] Step 6 — Run state machine
 - [ ] Step 7 — Plan graph validation
 - [ ] Step 8 — Budgets and error classification
