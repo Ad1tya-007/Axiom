@@ -119,6 +119,26 @@ curl -sS http://127.0.0.1:8000/api/runs/$ID/graph
 curl -sS 'http://127.0.0.1:8000/api/runs?limit=1'
 ```
 
-After the worker claims the run, the detail shows `backendStatus` `RUNNING`, `status` `running`, `phase` `Research`, `startedAt` set, and `durationMs` null. The graph has 6 nodes. The worker then schedules ready research tasks, up to three at a time, and runs the citation critic. After the critic the run stays `RUNNING`. `POST` with `{"question":""}` returns `422`. `GET /api/runs/not-a-uuid` returns `404`.
+After the worker claims the run, the detail shows `backendStatus` `RUNNING`, `status` `running`, `phase` `Research`, `startedAt` set, and `durationMs` null. The graph has 6 nodes. The worker then schedules ready research tasks, up to three at a time, and runs the citation critic. After the critic it stops at `WAITING_APPROVAL`. `POST` with `{"question":""}` returns `422`. `GET /api/runs/not-a-uuid` returns `404`.
 
-`make api` is the same uvicorn command. `make worker` runs `PYTHONPATH=backend python -m app.worker`. The worker polls once a second: it plans a created run, schedules ready research tasks (up to three at a time), then runs the citation critic. After the critic the run stays `RUNNING`.
+`make api` is the same uvicorn command. `make worker` runs `PYTHONPATH=backend python -m app.worker`. The worker polls once a second: it plans a created run, schedules ready research tasks (up to three at a time), then runs the citation critic and waits for approval.
+
+## Approval
+
+The worker inserts one pending approval and does not synthesize. Restarting it does not insert a second pending row. `GET /api/runs/$ID` includes `approval` with `status`, `note`, `unresolved`, and a proposed `outline`. `hasReport` stays false.
+
+```bash
+curl -sS -X POST http://127.0.0.1:8000/api/runs/$ID/approve \
+  -H 'content-type: application/json' \
+  -d '{"note":"ok"}'
+```
+
+Expect `backendStatus` `SYNTHESIZING` only after that call. Before it, the run is `awaiting_review` / `Awaiting approval`, the critic node is `waiting_approval`, and synthesis output is null.
+
+```bash
+curl -sS -X POST http://127.0.0.1:8000/api/runs/$ID/revise \
+  -H 'content-type: application/json' \
+  -d '{"note":"Fetch the primary note that defines the replay bound."}'
+```
+
+Expect `200`, `backendStatus` `RUNNING`, and one new research task. A second revise returns `409`. Approve on a `RUNNING` run returns `409`.

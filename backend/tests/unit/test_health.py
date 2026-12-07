@@ -37,5 +37,7 @@ def test_openapi_lists_health_and_runs() -> None:
         "/health",
         "/api/runs",
         "/api/runs/{run_id}",
+        "/api/runs/{run_id}/approve",
         "/api/runs/{run_id}/graph",
+        "/api/runs/{run_id}/revise",
     }

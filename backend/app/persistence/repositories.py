@@ -31,9 +31,9 @@ from app.persistence.models import (
 class TransitionConflict(Exception):
     """Another writer already changed this run's status or version."""
 
-    def __init__(self, run_id: uuid.UUID) -> None:
+    def __init__(self, run_id: uuid.UUID, message: str | None = None) -> None:
         self.run_id = run_id
-        super().__init__(f"Run {run_id} did not match the expected status and version.")
+        super().__init__(message or f"Run {run_id} did not match the expected status and version.")
 
 
 class RunNotFound(Exception):
@@ -66,6 +66,30 @@ class NewEvidence:
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _ready_for_gate(tasks: list[ResearchTask]) -> bool:
+    research = [task for task in tasks if task.task_type == "research"]
+    critic = next((task for task in tasks if task.task_type == "critic"), None)
+    if not research or critic is None or critic.status != "completed":
+        return False
+    return all(task.status in {"completed", "failed"} for task in research)
+
+
+def _revision_slot(tasks: list[ResearchTask]) -> tuple[str, str]:
+    originals = [
+        task
+        for task in tasks
+        if task.task_type == "research" and not task.id.endswith("-revision")
+    ]
+    originals.sort(key=lambda task: task.id)
+    taken = {task.id for task in tasks}
+    for task in originals:
+        candidate = f"{task.id}-revision"
+        if candidate not in taken and len(candidate) <= 32:
+            return candidate, task.id
+    parent = originals[0].id if originals else "research-1"
+    return "human-revision", parent
 
 
 class ResearchRepository:
@@ -553,6 +577,146 @@ class ResearchRepository:
             row = await self.session.get(Evidence, evidence_id)
             if row is not None:
                 row.support_status = support_status
+
+    async def list_approvals(self, run_id: uuid.UUID) -> list[Approval]:
+        rows = await self.session.scalars(
+            select(Approval).where(Approval.run_id == run_id).order_by(Approval.created_at.asc())
+        )
+        return list(rows.all())
+
+    async def submit_for_approval(self, run_id: uuid.UUID) -> ResearchRun | None:
+        """Stop a finished run at the gate. A second call does not add another pending row."""
+
+        async with self.session.begin():
+            run = await self._lock_run(run_id)
+            if run.status != RunStatus.RUNNING.value:
+                return None
+            tasks = list(
+                (
+                    await self.session.scalars(
+                        select(ResearchTask).where(ResearchTask.run_id == run_id)
+                    )
+                ).all()
+            )
+            if not _ready_for_gate(tasks):
+                return None
+            pending = await self.session.scalar(
+                select(Approval).where(Approval.run_id == run_id, Approval.status == "pending")
+            )
+            if pending is not None:
+                return None
+            now = _now()
+            new_status = transition(run.status, RunEvent.SUBMIT_FOR_APPROVAL)
+            run.status = new_status.value
+            run.current_phase = frontend_status(new_status).phase
+            run.version += 1
+            run.updated_at = now
+            self.session.add(
+                Approval(
+                    id=uuid.uuid4(),
+                    run_id=run_id,
+                    status="pending",
+                    reviewer_instruction="",
+                    created_at=now,
+                )
+            )
+            await self._append_event(
+                run_id=run_id,
+                event_type=RunEvent.SUBMIT_FOR_APPROVAL.value,
+                payload={"from": RunStatus.RUNNING.value, "to": new_status.value},
+                timestamp=now,
+            )
+        return run
+
+    async def approve_run(self, run_id: uuid.UUID, note: str) -> ResearchRun:
+        async with self.session.begin():
+            run = await self._lock_run(run_id)
+            if run.status != RunStatus.WAITING_APPROVAL.value:
+                raise TransitionConflict(run_id)
+            approval = await self.session.scalar(
+                select(Approval).where(Approval.run_id == run_id, Approval.status == "pending")
+            )
+            if approval is None:
+                raise TransitionConflict(run_id)
+            now = _now()
+            approval.status = "approved"
+            approval.reviewer_instruction = note
+            approval.resolved_at = now
+            new_status = transition(run.status, RunEvent.APPROVE)
+            run.status = new_status.value
+            run.current_phase = frontend_status(new_status).phase
+            run.version += 1
+            run.updated_at = now
+            await self._append_event(
+                run_id=run_id,
+                event_type=RunEvent.APPROVE.value,
+                payload={"from": RunStatus.WAITING_APPROVAL.value, "to": new_status.value},
+                timestamp=now,
+            )
+        return run
+
+    async def revise_run(self, run_id: uuid.UUID, note: str) -> ResearchRun:
+        """One human revision. A second revise on this run conflicts."""
+
+        async with self.session.begin():
+            run = await self._lock_run(run_id)
+            if run.status != RunStatus.WAITING_APPROVAL.value:
+                raise TransitionConflict(run_id)
+            already = await self.session.scalar(
+                select(Approval).where(Approval.run_id == run_id, Approval.status == "revised")
+            )
+            if already is not None:
+                raise TransitionConflict(run_id, "This run was already revised.")
+            approval = await self.session.scalar(
+                select(Approval).where(Approval.run_id == run_id, Approval.status == "pending")
+            )
+            if approval is None:
+                raise TransitionConflict(run_id)
+            tasks = list(
+                (
+                    await self.session.scalars(
+                        select(ResearchTask).where(ResearchTask.run_id == run_id)
+                    )
+                ).all()
+            )
+            task_id, parent_id = _revision_slot(tasks)
+            now = _now()
+            self.session.add(
+                ResearchTask(
+                    id=task_id,
+                    run_id=run_id,
+                    task_type="research",
+                    title="Revision requested",
+                    question=note,
+                    dependencies=[parent_id],
+                    status="ready",
+                    attempt_count=0,
+                    max_attempts=2,
+                    assigned_worker="researcher",
+                    input_json={"question": note, "dependencies": [parent_id]},
+                    created_at=now,
+                    version=1,
+                )
+            )
+            approval.status = "revised"
+            approval.reviewer_instruction = note
+            approval.resolved_at = now
+            new_status = transition(run.status, RunEvent.REVISE)
+            run.status = new_status.value
+            run.current_phase = frontend_status(new_status).phase
+            run.version += 1
+            run.updated_at = now
+            await self._append_event(
+                run_id=run_id,
+                event_type=RunEvent.REVISE.value,
+                payload={
+                    "from": RunStatus.WAITING_APPROVAL.value,
+                    "to": new_status.value,
+                    "task_id": task_id,
+                },
+                timestamp=now,
+            )
+        return run
 
     async def count_tool_calls(self, idempotency_key: str) -> int:
         count = await self.session.scalar(

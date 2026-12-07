@@ -44,6 +44,20 @@ async def plan_claimed(
     await repo.store_plan(run_id, version, list(planned.plan.tasks))
 
 
+async def approval_gate(session: AsyncSession) -> bool:
+    """Move one finished run to WAITING_APPROVAL. Does not synthesize."""
+
+    repo = ResearchRepository(session)
+    runs = await repo.list_by_status(RunStatus.RUNNING.value)
+    if session.in_transaction():
+        await session.commit()
+    for run in runs:
+        opened = await repo.submit_for_approval(run.id)
+        if opened is not None:
+            return True
+    return False
+
+
 async def run_research(session: AsyncSession, run_id, **kwargs: object) -> None:
     """Keep scheduling until this run has no ready research work."""
 
