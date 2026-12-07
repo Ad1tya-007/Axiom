@@ -85,3 +85,40 @@ docker compose exec postgres psql -U axiom -d axiom -c "DELETE FROM execution_ev
 ```
 
 The second event insert fails on `ix_execution_events_run_id_sequence`. The last statement removes the throwaway run.
+
+## API and planning worker
+
+`make api` and `make worker` use the host virtualenv. The Compose `api` and `worker` services use `backend/Dockerfile` (Python 3.12, non-root user) and `DATABASE_URL=postgresql+asyncpg://axiom:axiom@postgres:5432/axiom`. Demo mode stays on. Local checks use uvicorn on the host, not the image.
+
+```bash
+make db
+cd backend && alembic upgrade head
+uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
+```
+
+In a second shell, with the same virtualenv:
+
+```bash
+source backend/.venv/bin/activate
+python -m app.worker
+```
+
+Create a run. The response is `201` with `backendStatus` `CREATED`. The API does not plan inline.
+
+```bash
+curl -sS -X POST http://127.0.0.1:8000/api/runs \
+  -H 'content-type: application/json' \
+  -d '{"question":"How does Postgres replay a WAL record after a crash?","config":{"depth":"survey","sources":"primary","budget":"tight"}}'
+```
+
+Poll the run the worker claimed:
+
+```bash
+curl -sS http://127.0.0.1:8000/api/runs/$ID
+curl -sS http://127.0.0.1:8000/api/runs/$ID/graph
+curl -sS 'http://127.0.0.1:8000/api/runs?limit=1'
+```
+
+After planning, the detail shows `backendStatus` `RUNNING`, `status` `running`, `phase` `Research`, `startedAt` set, and `durationMs` null. The graph has 6 nodes. `POST` with `{"question":""}` returns `422`. `GET /api/runs/not-a-uuid` returns `404`.
+
+`make api` is the same uvicorn command. `make worker` runs `PYTHONPATH=backend python -m app.worker`. The worker polls once a second.

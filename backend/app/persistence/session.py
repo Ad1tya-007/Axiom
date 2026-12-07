@@ -27,6 +27,18 @@ def create_sessionmaker(
     return async_sessionmaker(engine or create_engine(), expire_on_commit=False)
 
 
+_shared: async_sessionmaker[AsyncSession] | None = None
+
+
+def get_sessionmaker() -> async_sessionmaker[AsyncSession]:
+    """One engine for the API and the worker process."""
+
+    global _shared
+    if _shared is None:
+        _shared = create_sessionmaker(create_engine())
+    return _shared
+
+
 async def database_is_up() -> bool:
     """Return whether ``SELECT 1`` succeeds. Connection failures stay internal."""
 

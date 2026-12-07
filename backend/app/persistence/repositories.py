@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domain.schemas import Task as PlannedTask
 from app.domain.state_machine import RunEvent, RunStatus, frontend_status, transition
 from app.persistence.models import (
     Approval,
@@ -312,6 +313,156 @@ class ResearchRepository:
             select(func.count()).select_from(Evidence).where(Evidence.run_id == run_id)
         )
         return int(count or 0)
+
+    async def list_runs(
+        self, *, limit: int, before: tuple[datetime, uuid.UUID] | None = None
+    ) -> list[ResearchRun]:
+        statement = select(ResearchRun).order_by(
+            ResearchRun.created_at.desc(), ResearchRun.id.desc()
+        )
+        if before is not None:
+            created_at, run_id = before
+            statement = statement.where(
+                tuple_(ResearchRun.created_at, ResearchRun.id) < tuple_(created_at, run_id)
+            )
+        statement = statement.limit(limit)
+        return list((await self.session.scalars(statement)).all())
+
+    async def count_sources(self, run_id: uuid.UUID) -> int:
+        count = await self.session.scalar(
+            select(func.count()).select_from(Source).where(Source.run_id == run_id)
+        )
+        return int(count or 0)
+
+    async def list_tasks(self, run_id: uuid.UUID) -> list[ResearchTask]:
+        rows = await self.session.scalars(
+            select(ResearchTask)
+            .where(ResearchTask.run_id == run_id)
+            .order_by(ResearchTask.created_at.asc(), ResearchTask.id.asc())
+        )
+        return list(rows.all())
+
+    async def list_sources(self, run_id: uuid.UUID) -> list[Source]:
+        rows = await self.session.scalars(select(Source).where(Source.run_id == run_id))
+        return list(rows.all())
+
+    async def list_evidence(self, run_id: uuid.UUID) -> list[Evidence]:
+        rows = await self.session.scalars(select(Evidence).where(Evidence.run_id == run_id))
+        return list(rows.all())
+
+    async def claim_created(self, run_id: uuid.UUID) -> ResearchRun | None:
+        """Compare-and-set one run from CREATED to PLANNING."""
+
+        async with self.session.begin():
+            run = await self.session.get(ResearchRun, run_id, with_for_update=True)
+            if run is None or run.status != RunStatus.CREATED.value:
+                return None
+            await self._mark_planning(run)
+        return run
+
+    async def claim_next_created(self) -> ResearchRun | None:
+        """Move the oldest CREATED run to PLANNING. A second worker skips the locked row."""
+
+        async with self.session.begin():
+            run = await self.session.scalar(
+                select(ResearchRun)
+                .where(ResearchRun.status == RunStatus.CREATED.value)
+                .order_by(ResearchRun.created_at.asc(), ResearchRun.id.asc())
+                .limit(1)
+                .with_for_update(skip_locked=True)
+            )
+            if run is None:
+                return None
+            await self._mark_planning(run)
+        return run
+
+    async def _mark_planning(self, run: ResearchRun) -> None:
+        now = _now()
+        new_status = transition(run.status, RunEvent.START_PLANNING)
+        run.status = new_status.value
+        run.current_phase = frontend_status(new_status).phase
+        run.version += 1
+        run.updated_at = now
+        await self._append_event(
+            run_id=run.id,
+            event_type=RunEvent.START_PLANNING.value,
+            payload={"from": RunStatus.CREATED.value, "to": new_status.value},
+            timestamp=now,
+        )
+
+    async def fail_run(
+        self,
+        run_id: uuid.UUID,
+        expected_status: RunStatus | str,
+        expected_version: int,
+        summary: str,
+    ) -> ResearchRun:
+        async with self.session.begin():
+            run = await self._lock_run(run_id)
+            current = RunStatus(expected_status)
+            if run.status != current.value or run.version != expected_version:
+                raise TransitionConflict(run_id)
+            now = _now()
+            new_status = transition(run.status, RunEvent.FAIL)
+            run.status = new_status.value
+            run.current_phase = frontend_status(new_status).phase
+            run.error_summary = summary
+            run.completed_at = now
+            run.version += 1
+            run.updated_at = now
+            await self._append_event(
+                run_id=run_id,
+                event_type=RunEvent.FAIL.value,
+                payload={"from": current.value, "to": new_status.value, "error": summary},
+                timestamp=now,
+            )
+        return run
+
+    async def store_plan(
+        self, run_id: uuid.UUID, expected_version: int, tasks: list[PlannedTask]
+    ) -> ResearchRun:
+        """Insert the plan and enter RUNNING in one transaction."""
+
+        async with self.session.begin():
+            run = await self._lock_run(run_id)
+            if run.status != RunStatus.PLANNING.value or run.version != expected_version:
+                raise TransitionConflict(run_id)
+            now = _now()
+            for index, task in enumerate(tasks):
+                status = "ready" if task.task_type == "research" and not task.dependencies else "queued"
+                self.session.add(
+                    ResearchTask(
+                        id=task.id,
+                        run_id=run_id,
+                        task_type=task.task_type,
+                        title=task.title,
+                        question=task.question,
+                        dependencies=list(task.dependencies),
+                        status=status,
+                        attempt_count=0,
+                        max_attempts=2,
+                        assigned_worker=task.assigned_role,
+                        input_json={
+                            "question": task.question,
+                            "dependencies": list(task.dependencies),
+                        },
+                        created_at=now + timedelta(microseconds=index),
+                        version=1,
+                    )
+                )
+            new_status = transition(run.status, RunEvent.ACCEPT_PLAN)
+            run.status = new_status.value
+            run.current_phase = frontend_status(new_status).phase
+            run.started_at = now
+            run.version += 1
+            run.updated_at = now
+            await self._append_event(
+                run_id=run_id,
+                event_type=RunEvent.ACCEPT_PLAN.value,
+                payload={"task_ids": [task.id for task in tasks]},
+                timestamp=now,
+            )
+        return run
 
     async def count_tool_calls(self, idempotency_key: str) -> int:
         count = await self.session.scalar(
