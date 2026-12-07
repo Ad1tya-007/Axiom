@@ -21,7 +21,7 @@ from app.domain.budgets import (
     backoff_delay,
     classify_error,
 )
-from app.persistence.models import ExecutionEvent, ToolCall
+from app.persistence.models import ExecutionEvent, ResearchRun, ToolCall
 from app.persistence.repositories import ResearchRepository
 from app.tools.calculate import calculate
 from app.tools.fetch import fetch_page
@@ -192,6 +192,9 @@ class ToolGateway:
         key: str | None = None,
     ) -> None:
         async with self.session.begin():
+            run = await self.session.get(ResearchRun, run_id)
+            if result is not None and run is not None and run.status == "CANCELLED":
+                return
             if key is not None and result is not None:
                 row = await self._locked(key)
                 if row is not None:

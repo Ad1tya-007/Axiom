@@ -59,7 +59,11 @@ async def approval_gate(session: AsyncSession) -> bool:
 
 
 async def run_research(session: AsyncSession, run_id, **kwargs: object) -> None:
-    """Keep scheduling until this run has no ready research work."""
+    """Keep scheduling until this run has no ready research work.
+
+    Only a RUNNING run is scheduled. Pause and cancel stop the loop.
+    Completed tasks are not claimed again.
+    """
 
     while await research_pass(session, run_id=run_id, **kwargs):
         pass

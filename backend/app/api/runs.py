@@ -114,6 +114,50 @@ async def read_run(
     )
 
 
+async def _control(session: AsyncSession, run_id: str, action) -> dict[str, object]:
+    repo = ResearchRepository(session)
+    parsed = _parse_run_id(run_id)
+    try:
+        run = await action(repo, parsed)
+    except RunNotFound as exc:
+        raise ApiError(404, "not_found", "Run not found.") from exc
+    except TransitionConflict as exc:
+        message = str(exc)
+        if message.startswith("Run "):
+            message = "That control is not allowed from the current status."
+        raise ApiError(409, "invalid_transition", message) from exc
+    return present_run(
+        run,
+        source_count=await repo.count_sources(run.id),
+        demo_mode=get_settings().demo_mode,
+        approval=await _approval_view(repo, run.id),
+    )
+
+
+@router.post("/runs/{run_id}/pause")
+async def pause_run(
+    run_id: str,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> dict[str, object]:
+    return await _control(session, run_id, lambda repo, parsed: repo.pause_run(parsed))
+
+
+@router.post("/runs/{run_id}/resume")
+async def resume_run(
+    run_id: str,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> dict[str, object]:
+    return await _control(session, run_id, lambda repo, parsed: repo.resume_run(parsed))
+
+
+@router.post("/runs/{run_id}/cancel")
+async def cancel_run(
+    run_id: str,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> dict[str, object]:
+    return await _control(session, run_id, lambda repo, parsed: repo.cancel_run(parsed))
+
+
 @router.post("/runs/{run_id}/approve")
 async def approve_run(
     run_id: str,
