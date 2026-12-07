@@ -11,3 +11,18 @@ npm run dev
 ```
 
 See [frontend/README.md](frontend/README.md) for the design system, fixture mode, and the seam a later API should use.
+
+## Backend
+
+No API keys are required. Demo mode is the default. The commands below match [backend/BACKEND_COMMANDS.md](backend/BACKEND_COMMANDS.md).
+
+```bash
+python3.12 -m venv backend/.venv
+source backend/.venv/bin/activate
+pip install -e "backend[dev]"
+make db
+cd backend && alembic upgrade head && pytest -q && cd ..
+make api
+```
+
+`make api` serves `http://127.0.0.1:8000`. In a second shell with the same virtualenv, `make worker` plans runs created by `POST /api/runs`. Postgres in Docker is `make db`. The Compose `api` and `worker` services use `backend/Dockerfile` when you start them with Docker; the Make targets above use the host virtualenv.

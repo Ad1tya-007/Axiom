@@ -30,7 +30,12 @@ def test_health_reports_database_down(monkeypatch: pytest.MonkeyPatch) -> None:
     assert response.json()["database"] == "down"
 
 
-def test_openapi_lists_only_health() -> None:
+def test_openapi_lists_health_and_runs() -> None:
     response = client.get("/openapi.json")
     assert response.status_code == 200
-    assert list(response.json()["paths"]) == ["/health"]
+    assert set(response.json()["paths"]) == {
+        "/health",
+        "/api/runs",
+        "/api/runs/{run_id}",
+        "/api/runs/{run_id}/graph",
+    }
