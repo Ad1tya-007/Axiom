@@ -1,6 +1,6 @@
 # Implementation status
 
-Step 8 is in place: `Budget` enforces tool-call, iteration, repair, revision, and wall-clock caps, and `classify_error` labels failures. Nothing past that step is built.
+Step 9 is in place: repositories commit status changes, task evidence, and tool results in one transaction. A compare-and-set transition keeps a single event when two writers race. Nothing past that step is built.
 
 ## Checklist
 
@@ -12,7 +12,7 @@ Step 8 is in place: `Budget` enforces tool-call, iteration, repair, revision, an
 - [x] Step 6 — Run state machine
 - [x] Step 7 — Plan graph validation
 - [x] Step 8 — Budgets and error classification
-- [ ] Step 9 — Repositories and transactional commits
+- [x] Step 9 — Repositories and transactional commits
 - [ ] Step 10 — Deterministic demo providers
 - [ ] Step 11 — Safe calculator
 - [ ] Step 12 — Search tool on the demo provider
