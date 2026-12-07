@@ -1,6 +1,6 @@
 # Implementation status
 
-Step 9 is in place: repositories commit status changes, task evidence, and tool results in one transaction. A compare-and-set transition keeps a single event when two writers race. Nothing past that step is built.
+Step 10 is in place: the demo provider returns deterministic plans, search hits, and page text, and is not selected when demo mode is off. Nothing past that step is built.
 
 ## Checklist
 
@@ -13,7 +13,7 @@ Step 9 is in place: repositories commit status changes, task evidence, and tool 
 - [x] Step 7 — Plan graph validation
 - [x] Step 8 — Budgets and error classification
 - [x] Step 9 — Repositories and transactional commits
-- [ ] Step 10 — Deterministic demo providers
+- [x] Step 10 — Deterministic demo providers
 - [ ] Step 11 — Safe calculator
 - [ ] Step 12 — Search tool on the demo provider
 - [ ] Step 13 — Page fetch and SSRF defenses
