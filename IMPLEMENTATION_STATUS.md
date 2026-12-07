@@ -1,13 +1,13 @@
 # Implementation status
 
-Step 3 is in place: `docker compose` starts Postgres 16 as user `axiom` on port 5432, with named volume `axiom_pg`. `make db` waits until that service is healthy. `GET /health` reports `database: "skipped"` until the app connects. Nothing past that step is built.
+Step 4 is in place: Alembic revision `0001_initial` creates the normalized tables, foreign keys, and uniqueness rules. `GET /health` runs `SELECT 1` and reports `database: "up"`, or HTTP 503 with `database: "down"` when Postgres is unreachable. Nothing past that step is built.
 
 ## Checklist
 
 - [x] Step 1 — Scaffold the backend package
 - [x] Step 2 — Configuration and the env template
 - [x] Step 3 — PostgreSQL in Docker Compose
-- [ ] Step 4 — Tables, constraints, and the first migration
+- [x] Step 4 — Tables, constraints, and the first migration
 - [ ] Step 5 — Pydantic domain contracts
 - [ ] Step 6 — Run state machine
 - [ ] Step 7 — Plan graph validation

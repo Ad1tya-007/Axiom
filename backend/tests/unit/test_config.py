@@ -131,13 +131,18 @@ def test_get_settings_logs_missing_keys_once(
     assert json.loads(lines[0])["absent_keys"] == ["LLM_API_KEY", "SEARCH_API_KEY"]
 
 
+async def _database_up() -> bool:
+    return True
+
+
 def test_health_reports_demo_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     _reset_absence_log()
+    monkeypatch.setattr("app.main.database_is_up", _database_up)
     for name in ("LLM_API_KEY", "SEARCH_API_KEY", "AXIOM_DEMO_MODE"):
         monkeypatch.delenv(name, raising=False)
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "demoMode": True, "database": "skipped"}
+    assert response.json() == {"status": "ok", "demoMode": True, "database": "up"}
 
 
 def test_health_reports_live_mode_without_echoing_secrets(
@@ -150,7 +155,8 @@ def test_health_reports_live_mode_without_echoing_secrets(
     monkeypatch.setenv("LLM_PROVIDER", "fixture")
     monkeypatch.setenv("SEARCH_PROVIDER", "fixture")
     monkeypatch.setenv("LLM_MODEL", "fixture")
+    monkeypatch.setattr("app.main.database_is_up", _database_up)
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "demoMode": False, "database": "skipped"}
+    assert response.json() == {"status": "ok", "demoMode": False, "database": "up"}
     assert _SECRET not in response.text
