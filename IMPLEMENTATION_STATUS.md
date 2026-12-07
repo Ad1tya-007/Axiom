@@ -1,6 +1,6 @@
 # Implementation status
 
-Step 19 is in place: after the critic, the worker stops at `WAITING_APPROVAL` with one pending approval. Nothing past that step is built.
+Step 20 is in place: after approval, the worker stores a validated report and the Markdown download. Nothing past that step is built.
 
 ## Checklist
 
@@ -23,7 +23,7 @@ Step 19 is in place: after the critic, the worker stops at `WAITING_APPROVAL` wi
 - [x] Step 17 — Research worker and the scheduler
 - [x] Step 18 — Evidence critic and citation checks
 - [x] Step 19 — Human approval gate
-- [ ] Step 20 — Synthesizer, report persistence, and Markdown download
+- [x] Step 20 — Synthesizer, report persistence, and Markdown download
 - [ ] Step 21 — Pause, resume, and cancel
 - [ ] Step 22 — SSE with replay
 - [ ] Step 23 — LangGraph checkpoints and restart recovery

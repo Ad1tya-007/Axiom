@@ -266,6 +266,21 @@ def approval_payload(approval: Approval, unresolved: list[str]) -> dict[str, obj
     }
 
 
+def present_report(run: ResearchRun, report: object, sources: list[Source]) -> dict[str, object]:
+    stored = report.structured_sections
+    return {
+        "runId": str(run.id),
+        "title": stored["title"],
+        "summary": stored["summary"],
+        "generatedAt": _iso(report.created_at),
+        "citationCoverage": stored["citationCoverage"],
+        "outline": stored["outline"],
+        "blocks": stored["blocks"],
+        "sources": [_source_json(source) for source in sources],
+        "limitations": stored["limitations"],
+    }
+
+
 def _iso(value: datetime | None) -> str | None:
     if value is None:
         return None

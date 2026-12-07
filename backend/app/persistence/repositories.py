@@ -327,6 +327,47 @@ class ResearchRepository:
             self.session.add(report)
         return report
 
+    async def complete_with_report(
+        self,
+        run_id: uuid.UUID,
+        expected_version: int,
+        *,
+        markdown: str,
+        sections: dict[str, object],
+        citation_map: dict[str, object],
+    ) -> Report:
+        """Store the report and complete the run in one transaction."""
+
+        async with self.session.begin():
+            run = await self._lock_run(run_id)
+            if run.status != RunStatus.SYNTHESIZING.value or run.version != expected_version:
+                raise TransitionConflict(run_id)
+            now = _now()
+            report = Report(
+                id=uuid.uuid4(),
+                run_id=run_id,
+                markdown=markdown,
+                structured_sections=sections,
+                citation_map=citation_map,
+                created_at=now,
+            )
+            self.session.add(report)
+            await self.session.flush()
+            new_status = transition(run.status, RunEvent.COMPLETE)
+            run.final_report_id = report.id
+            run.status = new_status.value
+            run.current_phase = frontend_status(new_status).phase
+            run.completed_at = now
+            run.updated_at = now
+            run.version += 1
+            await self._append_event(
+                run_id=run_id,
+                event_type=RunEvent.COMPLETE.value,
+                payload={"from": RunStatus.SYNTHESIZING.value, "to": new_status.value, "report_id": str(report.id)},
+                timestamp=now,
+            )
+        return report
+
     async def count_events(self, run_id: uuid.UUID) -> int:
         count = await self.session.scalar(
             select(func.count()).select_from(ExecutionEvent).where(ExecutionEvent.run_id == run_id)
