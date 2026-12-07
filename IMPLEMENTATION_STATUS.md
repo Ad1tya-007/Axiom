@@ -1,6 +1,6 @@
 # Implementation status
 
-Step 14 is in place: the tool gateway is the only path that runs a tool. It enforces idempotency, budgets, retries, and records `tool.completed` or `tool.failed`. Nothing past that step is built.
+Step 15 is in place: the supervisor asks for one plan, validates it, and may repair it once. It does not write run status. Nothing past that step is built.
 
 ## Checklist
 
@@ -18,7 +18,7 @@ Step 14 is in place: the tool gateway is the only path that runs a tool. It enfo
 - [x] Step 12 — Search tool on the demo provider
 - [x] Step 13 — Page fetch and SSRF defenses
 - [x] Step 14 — Tool gateway
-- [ ] Step 15 — Supervisor planning and one repair
+- [x] Step 15 — Supervisor planning and one repair
 - [ ] Step 16 — Create-run API and the planning worker
 - [ ] Step 17 — Research worker and the scheduler
 - [ ] Step 18 — Evidence critic and citation checks
