@@ -828,6 +828,14 @@ class ResearchRepository:
         )
         return int(count or 0)
 
+    async def events_after(self, run_id: uuid.UUID, after: int) -> list[ExecutionEvent]:
+        rows = await self.session.scalars(
+            select(ExecutionEvent)
+            .where(ExecutionEvent.run_id == run_id, ExecutionEvent.sequence > after)
+            .order_by(ExecutionEvent.sequence.asc())
+        )
+        return list(rows.all())
+
     async def _lock_run(self, run_id: uuid.UUID) -> ResearchRun:
         run = await self.session.get(ResearchRun, run_id, with_for_update=True)
         if run is None:

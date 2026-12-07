@@ -7,14 +7,15 @@ import uuid
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
-from fastapi.responses import JSONResponse, Response
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import ApiError
 from app.core.config import get_settings
 from app.domain.schemas import CreateRunRequest
+from app.events.sse import HEARTBEAT_SECONDS, frames
 from app.persistence.models import Report
 from app.persistence.repositories import ResearchRepository, RunNotFound, TransitionConflict
 from app.persistence.session import get_sessionmaker
@@ -270,4 +271,32 @@ async def read_graph(
         await repo.list_tasks(parsed),
         await repo.list_sources(parsed),
         await repo.list_evidence(parsed),
+    )
+
+
+@router.get("/runs/{run_id}/events")
+async def read_events(
+    run_id: str,
+    request: Request,
+    after: Annotated[int | None, Query()] = None,
+    once: Annotated[bool, Query()] = False,
+) -> StreamingResponse:
+    parsed = _parse_run_id(run_id)
+    maker = get_sessionmaker()
+    async with maker() as session:
+        try:
+            await ResearchRepository(session).get_run(parsed)
+        except RunNotFound as exc:
+            raise ApiError(404, "not_found", "Run not found.") from exc
+    header = request.headers.get("last-event-id")
+    start = after or 0
+    if header:
+        try:
+            start = int(header)
+        except ValueError:
+            start = 0
+    return StreamingResponse(
+        frames(maker, parsed, start, heartbeat=HEARTBEAT_SECONDS, once=once),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
