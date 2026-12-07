@@ -1,6 +1,6 @@
 # Implementation status
 
-Step 16 is in place: `POST /api/runs` stores a `CREATED` run and returns. The worker claims it, plans it, and moves it to `RUNNING`. Nothing past that step is built.
+Step 17 is in place: while a run is `RUNNING`, the scheduler starts ready research tasks, up to three at a time, and stores fetched passages. Nothing past that step is built.
 
 ## Checklist
 
@@ -20,7 +20,7 @@ Step 16 is in place: `POST /api/runs` stores a `CREATED` run and returns. The wo
 - [x] Step 14 — Tool gateway
 - [x] Step 15 — Supervisor planning and one repair
 - [x] Step 16 — Create-run API and the planning worker
-- [ ] Step 17 — Research worker and the scheduler
+- [x] Step 17 — Research worker and the scheduler
 - [ ] Step 18 — Evidence critic and citation checks
 - [ ] Step 19 — Human approval gate
 - [ ] Step 20 — Synthesizer, report persistence, and Markdown download

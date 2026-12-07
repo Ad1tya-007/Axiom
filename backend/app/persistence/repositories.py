@@ -183,6 +183,7 @@ class ResearchRepository:
             task.output_json = output
             task.status = "completed"
             task.completed_at = now
+            task.lease_expires_at = None
             task.version += 1
             stored_sources: list[Source] = []
             for item in sources:
@@ -463,6 +464,89 @@ class ResearchRepository:
                 timestamp=now,
             )
         return run
+
+    async def list_by_status(self, status: str) -> list[ResearchRun]:
+        rows = await self.session.scalars(
+            select(ResearchRun)
+            .where(ResearchRun.status == status)
+            .order_by(ResearchRun.created_at.asc(), ResearchRun.id.asc())
+        )
+        return list(rows.all())
+
+    async def promote_ready(self, run_id: uuid.UUID) -> None:
+        """Queued research tasks whose dependencies are completed become ready."""
+
+        async with self.session.begin():
+            tasks = list(
+                (
+                    await self.session.scalars(
+                        select(ResearchTask)
+                        .where(ResearchTask.run_id == run_id)
+                        .with_for_update()
+                    )
+                ).all()
+            )
+            by_id = {task.id: task for task in tasks}
+            for task in tasks:
+                if task.task_type != "research" or task.status != "queued":
+                    continue
+                if all(by_id[dep].status == "completed" for dep in task.dependencies if dep in by_id):
+                    task.status = "ready"
+
+    async def claim_research_task(
+        self,
+        run_id: uuid.UUID,
+        task_id: str,
+        *,
+        now: datetime,
+        lease: timedelta,
+    ) -> ResearchTask | None:
+        """Compare-and-set a ready task, or an expired running task, to running."""
+
+        async with self.session.begin():
+            task = await self.session.get(ResearchTask, (task_id, run_id), with_for_update=True)
+            if task is None or task.task_type != "research":
+                return None
+            lease_open = task.lease_expires_at is not None and task.lease_expires_at > now
+            if task.status == "running" and lease_open:
+                return None
+            if task.status not in {"ready", "running"}:
+                return None
+            task.status = "running"
+            task.attempt_count += 1
+            task.lease_expires_at = now + lease
+            if task.started_at is None:
+                task.started_at = now
+            task.version += 1
+        return task
+
+    async def refresh_lease(
+        self, run_id: uuid.UUID, task_id: str, *, now: datetime, lease: timedelta
+    ) -> None:
+        async with self.session.begin():
+            task = await self.session.get(ResearchTask, (task_id, run_id), with_for_update=True)
+            if task is None or task.status != "running":
+                return
+            task.lease_expires_at = now + lease
+
+    async def set_counters(self, run_id: uuid.UUID, *, iterations: int, tool_calls: int) -> None:
+        async with self.session.begin():
+            run = await self._lock_run(run_id)
+            run.iteration_count = iterations
+            run.tool_call_count = tool_calls
+            run.updated_at = _now()
+
+    async def fail_task(self, run_id: uuid.UUID, task_id: str, error: dict[str, object]) -> None:
+        async with self.session.begin():
+            task = await self.session.get(ResearchTask, (task_id, run_id), with_for_update=True)
+            if task is None:
+                return
+            now = _now()
+            task.status = "failed"
+            task.error_json = error
+            task.completed_at = now
+            task.lease_expires_at = None
+            task.version += 1
 
     async def count_tool_calls(self, idempotency_key: str) -> int:
         count = await self.session.scalar(
