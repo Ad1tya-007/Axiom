@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timezone
 
 from app.domain.state_machine import frontend_status
-from app.persistence.models import Evidence, ResearchRun, ResearchTask, Source
+from app.persistence.models import Approval, Evidence, ResearchRun, ResearchTask, Source
 
 _LIVE = {"CREATED", "PLANNING", "RUNNING", "SYNTHESIZING", "WAITING_APPROVAL"}
 _KIND = {"research": "research", "critic": "critic", "synthesis": "synthesis"}
@@ -22,9 +22,15 @@ _SUBTITLE = {
 }
 
 
-def present_run(run: ResearchRun, *, source_count: int, demo_mode: bool) -> dict[str, object]:
+def present_run(
+    run: ResearchRun,
+    *,
+    source_count: int,
+    demo_mode: bool,
+    approval: dict[str, object] | None = None,
+) -> dict[str, object]:
     labels = frontend_status(run.status)
-    return {
+    payload = {
         "id": str(run.id),
         "question": run.question,
         "status": labels.status,
@@ -40,6 +46,9 @@ def present_run(run: ResearchRun, *, source_count: int, demo_mode: bool) -> dict
         "demoMode": demo_mode,
         "backendStatus": run.status,
     }
+    if approval is not None:
+        payload["approval"] = approval
+    return payload
 
 
 def present_graph(
@@ -68,6 +77,10 @@ def present_graph(
         _task_node(task, positions[task.id], sources_by_id, evidence_by_task.get(task.id, []))
         for task in tasks
     )
+    if run.status == "WAITING_APPROVAL":
+        for node in nodes:
+            if node["kind"] == "critic":
+                node["state"] = "waiting_approval"
     states = {node["id"]: node["state"] for node in nodes}
     edges = _edges(tasks, states)
     return {"runId": str(run.id), "nodes": nodes, "edges": edges}
@@ -229,6 +242,27 @@ def _source_json(source: Source) -> dict[str, str]:
         "publisher": source.publisher,
         "retrievedAt": _iso(source.retrieved_at) or "",
         "excerpt": source.excerpt,
+    }
+
+
+_OUTLINE = [
+    {"id": "summary", "label": "Executive summary"},
+    {"id": "findings", "label": "Findings"},
+    {"id": "evidence", "label": "Evidence"},
+    {"id": "conflict", "label": "Disagreements and uncertainties"},
+    {"id": "limits", "label": "Limitations"},
+    {"id": "sources", "label": "Sources"},
+]
+
+
+def approval_payload(approval: Approval, unresolved: list[str]) -> dict[str, object]:
+    """The proposal shown while a person decides. It is not a report."""
+
+    return {
+        "status": approval.status,
+        "note": approval.reviewer_instruction,
+        "unresolved": unresolved,
+        "outline": _OUTLINE,
     }
 
 

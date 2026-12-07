@@ -1,6 +1,6 @@
 # Implementation status
 
-Step 18 is in place: the critic checks citations, may request one revision, and leaves the run `RUNNING`. Nothing past that step is built.
+Step 19 is in place: after the critic, the worker stops at `WAITING_APPROVAL` with one pending approval. Nothing past that step is built.
 
 ## Checklist
 
@@ -22,7 +22,7 @@ Step 18 is in place: the critic checks citations, may request one revision, and 
 - [x] Step 16 — Create-run API and the planning worker
 - [x] Step 17 — Research worker and the scheduler
 - [x] Step 18 — Evidence critic and citation checks
-- [ ] Step 19 — Human approval gate
+- [x] Step 19 — Human approval gate
 - [ ] Step 20 — Synthesizer, report persistence, and Markdown download
 - [ ] Step 21 — Pause, resume, and cancel
 - [ ] Step 22 — SSE with replay

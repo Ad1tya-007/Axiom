@@ -9,16 +9,29 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import ApiError
 from app.core.config import get_settings
 from app.domain.schemas import CreateRunRequest
-from app.persistence.repositories import ResearchRepository, RunNotFound
+from app.persistence.repositories import ResearchRepository, RunNotFound, TransitionConflict
 from app.persistence.session import get_sessionmaker
-from app.presenters.frontend import present_graph, present_run
+from app.presenters.frontend import approval_payload, present_graph, present_run
 
 router = APIRouter(prefix="/api")
+
+
+class ApproveBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    note: str = Field(default="", max_length=2000)
+
+
+class ReviseBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    note: str = Field(min_length=1, max_length=2000)
 
 
 async def get_session() -> AsyncSession:
@@ -96,7 +109,66 @@ async def read_run(
         run,
         source_count=await repo.count_sources(run.id),
         demo_mode=get_settings().demo_mode,
+        approval=await _approval_view(repo, run.id),
     )
+
+
+@router.post("/runs/{run_id}/approve")
+async def approve_run(
+    run_id: str,
+    body: ApproveBody,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> dict[str, object]:
+    return await _decide(session, run_id, note=body.note, revise=False)
+
+
+@router.post("/runs/{run_id}/revise")
+async def revise_run(
+    run_id: str,
+    body: ReviseBody,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> dict[str, object]:
+    return await _decide(session, run_id, note=body.note, revise=True)
+
+
+async def _decide(session: AsyncSession, run_id: str, *, note: str, revise: bool) -> dict[str, object]:
+    repo = ResearchRepository(session)
+    parsed = _parse_run_id(run_id)
+    try:
+        if revise:
+            await repo.revise_run(parsed, note)
+        else:
+            await repo.approve_run(parsed, note)
+    except RunNotFound as exc:
+        raise ApiError(404, "not_found", "Run not found.") from exc
+    except TransitionConflict as exc:
+        message = str(exc)
+        if message.startswith("Run "):
+            action = "Revise" if revise else "Approve"
+            message = f"{action} is only allowed while the run is waiting for approval."
+        raise ApiError(409, "invalid_transition", message) from exc
+    run = await repo.get_run(parsed)
+    return present_run(
+        run,
+        source_count=await repo.count_sources(run.id),
+        demo_mode=get_settings().demo_mode,
+        approval=await _approval_view(repo, run.id),
+    )
+
+
+async def _approval_view(repo: ResearchRepository, run_id: uuid.UUID) -> dict[str, object] | None:
+    approvals = await repo.list_approvals(run_id)
+    if not approvals:
+        return None
+    pending = next((item for item in approvals if item.status == "pending"), None)
+    chosen = pending or approvals[-1]
+    critic = await repo.get_task(run_id, "critic")
+    unresolved: list[str] = []
+    if critic is not None and isinstance(critic.output_json, dict):
+        raw = critic.output_json.get("unresolved")
+        if isinstance(raw, list):
+            unresolved = [str(item) for item in raw]
+    return approval_payload(chosen, unresolved)
 
 
 @router.get("/runs/{run_id}/graph")
