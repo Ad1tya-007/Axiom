@@ -25,4 +25,4 @@ cd backend && alembic upgrade head && pytest -q && cd ..
 make api
 ```
 
-`make api` serves `http://127.0.0.1:8000`. In a second shell with the same virtualenv, `make worker` plans runs created by `POST /api/runs`. Postgres in Docker is `make db`. The Compose `api` and `worker` services use `backend/Dockerfile` when you start them with Docker; the Make targets above use the host virtualenv.
+`make api` serves `http://127.0.0.1:8000`. In a second shell with the same virtualenv, `make worker` plans a created run, schedules ready research tasks (up to three at a time), then runs the citation critic. After the critic the run stays `RUNNING`. Postgres in Docker is `make db`. The Compose `api` and `worker` services use `backend/Dockerfile` when you start them with Docker; the Make targets above use the host virtualenv.

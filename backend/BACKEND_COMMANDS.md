@@ -86,7 +86,7 @@ docker compose exec postgres psql -U axiom -d axiom -c "DELETE FROM execution_ev
 
 The second event insert fails on `ix_execution_events_run_id_sequence`. The last statement removes the throwaway run.
 
-## API and planning worker
+## API and worker
 
 `make api` and `make worker` use the host virtualenv. The Compose `api` and `worker` services use `backend/Dockerfile` (Python 3.12, non-root user) and `DATABASE_URL=postgresql+asyncpg://axiom:axiom@postgres:5432/axiom`. Demo mode stays on. Local checks use uvicorn on the host, not the image.
 
@@ -119,6 +119,6 @@ curl -sS http://127.0.0.1:8000/api/runs/$ID/graph
 curl -sS 'http://127.0.0.1:8000/api/runs?limit=1'
 ```
 
-After planning, the detail shows `backendStatus` `RUNNING`, `status` `running`, `phase` `Research`, `startedAt` set, and `durationMs` null. The graph has 6 nodes. `POST` with `{"question":""}` returns `422`. `GET /api/runs/not-a-uuid` returns `404`.
+After the worker claims the run, the detail shows `backendStatus` `RUNNING`, `status` `running`, `phase` `Research`, `startedAt` set, and `durationMs` null. The graph has 6 nodes. The worker then schedules ready research tasks, up to three at a time, and runs the citation critic. After the critic the run stays `RUNNING`. `POST` with `{"question":""}` returns `422`. `GET /api/runs/not-a-uuid` returns `404`.
 
-`make api` is the same uvicorn command. `make worker` runs `PYTHONPATH=backend python -m app.worker`. The worker polls once a second.
+`make api` is the same uvicorn command. `make worker` runs `PYTHONPATH=backend python -m app.worker`. The worker polls once a second: it plans a created run, schedules ready research tasks (up to three at a time), then runs the citation critic. After the critic the run stays `RUNNING`.
