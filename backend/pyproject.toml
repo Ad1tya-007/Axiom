@@ -17,6 +17,7 @@ dependencies = [
     "asyncpg==0.32.0",
     "langgraph==1.2.25",
     "langgraph-checkpoint-postgres==3.2.1",
+    "psycopg[binary]==3.3.9",
     "opentelemetry-sdk==1.46.1",
     "httpx==0.29.0",
     "uvicorn==0.55.0",
