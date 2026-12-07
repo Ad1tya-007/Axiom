@@ -15,7 +15,7 @@ from sqlalchemy import func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.schemas import Task as PlannedTask
-from app.domain.state_machine import RunEvent, RunStatus, frontend_status, transition
+from app.domain.state_machine import InvalidTransition, RunEvent, RunStatus, frontend_status, transition
 from app.persistence.models import (
     Approval,
     Evidence,
@@ -198,6 +198,9 @@ class ResearchRepository:
         """Store the task output, its sources, its evidence, and the completion event together."""
 
         async with self.session.begin():
+            run = await self._lock_run(run_id)
+            if run.status == RunStatus.CANCELLED.value:
+                raise TransitionConflict(run_id, "Run was cancelled.")
             task = await self.session.get(
                 ResearchTask, (task_id, run_id), with_for_update=True
             )
@@ -757,6 +760,64 @@ class ResearchRepository:
                 },
                 timestamp=now,
             )
+        return run
+
+    async def pause_run(self, run_id: uuid.UUID) -> ResearchRun:
+        """Stop scheduling. A running task with no output returns to ready."""
+
+        async with self.session.begin():
+            run = await self._apply_control(run_id, RunEvent.PAUSE, "run.paused")
+            now = _now()
+            tasks = list(
+                (
+                    await self.session.scalars(
+                        select(ResearchTask)
+                        .where(ResearchTask.run_id == run_id)
+                        .with_for_update()
+                    )
+                ).all()
+            )
+            for task in tasks:
+                if task.status != "running":
+                    continue
+                if task.output_json:
+                    task.status = "completed"
+                    task.completed_at = task.completed_at or now
+                else:
+                    task.status = "ready"
+                task.lease_expires_at = None
+        return run
+
+    async def resume_run(self, run_id: uuid.UUID) -> ResearchRun:
+        """Continue scheduling. Completed tasks are not restarted."""
+
+        async with self.session.begin():
+            return await self._apply_control(run_id, RunEvent.RESUME, "run.resumed")
+
+    async def cancel_run(self, run_id: uuid.UUID) -> ResearchRun:
+        async with self.session.begin():
+            run = await self._apply_control(run_id, RunEvent.CANCEL, "run.cancelled")
+            run.completed_at = run.completed_at or _now()
+        return run
+
+    async def _apply_control(self, run_id: uuid.UUID, event: RunEvent, event_type: str) -> ResearchRun:
+        run = await self._lock_run(run_id)
+        try:
+            new_status = transition(run.status, event)
+        except InvalidTransition as exc:
+            raise TransitionConflict(run_id, str(exc)) from exc
+        now = _now()
+        previous = run.status
+        run.status = new_status.value
+        run.current_phase = frontend_status(new_status).phase
+        run.version += 1
+        run.updated_at = now
+        await self._append_event(
+            run_id=run_id,
+            event_type=event_type,
+            payload={"from": previous, "to": new_status.value, "event": event.value},
+            timestamp=now,
+        )
         return run
 
     async def count_tool_calls(self, idempotency_key: str) -> int:

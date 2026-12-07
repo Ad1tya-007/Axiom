@@ -12,7 +12,7 @@ from app.domain.budgets import Budget, BudgetExhausted, ErrorClass
 from app.domain.schemas import RunConfig
 from app.domain.state_machine import RunStatus
 from app.persistence.models import ResearchRun, ResearchTask
-from app.persistence.repositories import ResearchRepository
+from app.persistence.repositories import ResearchRepository, TransitionConflict
 from app.tools.gateway import ToolError, ToolGateway
 
 LEASE = timedelta(seconds=60)
@@ -91,6 +91,14 @@ async def _execute(
     clock: Callable[[], datetime],
 ) -> None:
     gateway = ToolGateway(session, budget, now=clock)
+    current = await repo.get_task(run.id, task.id)
+    await _release(session)
+    if current is None or current.status != "running":
+        return
+    fresh_run = await repo.get_run(run.id)
+    await _release(session)
+    if fresh_run.status != RunStatus.RUNNING.value:
+        return
     started = clock()
 
     async def refresh() -> None:
@@ -121,6 +129,8 @@ async def _execute(
             task.id,
             {"class": exc.error_class.value, "message": str(exc)},
         )
+    except TransitionConflict:
+        return
 
 
 async def _release(session: AsyncSession) -> None:

@@ -1,6 +1,6 @@
 # Implementation status
 
-Step 20 is in place: after approval, the worker stores a validated report and the Markdown download. Nothing past that step is built.
+Step 21 is in place: pause, resume, and cancel use compare-and-set. Nothing past that step is built.
 
 ## Checklist
 
@@ -24,7 +24,7 @@ Step 20 is in place: after approval, the worker stores a validated report and th
 - [x] Step 18 — Evidence critic and citation checks
 - [x] Step 19 — Human approval gate
 - [x] Step 20 — Synthesizer, report persistence, and Markdown download
-- [ ] Step 21 — Pause, resume, and cancel
+- [x] Step 21 — Pause, resume, and cancel
 - [ ] Step 22 — SSE with replay
 - [ ] Step 23 — LangGraph checkpoints and restart recovery
 - [ ] Step 24 — Crash-test command and the pre-commit window
