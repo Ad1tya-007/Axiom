@@ -1,0 +1,162 @@
+"""Start ready research tasks, up to three at a time."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.agents.researcher import research_task
+from app.domain.budgets import Budget, BudgetExhausted, ErrorClass
+from app.domain.schemas import RunConfig
+from app.domain.state_machine import RunStatus
+from app.persistence.models import ResearchRun, ResearchTask
+from app.persistence.repositories import ResearchRepository
+from app.tools.gateway import ToolError, ToolGateway
+
+LEASE = timedelta(seconds=60)
+REFRESH_AFTER = timedelta(seconds=15)
+CONCURRENCY = 3
+Hook = Callable[[ResearchTask, list[ResearchTask]], Awaitable[None]]
+
+
+def _clock() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+async def research_pass(
+    session: AsyncSession,
+    *,
+    run_id=None,
+    on_claimed: Hook | None = None,
+    concurrency: list[int] | None = None,
+    now: Callable[[], datetime] | None = None,
+) -> bool:
+    """One scheduling pass. Return whether a research task was started."""
+
+    clock = now or _clock
+    repo = ResearchRepository(session)
+    run = await _select_run(repo, run_id)
+    if run is None:
+        return False
+    current_id = run.id
+    await _release(session)
+    await repo.promote_ready(current_id)
+    tasks = await repo.list_tasks(current_id)
+    await _release(session)
+    moment = clock()
+    claimable = [task for task in tasks if _claimable(task, moment)]
+    if not claimable:
+        return False
+    fresh = [task for task in tasks if task.task_type == "research" and _lease_open(task, moment)]
+    slots = CONCURRENCY - len(fresh)
+    if slots <= 0:
+        return False
+    budget = _budget(run)
+    try:
+        budget.consume_iteration()
+    except BudgetExhausted as exc:
+        await repo.fail_run(current_id, RunStatus.RUNNING, run.version, str(exc))
+        return False
+    await repo.set_counters(current_id, iterations=budget.iterations, tool_calls=budget.tool_calls)
+    started_tasks: list[ResearchTask] = []
+    for task in claimable[:slots]:
+        claimed = await repo.claim_research_task(current_id, task.id, now=clock(), lease=LEASE)
+        if claimed is not None:
+            started_tasks.append(claimed)
+    if not started_tasks:
+        return False
+    latest = await repo.list_tasks(current_id)
+    await _release(session)
+    if concurrency is not None:
+        concurrency.append(
+            sum(1 for item in latest if item.task_type == "research" and item.status == "running")
+        )
+    if on_claimed is not None:
+        for claimed in started_tasks:
+            await on_claimed(claimed, latest)
+    for claimed in started_tasks:
+        await _execute(session, repo, run, claimed, budget, clock)
+        await repo.set_counters(current_id, iterations=budget.iterations, tool_calls=budget.tool_calls)
+    return True
+
+
+async def _execute(
+    session: AsyncSession,
+    repo: ResearchRepository,
+    run: ResearchRun,
+    task: ResearchTask,
+    budget: Budget,
+    clock: Callable[[], datetime],
+) -> None:
+    gateway = ToolGateway(session, budget, now=clock)
+    started = clock()
+
+    async def refresh() -> None:
+        nonlocal started
+        if clock() - started >= REFRESH_AFTER:
+            await repo.refresh_lease(run.id, task.id, now=clock(), lease=LEASE)
+            started = clock()
+
+    try:
+        await research_task(
+            gateway,
+            repo,
+            task,
+            run_id=run.id,
+            attempt=task.attempt_count,
+            refresh=refresh,
+        )
+    except BudgetExhausted as exc:
+        await repo.fail_task(
+            run.id,
+            task.id,
+            {"class": ErrorClass.BUDGET.value, "message": str(exc)},
+        )
+        await repo.fail_run(run.id, RunStatus.RUNNING, run.version, str(exc))
+    except ToolError as exc:
+        await repo.fail_task(
+            run.id,
+            task.id,
+            {"class": exc.error_class.value, "message": str(exc)},
+        )
+
+
+async def _release(session: AsyncSession) -> None:
+    if session.in_transaction():
+        await session.commit()
+
+
+async def _select_run(repo: ResearchRepository, run_id) -> ResearchRun | None:
+    if run_id is not None:
+        run = await repo.get_run(run_id)
+        if run.status != RunStatus.RUNNING.value:
+            return None
+        return run
+    for run in await repo.list_by_status(RunStatus.RUNNING.value):
+        tasks = await repo.list_tasks(run.id)
+        if any(task.task_type == "research" and task.status not in {"completed", "failed"} for task in tasks):
+            return run
+    return None
+
+
+def _budget(run: ResearchRun) -> Budget:
+    config = RunConfig.model_validate(run.configuration)
+    started = run.started_at or _clock()
+    budget = Budget.from_config(config, started_at=started)
+    budget.tool_calls = run.tool_call_count
+    budget.iterations = run.iteration_count
+    return budget
+
+
+def _lease_open(task: ResearchTask, now: datetime) -> bool:
+    return task.status == "running" and task.lease_expires_at is not None and task.lease_expires_at > now
+
+
+def _claimable(task: ResearchTask, now: datetime) -> bool:
+    if task.task_type != "research":
+        return False
+    if task.status == "ready":
+        return True
+    return task.status == "running" and not _lease_open(task, now)
