@@ -1,42 +1,107 @@
-"""Poll for planning, research, and one critic pass. One second between idle polls."""
+"""Poll active runs. Startup reloads checkpoints and does not rerun completed tasks."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import uuid
 
-from app.agents.critic import critique_pending
-from app.agents.synthesizer import synthesize_pending
-from app.orchestration.coordinator import approval_gate, plan_once
-from app.orchestration.scheduler import research_pass
+from app.orchestration.checkpointing import open_checkpointer
+from app.orchestration.graph import build_graph
+from app.orchestration.recovery import is_database_outage, recover_run
+from app.persistence.repositories import ResearchRepository
 from app.persistence.session import get_sessionmaker
 
 logger = logging.getLogger("axiom.worker")
 _POLL_SECONDS = 1
+_ACTIVE = ("CREATED", "PLANNING", "RUNNING", "SYNTHESIZING")
 
 
-async def serve() -> None:
-    maker = get_sessionmaker()
+async def serve(only_run_id: str | None = None) -> None:
+    delay = 0.5
     while True:
-        worked = False
         try:
-            async with maker() as session:
-                worked = (
-                    await plan_once(session)
-                    or await research_pass(session)
-                    or await critique_pending(session)
-                    or await approval_gate(session)
-                    or await synthesize_pending(session)
-                )
-        except Exception:
-            logger.exception("worker tick failed")
-        if not worked:
-            await asyncio.sleep(_POLL_SECONDS)
+            async with open_checkpointer() as saver:
+                await _recover(only_run_id)
+                graph = build_graph(saver)
+                delay = 0.5
+                while True:
+                    try:
+                        worked = await _drive(saver, graph, only_run_id)
+                    except Exception as exc:
+                        if is_database_outage(exc):
+                            logger.error("system database unavailable: %s", exc)
+                            await asyncio.sleep(delay)
+                            delay = min(8.0, delay * 2)
+                            break
+                        logger.exception("worker tick failed")
+                        worked = False
+                    if not worked:
+                        await asyncio.sleep(_POLL_SECONDS)
+        except Exception as exc:
+            if is_database_outage(exc):
+                logger.error("system database unavailable: %s", exc)
+                await asyncio.sleep(delay)
+                delay = min(8.0, delay * 2)
+                continue
+            logger.exception("worker stopped")
+            await asyncio.sleep(delay)
+            continue
+
+
+async def _recover(only_run_id: str | None) -> None:
+    maker = get_sessionmaker()
+    async with maker() as session:
+        repo = ResearchRepository(session)
+        if only_run_id:
+            run_ids = [uuid.UUID(only_run_id)]
+        else:
+            run_ids = []
+            for status in ("PLANNING", "RUNNING", "SYNTHESIZING"):
+                run_ids.extend(run.id for run in await repo.list_by_status(status))
+        if session.in_transaction():
+            await session.commit()
+        for run_id in run_ids:
+            run = await repo.get_run(run_id)
+            if run.status in {"PAUSED", "WAITING_APPROVAL"}:
+                continue
+            await recover_run(session, run_id)
+
+
+async def _drive(saver, graph, only_run_id: str | None) -> bool:
+    maker = get_sessionmaker()
+    async with maker() as session:
+        repo = ResearchRepository(session)
+        if only_run_id:
+            runs = [await repo.get_run(uuid.UUID(only_run_id))]
+        else:
+            runs = []
+            for status in _ACTIVE:
+                runs.extend(await repo.list_by_status(status))
+        if session.in_transaction():
+            await session.commit()
+    worked = False
+    for run in runs:
+        if run.status not in _ACTIVE:
+            continue
+        config = {"configurable": {"thread_id": str(run.id)}}
+        existing = await saver.aget_tuple(config)
+        incoming = None if existing is not None else {
+            "run_id": str(run.id),
+            "completed_ids": [],
+            "phase": "plan",
+        }
+        saw = False
+        async for _chunk in graph.astream(incoming, config):
+            saw = True
+        worked = worked or saw
+    return worked
 
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
-    asyncio.run(serve())
+    asyncio.run(serve(os.environ.get("AXIOM_RUN_ID")))
 
 
 if __name__ == "__main__":
