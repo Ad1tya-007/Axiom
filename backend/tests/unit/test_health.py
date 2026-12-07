@@ -11,7 +11,7 @@ def test_health_ok(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name, raising=False)
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "demoMode": True}
+    assert response.json() == {"status": "ok", "demoMode": True, "database": "skipped"}
 
 
 def test_openapi_lists_only_health() -> None:

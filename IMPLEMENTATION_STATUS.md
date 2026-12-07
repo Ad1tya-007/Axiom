@@ -1,12 +1,12 @@
 # Implementation status
 
-Step 2 is in place: settings load from the process environment, a missing model or search key forces demo mode, and `GET /health` returns `demoMode`. `pytest` covers the config rules. Nothing past that step is built.
+Step 3 is in place: `docker compose` starts Postgres 16 as user `axiom` on port 5432, with named volume `axiom_pg`. `make db` waits until that service is healthy. `GET /health` reports `database: "skipped"` until the app connects. Nothing past that step is built.
 
 ## Checklist
 
 - [x] Step 1 — Scaffold the backend package
 - [x] Step 2 — Configuration and the env template
-- [ ] Step 3 — PostgreSQL in Docker Compose
+- [x] Step 3 — PostgreSQL in Docker Compose
 - [ ] Step 4 — Tables, constraints, and the first migration
 - [ ] Step 5 — Pydantic domain contracts
 - [ ] Step 6 — Run state machine
