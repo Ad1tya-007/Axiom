@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.researcher import research_task
 from app.domain.budgets import Budget, BudgetExhausted, ErrorClass
-from app.domain.schemas import RunConfig
+from app.domain.schemas import parse_run_config
 from app.domain.state_machine import RunStatus
 from app.persistence.models import ResearchRun, ResearchTask
 from app.persistence.repositories import ResearchRepository, TransitionConflict
@@ -152,7 +152,7 @@ async def _select_run(repo: ResearchRepository, run_id) -> ResearchRun | None:
 
 
 def _budget(run: ResearchRun) -> Budget:
-    config = RunConfig.model_validate(run.configuration)
+    config = parse_run_config(dict(run.configuration))
     started = run.started_at or _clock()
     budget = Budget.from_config(config, started_at=started)
     budget.tool_calls = run.tool_call_count

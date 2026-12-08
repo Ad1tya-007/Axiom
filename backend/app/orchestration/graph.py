@@ -11,6 +11,7 @@ from langgraph.graph import END, START, StateGraph
 
 from app.agents.critic import critique
 from app.agents.synthesizer import write_report
+from app.evaluation.runner import auto_approve_enabled
 from app.orchestration.coordinator import plan_claimed
 from app.orchestration.scheduler import research_pass
 from app.persistence.repositories import ResearchRepository
@@ -98,7 +99,9 @@ async def gate_node(state: SchedulerState) -> dict[str, object]:
             if session.in_transaction():
                 await session.commit()
             await critique(session, run_id)
-        await repo.submit_for_approval(run_id)
+        opened = await repo.submit_for_approval(run_id)
+        if opened is not None and auto_approve_enabled(dict(opened.configuration)):
+            await repo.approve_run(run_id, "Evaluation harness auto-approved this run.")
         return await _position(repo, run_id)
 
 
