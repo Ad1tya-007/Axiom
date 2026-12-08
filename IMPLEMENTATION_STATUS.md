@@ -1,6 +1,6 @@
 # Implementation status
 
-Step 23 is in place: the worker checkpoints the scheduler in Postgres and recovers without rerunning completed tasks. Nothing past that step is built.
+Step 24 is in place: `crash-test` kills a worker after a checkpoint or a tool return and checks the restart. Nothing past that step is built.
 
 ## Checklist
 
@@ -27,7 +27,7 @@ Step 23 is in place: the worker checkpoints the scheduler in Postgres and recove
 - [x] Step 21 — Pause, resume, and cancel
 - [x] Step 22 — SSE with replay
 - [x] Step 23 — LangGraph checkpoints and restart recovery
-- [ ] Step 24 — Crash-test command and the pre-commit window
+- [x] Step 24 — Crash-test command and the pre-commit window
 - [ ] Step 25 — One live model provider and one live search provider
 - [ ] Step 26 — Evaluation dataset, runner, and results API
 - [ ] Step 27 — Fault injection
