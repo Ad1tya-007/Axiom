@@ -194,3 +194,14 @@ curl -sS -X POST http://127.0.0.1:8000/api/evaluations/run \
 ```
 
 That returns `202` with `suiteVersion` and `runIds`. After the worker finishes the run, `GET /api/evaluations/results` scores `b01` and leaves `b02` as `not_run`. The completion denominator is the number of scored questions, not 20. The cost hint says `token estimate, not provider cost` when the run has no provider cost. `GET /api/evaluations/results?questionId=b01` returns the stored rows, including the rubric. `GET /api/evaluations/export` returns those rows as JSON Lines.
+
+A fault fires once on the first research task:
+
+```bash
+curl -sS -X POST http://127.0.0.1:8000/api/evaluations/run \
+  -H 'content-type: application/json' \
+  -d '{"questionIds":["b01"],"autoApprove":true,"fault":"timeout"}'
+curl -sS http://127.0.0.1:8000/api/evaluations/results
+```
+
+`recovery` then contains a `Timeout` bar. It does not contain a `Worker crash` bar until that fault has been run. `b01.recovery` is `Timeout`. A question that was not given a fault keeps `recovery` as `—`.

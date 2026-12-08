@@ -19,9 +19,11 @@ from app.domain.budgets import (
     Budget,
     BudgetExhausted,
     ErrorClass,
+    HttpStatusError,
     backoff_delay,
     classify_error,
 )
+from app.evaluation.fault_injection import configured_fault, pause_path, take_tool_fault, worker_crash_due
 from app.persistence.models import ExecutionEvent, ResearchRun, ResearchTask, ToolCall
 from app.persistence.repositories import ResearchRepository
 from app.tools.calculate import calculate
@@ -33,6 +35,15 @@ _EXTERNAL = {"web_search", "fetch_page"}
 
 def _crash_at_tool_return() -> bool:
     return os.environ.get("AXIOM_CRASH_AT") == "tool-return"
+
+
+def _injected_fault(run_id: str, task_id: str, fault: str | None) -> BaseException | None:
+    kind = take_tool_fault(run_id, task_id, fault)
+    if kind == "timeout":
+        return TimeoutError("injected timeout")
+    if kind == "rate_limit":
+        return HttpStatusError(429, retry_after=1.0)
+    return None
 
 
 def _note_external_call(name: str, key: str) -> None:
@@ -124,16 +135,24 @@ class ToolGateway:
             await self._claim(run_id, task_id, attempt, name, key, payload)
         except _Stored as stored:
             return stored.result
+        fault = await self._fault_name(run_id)
+        if self.session.in_transaction():
+            await self.session.commit()
         try:
             self.budget.consume_tool_call()
         except BudgetExhausted as exc:
             await self._record(run_id, task_id, "tool.failed", ErrorClass.BUDGET, str(exc), None)
             raise
-        result, error_class, message = self._invoke(name, payload)
+        injected = _injected_fault(str(run_id), task_id, fault)
+        result, error_class, message = self._invoke(name, payload, injected)
         if error_class is None and name in _EXTERNAL:
             _note_external_call(name, key)
             if _crash_at_tool_return():
                 await self._pause_before_commit(run_id, task_id, key, name)
+            elif worker_crash_due(str(run_id), task_id, fault):
+                await self._pause_before_commit(
+                    run_id, task_id, key, name, pause_path=pause_path(str(run_id))
+                )
         if error_class is not None:
             await self._record(run_id, task_id, "tool.failed", error_class, message, None)
             raise ToolError(message, error_class)
@@ -187,19 +206,40 @@ class ToolGateway:
             select(ToolCall).where(ToolCall.idempotency_key == key).with_for_update()
         )
 
-    def _invoke(self, name: str, payload: Any) -> tuple[Any, ErrorClass | None, str]:
+    def _invoke(
+        self,
+        name: str,
+        payload: Any,
+        injected: BaseException | None = None,
+    ) -> tuple[Any, ErrorClass | None, str]:
         last_class = ErrorClass.PERMANENT
         last_message = "tool failed"
         for used in range(1, TRANSIENT_ATTEMPT_CAP + 1):
             try:
+                if injected is not None:
+                    exc = injected
+                    injected = None
+                    raise exc
                 return self.tools[name](payload), None, ""
             except Exception as exc:
                 last_class = getattr(exc, "error_class", None) or classify_error(exc)
                 last_message = str(exc)
                 if last_class is not ErrorClass.TRANSIENT or used == TRANSIENT_ATTEMPT_CAP:
                     break
-                self.sleeper(backoff_delay(used))
+                retry_after = getattr(exc, "retry_after", None)
+                self.sleeper(
+                    backoff_delay(
+                        used,
+                        retry_after=retry_after if isinstance(retry_after, (int, float)) else None,
+                    )
+                )
         return None, last_class, last_message
+
+    async def _fault_name(self, run_id: uuid.UUID) -> str | None:
+        run = await self.session.get(ResearchRun, run_id)
+        if run is None:
+            return None
+        return configured_fault(dict(run.configuration))
 
     async def _record(
         self,
@@ -234,7 +274,15 @@ class ToolGateway:
                 timestamp=self.now(),
             )
 
-    async def _pause_before_commit(self, run_id: uuid.UUID, task_id: str, key: str, name: str) -> None:
+    async def _pause_before_commit(
+        self,
+        run_id: uuid.UUID,
+        task_id: str,
+        key: str,
+        name: str,
+        *,
+        pause_path: str | None = None,
+    ) -> None:
         """Sit after the tool returns and before the result is stored.
 
         The in-flight tool lease is expired and the task returns to ready at the
@@ -242,7 +290,7 @@ class ToolGateway:
         one row.
         """
 
-        pause = os.environ.get("AXIOM_CRASH_PAUSE_FILE")
+        pause = pause_path if pause_path is not None else os.environ.get("AXIOM_CRASH_PAUSE_FILE")
         if pause and os.path.exists(pause):
             return
         async with self.session.begin():

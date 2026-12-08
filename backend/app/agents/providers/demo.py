@@ -12,6 +12,7 @@ from pydantic import BaseModel, ValidationError
 from app.domain.graph_validation import DEPTH_RESEARCH_TASKS
 from app.domain.schemas import Plan, Task
 from app.agents.providers.base import ProviderMeta, SearchHit
+from app.evaluation.fault_injection import consume_malformed
 
 SourceClass = Literal["open-web", "primary"]
 
@@ -161,7 +162,7 @@ class DemoProvider:
         *,
         fault: str | None = None,
     ) -> BaseModel | str:
-        if fault == "malformed_json":
+        if fault == "malformed_json" or consume_malformed():
             return "{not-json"
         question, depth, task_id = _context(messages)
         if schema is Plan:

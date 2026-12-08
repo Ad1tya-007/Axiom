@@ -16,7 +16,7 @@ METHODOLOGY: tuple[str, ...] = (
     "Evidence coverage is deterministic: a required fact counts when its text is a substring of accepted evidence or at least half of its words overlap that evidence.",
     "Citation precision is deterministic: cited claims that pass the citation validator, divided by cited claims checked.",
     "Citation completeness is deterministic: factual claims that carry a valid citation, divided by factual claims the rubric marks as factual.",
-    "Recovery success is not scored in this step. Its denominator stays 0 until fault injection runs.",
+    "Recovery success counts injected-fault runs that reached COMPLETED, FAILED, or CANCELLED, over injected-fault runs that have started. A run left RUNNING is not recovered.",
     "Cost is a token estimate, not provider cost, when the run recorded no provider cost.",
     "History is one point per finished suite execution, labeled S1, S2, and so on. Unfinished suites are omitted.",
 )
@@ -34,6 +34,7 @@ class QuestionScore:
     facts_required: int
     tool_calls: int
     completed: bool
+    recovery: str = "—"
 
 
 def fact_supported(fact: str, passages: Sequence[str]) -> bool:
@@ -123,6 +124,7 @@ def assemble_fixture(
     history: Sequence[float],
     *,
     provider_cost: bool,
+    recovery: Sequence[dict[str, object]] | None = None,
 ) -> dict[str, object]:
     """The EvaluationFixture shape, plus the methodology sentences."""
 
@@ -133,6 +135,9 @@ def assemble_fixture(
     coverage_num = sum(item.facts_supported for item in scored)
     coverage_den = sum(item.facts_required for item in scored)
     cost_hint = "provider cost" if provider_cost else "token estimate, not provider cost"
+    bars = list(recovery or [])
+    recovered = sum(int(bar["recovered"]) for bar in bars)
+    fault_total = sum(int(bar["total"]) for bar in bars)
     payload: dict[str, object] = {
         "suiteVersion": SUITE_VERSION,
         "methodology": list(METHODOLOGY),
@@ -161,9 +166,9 @@ def assemble_fixture(
             _metric(
                 "recovery",
                 "Recovery success",
-                0,
-                0,
-                "Filled when fault injection runs. The denominator stays 0 until then.",
+                recovered,
+                fault_total,
+                "Injected-fault runs that reached a terminal status, over injected-fault runs that have started. A run left RUNNING is not recovered.",
             ),
             _metric("cost", "Cost", 0, 0, cost_hint),
         ],
@@ -171,7 +176,7 @@ def assemble_fixture(
             {"label": f"S{index}", "completion": rate}
             for index, rate in enumerate(history, start=1)
         ],
-        "recovery": [],
+        "recovery": bars,
         "efficiency": [
             {
                 "id": item.id,
@@ -228,7 +233,7 @@ def _benchmark(question: BenchmarkQuestion, score: QuestionScore | None) -> dict
             "supported": score.citation_supported,
             "sampled": score.citation_sampled,
         },
-        "recovery": "—",
+        "recovery": score.recovery,
         "status": score.status,
         "notes": _notes(score),
         "rubric": question.rubric,
