@@ -1,6 +1,6 @@
 # Implementation status
 
-Step 28 is in place: spans are JSON logs, a local traces file, and optional OTLP export. Run metrics are on `GET /api/runs/{id}`. The frontend is not connected yet.
+Step 30 is in place: the README, the demo script, and this checklist. The last full backend run was `cd backend && pytest -q` (166 passed, 1 skipped). The last frontend lint was `cd frontend && npm run lint` with no problems.
 
 ## Checklist
 
@@ -32,5 +32,5 @@ Step 28 is in place: spans are JSON logs, a local traces file, and optional OTLP
 - [x] Step 26 — Evaluation dataset, runner, and results API
 - [x] Step 27 — Fault injection
 - [x] Step 28 — Tracing and structured logs
-- [ ] Step 29 — Connect the existing frontend seam
-- [ ] Step 30 — Documentation and the demo script
+- [x] Step 29 — Connect the existing frontend seam
+- [x] Step 30 — Documentation and the demo script
