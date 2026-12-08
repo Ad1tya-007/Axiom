@@ -58,7 +58,7 @@ type Workspace = {
   watchRun: (id: string) => () => void;
   startRun: (input: { question: string; config: RunConfig }) => Promise<Run>;
   recordApproval: (id: string, decision: ApprovalDecision["decision"], note: string) => Promise<void>;
-  previewControl: (id: string, status: RunStatus, note: string) => Promise<void>;
+  previewControl: (id: string, status: RunStatus, note?: string) => Promise<void>;
   announce: (message: string) => void;
 };
 
