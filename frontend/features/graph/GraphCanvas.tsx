@@ -71,7 +71,7 @@ export function GraphCanvas({
 
   return (
     <div className="graph-frame">
-      <p className="graph-label sample-pill">Sample graph</p>
+      <p className="graph-label">Run graph</p>
       <ReactFlow
         className="axiom-flow dark"
         nodes={nodes}

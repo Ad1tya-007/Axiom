@@ -6,7 +6,7 @@ import { EvaluationSummary } from "@/features/evaluations/EvaluationSummary";
 import { useWorkspace } from "@/lib/workspace";
 
 export function EvaluationsScreen() {
-  const { evaluations } = useWorkspace();
+  const { evaluations, loadError } = useWorkspace();
 
   return (
     <div className="page">
@@ -15,6 +15,7 @@ export function EvaluationsScreen() {
           title="Evaluations"
           subtitle="Measure research quality and recovery behavior."
         />
+        {loadError ? <p className="banner banner-error" role="alert">{loadError}</p> : null}
         <EvaluationSummary />
         <section aria-labelledby="bench-heading">
           <h2 id="bench-heading" className="section-heading" style={{ marginBottom: 8 }}>

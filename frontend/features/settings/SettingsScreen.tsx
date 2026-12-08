@@ -2,6 +2,7 @@
 
 import { SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { useWorkspace } from "@/lib/workspace";
 
 const shortcuts = [
   ["Command or Ctrl K", "Open the command palette"],
@@ -11,18 +12,27 @@ const shortcuts = [
 ];
 
 export function SettingsScreen() {
+  const { health } = useWorkspace();
+  const demo = health?.demoMode !== false;
+  const provider = health?.provider ?? "demo";
+
   return (
     <div className="page">
       <div className="settings-grid">
         <PageHeader
           title="Settings"
-          subtitle="This build is a fixture workspace. There is no account, and no provider is configured."
+          subtitle="Runs are stored by the API. There is no account."
         />
         <section className="panel panel-pad">
           <p className="meta-label">Mode</p>
-          <h2 className="section-heading" style={{ marginTop: 6 }}>Demo mode is on</h2>
+          <h2 className="section-heading" style={{ marginTop: 6 }}>
+            {demo ? "Demo mode is on" : "Demo mode is off"}
+          </h2>
           <p className="body-copy">
-            The indicator in the sidebar stays visible because every model and search call would be simulated. Runs you start from Research are stored in this browser only. Pause, resume, cancel, and approval update that preview. They do not reach a worker.
+            {demo
+              ? "Model and search calls are simulated. The sidebar chip stays visible while /health reports demoMode."
+              : "Live providers are selected. The demo chip is hidden."}{" "}
+            The provider reported by /health is {provider}. Runs you start from Research are sent to the API.
           </p>
         </section>
         <section className="panel panel-pad">
@@ -50,9 +60,9 @@ export function SettingsScreen() {
         </section>
         <section className="panel panel-pad">
           <p className="meta-label">Data</p>
-          <h2 className="section-heading" style={{ marginTop: 6 }}>Fixtures, then an API later</h2>
+          <h2 className="section-heading" style={{ marginTop: 6 }}>API</h2>
           <p className="body-copy">
-            Screens read runs, graphs, reports, and evaluations through the workspace hook. That hook currently returns typed fixtures plus local preview state. Replacing the fixture reads with API responses should not require redrawing the screens.
+            Screens read runs, graphs, reports, and evaluations from the API. Nothing on these screens is stored only in the browser.
           </p>
         </section>
       </div>

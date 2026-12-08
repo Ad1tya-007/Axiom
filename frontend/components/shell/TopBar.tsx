@@ -12,7 +12,8 @@ import { useWorkspace } from "@/lib/workspace";
 
 export function TopBar() {
   const pathname = usePathname();
-  const { getRun, notice } = useWorkspace();
+  const { getRun, notice, health } = useWorkspace();
+  const showDemo = health?.demoMode !== false;
   const [navOpen, setNavOpen] = useState(false);
   const runMatch = pathname.match(/^\/runs\/([^/]+)/);
   const run = runMatch ? getRun(decodeURIComponent(runMatch[1])) : undefined;
@@ -48,10 +49,12 @@ export function TopBar() {
               </Link>
             ))}
           </nav>
-          <p className="demo-chip" style={{ marginTop: 16 }}>
-            <span className="demo-dot" aria-hidden="true" />
-            Demo mode — simulated providers
-          </p>
+          {showDemo ? (
+            <p className="demo-chip" style={{ marginTop: 16 }}>
+              <span className="demo-dot" aria-hidden="true" />
+              Demo mode — simulated providers
+            </p>
+          ) : null}
         </DrawerContent>
       </Drawer>
       <nav className="crumbs" aria-label="Breadcrumb">
@@ -70,10 +73,12 @@ export function TopBar() {
         {run ? <span className="crumb-id">{run.id}</span> : null}
       </nav>
       <div className="topbar-spacer" />
-      <span className="sample-pill" title="Providers are simulated">
-        <span className="demo-dot" aria-hidden="true" />
-        Demo
-      </span>
+      {showDemo ? (
+        <span className="sample-pill" title="DEMO MODE — simulated providers">
+          <span className="demo-dot" aria-hidden="true" />
+          Demo
+        </span>
+      ) : null}
       <CommandPalette />
       {notice ? <div className="notice-toast">{notice}</div> : null}
     </header>

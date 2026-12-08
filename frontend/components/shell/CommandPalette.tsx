@@ -56,9 +56,9 @@ export function CommandPalette() {
         >
           <div style={{ display: "flex", gap: 8, alignItems: "center", padding: "12px 12px 8px", borderBottom: "1px solid var(--border-subtle)" }}>
             <Search aria-hidden="true" width={14} height={14} />
-            <CommandInput aria-label="Search commands" placeholder="Go somewhere or find a sample run" />
+            <CommandInput aria-label="Search commands" placeholder="Go somewhere or find a run" />
           </div>
-          <CommandEmpty>No matching commands or sample runs.</CommandEmpty>
+          <CommandEmpty>No matching commands or runs.</CommandEmpty>
           <CommandList>
             <CommandGroup>
               <CommandGroupLabel>Navigate</CommandGroupLabel>
@@ -72,7 +72,7 @@ export function CommandPalette() {
             </CommandGroup>
             <CommandSeparator />
             <CommandGroup>
-              <CommandGroupLabel>Sample runs</CommandGroupLabel>
+              <CommandGroupLabel>Runs</CommandGroupLabel>
               {runs.slice(0, 8).map((run) => (
                 <CommandItem key={run.id} value={`${run.id} ${run.question}`}>
                   <span style={{ minWidth: 0 }}>

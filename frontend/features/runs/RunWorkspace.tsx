@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -60,14 +60,24 @@ export function RunWorkspace({ runId }: { runId: string }) {
     () => window.matchMedia("(min-width: 1280px)").matches,
     () => true,
   );
+  const watchRun = workspace.watchRun;
   const selectedId = picked?.runId === runId ? picked.id : graph ? preferredNode(graph.nodes) : null;
 
+  useEffect(() => watchRun(runId), [runId, watchRun]);
+
   if (!run || !graph) {
+    if (!workspace.isMissing(runId)) {
+      return (
+        <div className="page">
+          <LoadingSkeleton label="Loading run" />
+        </div>
+      );
+    }
     return (
       <div className="page">
         <ErrorState
-          title="Run not in the sample"
-          body={`No fixture or local preview uses the id “${runId}”.`}
+          title="Run not found"
+          body={`The API has no run “${runId}”.`}
           action={
             <Link className="btn" href="/runs">
               Back to runs
@@ -80,7 +90,7 @@ export function RunWorkspace({ runId }: { runId: string }) {
 
   const selected = graph.nodes.find((node) => node.id === selectedId) ?? null;
   const approval = workspace.approvalFor(run.id);
-  const canPause = run.status === "running";
+  const canPause = run.status === "running" && run.backendStatus !== "SYNTHESIZING" && run.phase !== "Synthesizing";
   const canResume = run.status === "paused";
   const canCancel = run.status === "running" || run.status === "paused" || run.status === "awaiting_review" || run.status === "queued";
 
@@ -89,12 +99,12 @@ export function RunWorkspace({ runId }: { runId: string }) {
     if (!wide && id) setInspectOpen(true);
   }
 
-  function control(status: RunStatus, note: string) {
-    workspace.previewControl(run!.id, status, note);
+  function control(status: RunStatus) {
+    void workspace.previewControl(run!.id, status);
   }
 
   const graphPane = <GraphCanvas graph={graph} selectedId={selectedId} onSelect={select} />;
-  const activity = <ActivityTimeline events={events} />;
+  const activity = <ActivityTimeline events={events} disconnected={workspace.isDisconnected(runId)} />;
   const inspector = <NodeInspector node={selected} />;
 
   return (
@@ -121,20 +131,20 @@ export function RunWorkspace({ runId }: { runId: string }) {
           <ControlButton
             label="Pause"
             disabled={!canPause}
-            hint={canPause ? "Preview only. No worker receives this." : "Pause is available while a run is marked running."}
-            onClick={() => control("paused", "Control preview — pause was not sent to a worker.")}
+            hint={canPause ? "Pause the worker." : "Pause is available while a run is running."}
+            onClick={() => control("paused")}
           />
           <ControlButton
             label="Resume"
             disabled={!canResume}
-            hint={canResume ? "Preview only. No worker receives this." : "Resume is available while a run is marked paused."}
-            onClick={() => control("running", "Control preview — resume was not sent to a worker.")}
+            hint={canResume ? "Resume the worker." : "Resume is available while a run is paused."}
+            onClick={() => control("running")}
           />
           <ControlButton
             label="Cancel"
             disabled={!canCancel}
-            hint={canCancel ? "Preview only. No worker receives this." : "This sample run is already finished."}
-            onClick={() => control("cancelled", "Control preview — cancellation was not sent to a worker.")}
+            hint={canCancel ? "Cancel the run." : "This run is already finished."}
+            onClick={() => control("cancelled")}
           />
           {run.hasReport ? (
             <Link className="btn" href={`/runs/${run.id}/report`}>
@@ -164,12 +174,6 @@ export function RunWorkspace({ runId }: { runId: string }) {
         </div>
       </header>
 
-      {run.preview ? (
-        <p className="banner">
-          <strong>Local preview. </strong>
-          This run was recorded in the browser. The graph is a placeholder until a worker exists.
-        </p>
-      ) : null}
       {run.status === "failed" && run.errorSummary ? (
         <p className="banner banner-error" role="alert">
           <strong>Run failed. </strong>
@@ -179,8 +183,11 @@ export function RunWorkspace({ runId }: { runId: string }) {
       {run.status === "awaiting_review" ? (
         <div style={{ padding: "0 0 4px" }}>
           <ApprovalPanel
+            approval={run.approval}
             decision={approval}
-            onDecide={(decision, note) => workspace.recordApproval(run.id, decision, note)}
+            onDecide={(decision, note) => {
+              void workspace.recordApproval(run.id, decision, note);
+            }}
           />
         </div>
       ) : null}

@@ -41,7 +41,10 @@ export type Run = {
   config: RunConfig;
   /** True when the run exists only in this browser session. */
   preview?: boolean;
+  backendStatus?: string;
   hasReport: boolean;
+  approval?: RunApproval;
+  metrics?: RunMetrics;
 };
 
 export type Source = {
@@ -55,7 +58,7 @@ export type Source = {
 };
 
 export type NodeError = {
-  class: "transient" | "permanent" | "budget" | "schema";
+  class: "transient" | "permanent" | "budget" | "schema" | "system";
   message: string;
 };
 
@@ -182,6 +185,30 @@ export type EvaluationFixture = {
   recovery: RecoveryBar[];
   efficiency: EfficiencyPoint[];
   benchmarks: BenchmarkRow[];
+};
+
+export type RunMetrics = {
+  toolCalls: number;
+  iterations: number;
+  retries: number;
+  promptTokens: number | null;
+  completionTokens: number | null;
+  costEstimate: string | null;
+  costLabel: string;
+};
+
+export type RunApproval = {
+  status: string;
+  note: string;
+  unresolved: string[];
+  outline: { id: string; label: string }[];
+};
+
+export type HealthStatus = {
+  status: string;
+  demoMode: boolean;
+  database: string;
+  provider: string;
 };
 
 export type ApprovalDecision = {

@@ -7,16 +7,18 @@ import { useWorkspace } from "@/lib/workspace";
 
 export function EvaluationSummary() {
   const { evaluations } = useWorkspace();
-  const previous = evaluations.history.at(-2)?.completion ?? 0;
-  const latest = evaluations.history.at(-1)?.completion ?? 0;
-  const delta = Math.round((latest - previous) * 100);
+  const previous = evaluations.history.at(-2)?.completion;
+  const latest = evaluations.history.at(-1)?.completion;
+  const showTrend = previous != null && latest != null;
+  const delta = showTrend ? Math.round((latest - previous) * 100) : 0;
+  const recovered = evaluations.recovery.reduce((sum, bar) => sum + bar.recovered, 0);
+  const injected = evaluations.recovery.reduce((sum, bar) => sum + bar.total, 0);
 
   return (
     <div className="stack-lg">
       <div>
         <div style={{ display: "flex", justifyContent: "space-between", gap: 12, marginBottom: 8 }}>
-          <p className="sample-pill">Sample evaluation</p>
-          <p className="meta">{evaluations.suiteVersion}</p>
+          <p className="meta">{evaluations.suiteVersion || "axiom-rubric-1"}</p>
         </div>
         <div className="eval-metrics">
           {evaluations.metrics.map((metric) => (
@@ -24,11 +26,11 @@ export function EvaluationSummary() {
               key={metric.id}
               label={metric.label}
               value={formatPercent(metric.numerator, metric.denominator)}
-              detail={`${metric.numerator} / ${metric.denominator}`}
+              detail={metric.denominator === 0 ? "—" : `${metric.numerator} / ${metric.denominator}`}
               hint={metric.hint}
               trend={
-                metric.id === "completion"
-                  ? `${delta >= 0 ? "+" : ""}${delta} pts vs the previous sample window (${Math.round(previous * 100)}% → ${Math.round(latest * 100)}%)`
+                metric.id === "completion" && showTrend
+                  ? `${delta >= 0 ? "+" : ""}${delta} pts vs the previous suite`
                   : undefined
               }
             />
@@ -38,8 +40,16 @@ export function EvaluationSummary() {
       <div className="chart-grid">
         <section className="panel chart-card">
           <h2>Recovery by injected failure</h2>
-          <p className="meta">17 of 22 injected runs reached a valid terminal state.</p>
-          <RecoveryChart bars={evaluations.recovery} />
+          {evaluations.recovery.length === 0 ? (
+            <p className="meta">No injected failures have been run.</p>
+          ) : (
+            <>
+              <p className="meta">
+                {recovered} of {injected} injected runs reached a valid terminal state.
+              </p>
+              <RecoveryChart bars={evaluations.recovery} />
+            </>
+          )}
         </section>
         <section className="panel chart-card">
           <h2>Quality and tool calls</h2>
@@ -47,9 +57,12 @@ export function EvaluationSummary() {
           <EfficiencyChart points={evaluations.efficiency} />
         </section>
         <section className="panel chart-card" style={{ gridColumn: "1 / -1" }}>
-          <h2>Completion across sample windows</h2>
-          <p className="meta">Six fixture windows. Not a live history.</p>
-          <HistoryChart points={evaluations.history} />
+          <h2>Completion across finished suites</h2>
+          {evaluations.history.length === 0 ? (
+            <p className="meta">Not run</p>
+          ) : (
+            <HistoryChart points={evaluations.history} />
+          )}
         </section>
       </div>
     </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { Download } from "lucide-react";
@@ -8,23 +8,33 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { ReportSection } from "@/features/report/ReportSection";
+import { RichText } from "@/features/report/CitationChip";
 import { SourceDrawer } from "@/features/report/SourceDrawer";
 import { formatDate, formatPercent } from "@/lib/formatters";
-import { downloadReport } from "@/lib/markdown";
+import { downloadRunReport } from "@/lib/api";
 import { useWorkspace } from "@/lib/workspace";
 
 export function ReportLayout({ runId }: { runId: string }) {
-  const { getRun, getReport, announce } = useWorkspace();
+  const { getRun, getReport, announce, watchRun, isMissing } = useWorkspace();
   const run = getRun(runId);
   const report = getReport(runId);
   const [sourceId, setSourceId] = useState<string | null>(null);
 
+  useEffect(() => watchRun(runId), [runId, watchRun]);
+
   if (!run) {
+    if (!isMissing(runId)) {
+      return (
+        <div className="page">
+          <p className="meta">Loading report…</p>
+        </div>
+      );
+    }
     return (
       <div className="page">
         <ErrorState
-          title="Run not in the sample"
-          body={`No fixture uses the id “${runId}”.`}
+          title="Run not found"
+          body={`The API has no run “${runId}”.`}
           action={<Link className="btn" href="/runs">Back to runs</Link>}
         />
       </div>
@@ -38,7 +48,7 @@ export function ReportLayout({ runId }: { runId: string }) {
           title="No report yet"
           body={
             run.status === "failed"
-              ? "This sample run failed before synthesis, so there is no report to read."
+              ? "This run failed before synthesis, so there is no report to read."
               : "Synthesis has not produced a report for this run. The execution view still has the graph and the activity log."
           }
           action={<Link className="btn" href={`/runs/${run.id}`}>Back to the run</Link>}
@@ -55,7 +65,7 @@ export function ReportLayout({ runId }: { runId: string }) {
       <article className="report-shell">
         <div>
           <header>
-            <p className="sample-pill">Sample report</p>
+            <p className="sample-pill">Report</p>
             <h1 className="report-title">{report.title}</h1>
             <div className="run-meta">
               <StatusBadge status={run.status} />
@@ -68,18 +78,22 @@ export function ReportLayout({ runId }: { runId: string }) {
                 <TooltipTrigger
                   className="btn"
                   onClick={() => {
-                    downloadReport(report);
-                    announce("Downloaded the sample Markdown.");
+                    void downloadRunReport(run.id).then(
+                      () => announce("Downloaded the report."),
+                      () => announce("The report could not be downloaded."),
+                    );
                   }}
                 >
                   <Download aria-hidden="true" width={14} height={14} />
                   Download Markdown
                 </TooltipTrigger>
-                <TooltipContent>Downloads the fixture report as Markdown. It is not a live export.</TooltipContent>
+                <TooltipContent>Downloads the stored Markdown report.</TooltipContent>
               </Tooltip>
             </div>
           </header>
-          <p className="report-summary">{report.summary}</p>
+          <div className="report-summary">
+            <RichText text={report.summary} sources={report.sources} onOpen={setSourceId} />
+          </div>
           <div className="report-body">
             {report.blocks.map((block, index) => (
               <ReportSection
@@ -106,7 +120,7 @@ export function ReportLayout({ runId }: { runId: string }) {
               {formatPercent(coverage.cited, coverage.claims)}
             </p>
             <p className="metric-hint" style={{ textAlign: "left" }}>
-              {coverage.cited} cited claims / {coverage.claims} claims in the sample
+              {coverage.cited} cited claims / {coverage.claims} claims in the report
             </p>
           </div>
           <div className="panel panel-pad">

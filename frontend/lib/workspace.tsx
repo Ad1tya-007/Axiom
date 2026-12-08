@@ -1,215 +1,279 @@
 "use client";
 
+import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import {
-  createContext,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from "react";
-import { fixtureActivity } from "@/fixtures/activity";
-import { fixtureGraphs, previewGraph } from "@/fixtures/graph";
-import { reportFor } from "@/fixtures/report";
-import { fixtureRuns } from "@/fixtures/runs";
-import { evaluationFixture } from "@/fixtures/evaluations";
+  ApiError,
+  approveRun,
+  createRun,
+  getEvaluations,
+  getGraph,
+  getHealth,
+  getReport,
+  getRun,
+  listRuns,
+  postControl,
+  reviseRun,
+} from "@/lib/api";
+import { subscribeRunEvents } from "@/lib/sse";
 import type {
   ActivityEvent,
   ApprovalDecision,
-  ControlPreview,
+  EvaluationFixture,
   Graph,
+  GraphNode,
+  HealthStatus,
   Report,
   Run,
   RunConfig,
   RunStatus,
 } from "@/lib/types";
 
-const STORAGE_KEY = "axiom-demo-preview-v1";
-
-type PreviewState = {
-  localRuns: Run[];
-  approvals: Record<string, ApprovalDecision>;
-  controls: Record<string, ControlPreview>;
+type Cache = {
+  runs: Run[];
+  graphs: Record<string, Graph>;
+  reports: Record<string, Report>;
+  activity: Record<string, ActivityEvent[]>;
+  missing: Record<string, true>;
+  disconnected: Record<string, true>;
+  evaluations: EvaluationFixture | null;
+  health: HealthStatus | null;
+  decisions: Record<string, ApprovalDecision>;
+  notice: string;
+  loadError: string;
 };
 
 type Workspace = {
   runs: Run[];
-  evaluations: typeof evaluationFixture;
+  evaluations: EvaluationFixture;
+  health: HealthStatus | null;
   notice: string;
+  loadError: string;
   getRun: (id: string) => Run | undefined;
   getGraph: (id: string) => Graph | undefined;
   getActivity: (id: string) => ActivityEvent[];
   getReport: (id: string) => Report | undefined;
+  isMissing: (id: string) => boolean;
+  isDisconnected: (id: string) => boolean;
   approvalFor: (id: string) => ApprovalDecision | undefined;
-  startRun: (input: { question: string; config: RunConfig }) => Run;
-  recordApproval: (id: string, decision: ApprovalDecision["decision"], note: string) => void;
-  previewControl: (id: string, status: RunStatus, note: string) => void;
+  watchRun: (id: string) => () => void;
+  startRun: (input: { question: string; config: RunConfig }) => Promise<Run>;
+  recordApproval: (id: string, decision: ApprovalDecision["decision"], note: string) => Promise<void>;
+  previewControl: (id: string, status: RunStatus, note?: string) => Promise<void>;
   announce: (message: string) => void;
 };
 
-const WorkspaceContext = createContext<Workspace | null>(null);
+const emptyEvaluations: EvaluationFixture = {
+  suiteVersion: "",
+  metrics: [],
+  history: [],
+  recovery: [],
+  efficiency: [],
+  benchmarks: [],
+};
 
-const emptyPreview: PreviewState = { localRuns: [], approvals: {}, controls: {} };
+const listeners = new Set<() => void>();
+let cache: Cache = {
+  runs: [],
+  graphs: {},
+  reports: {},
+  activity: {},
+  missing: {},
+  disconnected: {},
+  evaluations: null,
+  health: null,
+  decisions: {},
+  notice: "",
+  loadError: "",
+};
+const elapsedSeeds = new Map<string, number>();
 
-const previewListeners = new Set<() => void>();
-let previewState: PreviewState = emptyPreview;
-let previewLoaded = false;
-
-function readPreview() {
-  if (!previewLoaded && typeof window !== "undefined") {
-    previewLoaded = true;
-    try {
-      const raw = sessionStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as PreviewState;
-        if (parsed && Array.isArray(parsed.localRuns)) previewState = parsed;
-      }
-    } catch {
-      /* Ignore unreadable preview state. */
-    }
-  }
-  return previewState;
+function emit() {
+  listeners.forEach((listener) => listener());
 }
 
-function writePreview(next: PreviewState) {
-  previewState = next;
-  previewLoaded = true;
+function update(patch: Partial<Cache>) {
+  cache = { ...cache, ...patch };
+  emit();
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function readCache() {
+  return cache;
+}
+
+function withClock(run: Run): Run {
+  if (run.status !== "running" || !run.startedAt) return { ...run, liveElapsedMs: undefined };
+  const key = `${run.id}:${run.startedAt}`;
+  if (!elapsedSeeds.has(key)) elapsedSeeds.set(key, Date.now() - Date.parse(run.startedAt));
+  return { ...run, liveElapsedMs: elapsedSeeds.get(key), durationMs: null };
+}
+
+function rememberRun(run: Run) {
+  const missing = { ...cache.missing };
+  delete missing[run.id];
+  const runs = [withClock(run), ...cache.runs.filter((item) => item.id !== run.id)];
+  update({ runs, missing });
+}
+
+function patchNode(runId: string, event: ActivityEvent) {
+  if (!event.taskId) return;
+  const graph = cache.graphs[runId];
+  if (!graph) return;
+  const state: GraphNode["state"] = event.message.endsWith("finished.")
+    ? "completed"
+    : event.message.includes("tool error")
+      ? "failed"
+      : "running";
+  update({
+    graphs: {
+      ...cache.graphs,
+      [runId]: {
+        ...graph,
+        nodes: graph.nodes.map((node) => (node.id === event.taskId ? { ...node, state } : node)),
+      },
+    },
+  });
+}
+
+async function refreshRun(id: string) {
   try {
-    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    /* Ignore a full or blocked session store. */
+    const [run, graph] = await Promise.all([getRun(id), getGraph(id)]);
+    rememberRun(run);
+    update({ graphs: { ...cache.graphs, [id]: graph } });
+    if (run.hasReport && !cache.reports[id]) {
+      try {
+        const report = await getReport(id);
+        update({ reports: { ...cache.reports, [id]: report } });
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 404) throw error;
+      }
+    }
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
+      update({ missing: { ...cache.missing, [id]: true } });
+      return;
+    }
+    update({ loadError: error instanceof Error ? error.message : "The API is unreachable." });
   }
-  previewListeners.forEach((listener) => listener());
 }
 
-function subscribePreview(listener: () => void) {
-  previewListeners.add(listener);
-  return () => previewListeners.delete(listener);
-}
-
-function applyControl(run: Run, controls: Record<string, ControlPreview>): Run {
-  const control = controls[run.id];
-  if (!control) return run;
-  return { ...run, status: control.status, phase: control.note };
-}
+const actions = {
+  watchRun(id: string) {
+    void refreshRun(id);
+    const timer = window.setInterval(() => {
+      void refreshRun(id);
+    }, 1500);
+    const stopEvents = subscribeRunEvents(id, {
+      onEvent: (event) => {
+        const current = cache.activity[id] ?? [];
+        if (current.some((item) => item.id === event.id)) return;
+        update({ activity: { ...cache.activity, [id]: [...current, event] } });
+        patchNode(id, event);
+        void refreshRun(id);
+      },
+      onOpen: () => {
+        const disconnected = { ...cache.disconnected };
+        delete disconnected[id];
+        update({ disconnected });
+      },
+      onDisconnect: () => update({ disconnected: { ...cache.disconnected, [id]: true } }),
+    });
+    return () => {
+      window.clearInterval(timer);
+      stopEvents();
+    };
+  },
+  async startRun({ question, config }: { question: string; config: RunConfig }) {
+    const run = await createRun(question, config);
+    rememberRun(run);
+    update({ notice: "" });
+    return run;
+  },
+  async recordApproval(id: string, decision: ApprovalDecision["decision"], note: string) {
+    const run = decision === "approved" ? await approveRun(id, note) : await reviseRun(id, note);
+    rememberRun(run);
+    update({
+      decisions: {
+        ...cache.decisions,
+        [id]: { decision, note, at: new Date().toISOString() },
+      },
+      notice: decision === "approved" ? "Approval sent." : "Revision sent.",
+    });
+    await refreshRun(id);
+  },
+  async previewControl(id: string, status: RunStatus, note?: string) {
+    void note;
+    const action = status === "paused" ? "pause" : status === "cancelled" ? "cancel" : "resume";
+    try {
+      const run = await postControl(id, action);
+      rememberRun(run);
+      await refreshRun(id);
+    } catch (error) {
+      update({ notice: error instanceof Error ? error.message : "That control was rejected." });
+    }
+  },
+  announce(message: string) {
+    update({ notice: message });
+  },
+};
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
-  const preview = useSyncExternalStore(subscribePreview, readPreview, () => emptyPreview);
-  const [notice, setNotice] = useState("");
+  const snapshot = useSyncExternalStore(subscribe, readCache, readCache);
 
   useEffect(() => {
-    if (!notice) return;
-    const timeout = window.setTimeout(() => setNotice(""), 2400);
-    return () => window.clearTimeout(timeout);
-  }, [notice]);
-
-  const graphs = useMemo(() => {
-    const map: Record<string, Graph> = { ...fixtureGraphs };
-    for (const run of preview.localRuns) map[run.id] = previewGraph(run);
-    return map;
-  }, [preview.localRuns]);
+    let stop = false;
+    void (async () => {
+      try {
+        const [health, listed, evaluations] = await Promise.all([getHealth(), listRuns(), getEvaluations()]);
+        if (stop) return;
+        update({
+          health,
+          runs: listed.runs.map(withClock),
+          evaluations,
+          loadError: "",
+        });
+      } catch (error) {
+        if (!stop) update({ loadError: error instanceof Error ? error.message : "The API is unreachable." });
+      }
+    })();
+    return () => {
+      stop = true;
+    };
+  }, []);
 
   const value = useMemo<Workspace>(() => {
-    const runs = [...preview.localRuns, ...fixtureRuns].map((run) =>
-      applyControl(run, preview.controls),
-    );
-
+    const evaluations = snapshot.evaluations ?? emptyEvaluations;
     return {
-      runs,
-      evaluations: evaluationFixture,
-      notice,
-      getRun: (id) => runs.find((run) => run.id === id),
-      getGraph: (id) => graphs[id],
-      getActivity: (id) => {
-        const extra: ActivityEvent[] = [];
-        const approval = preview.approvals[id];
-        if (approval) {
-          extra.push({
-            id: `approval-${id}`,
-            at: approval.at,
-            severity: "info",
-            message:
-              approval.decision === "approved"
-                ? "Approval recorded locally. Synthesis was not started."
-                : "Revision note recorded locally. No worker received it.",
-            taskLabel: "Preview",
-          });
-        }
-        const control = preview.controls[id];
-        if (control) {
-          extra.push({
-            id: `control-${id}`,
-            at: new Date().toISOString(),
-            severity: "warning",
-            message: control.note,
-            taskLabel: "Preview",
-          });
-        }
-        const local = preview.localRuns.find((run) => run.id === id);
-        const seeded: ActivityEvent[] = local
-          ? [
-              {
-                id: `local-${id}`,
-                at: local.updatedAt,
-                severity: "info",
-                message: "Run recorded in the browser. No worker is connected.",
-                taskLabel: "Preview",
-              },
-            ]
-          : (fixtureActivity[id] ?? []);
-        return [...extra, ...seeded];
-      },
-      getReport: (id) => reportFor(id),
-      approvalFor: (id) => preview.approvals[id],
-      startRun: ({ question, config }) => {
-        const now = new Date().toISOString();
-        const run: Run = {
-          id: `run_${Math.random().toString(16).slice(2, 8)}`,
-          question: question.trim(),
-          status: "queued",
-          sourceCount: 0,
-          startedAt: null,
-          updatedAt: now,
-          completedAt: null,
-          durationMs: null,
-          phase: "Local preview",
-          config,
-          preview: true,
-          hasReport: false,
-        };
-        writePreview({ ...readPreview(), localRuns: [run, ...readPreview().localRuns] });
-        setNotice("Local preview saved. Nothing was sent to a worker.");
-        return run;
-      },
-      recordApproval: (id, decision, note) => {
-        const record: ApprovalDecision = { decision, note, at: new Date().toISOString() };
-        const current = readPreview();
-        writePreview({ ...current, approvals: { ...current.approvals, [id]: record } });
-        setNotice(
-          decision === "approved"
-            ? "Approval stored in this browser only."
-            : "Revision note stored in this browser only.",
-        );
-      },
-      previewControl: (id, status, note) => {
-        const current = readPreview();
-        writePreview({ ...current, controls: { ...current.controls, [id]: { status, note } } });
-        setNotice(note);
-      },
-      announce: (message) => setNotice(message),
+      ...actions,
+      runs: snapshot.runs.map(withClock),
+      evaluations,
+      health: snapshot.health,
+      notice: snapshot.notice,
+      loadError: snapshot.loadError,
+      getRun: (id) => snapshot.runs.find((run) => run.id === id),
+      getGraph: (id) => snapshot.graphs[id],
+      getActivity: (id) => snapshot.activity[id] ?? [],
+      getReport: (id) => snapshot.reports[id],
+      isMissing: (id) => Boolean(snapshot.missing[id]),
+      isDisconnected: (id) => Boolean(snapshot.disconnected[id]),
+      approvalFor: (id) => snapshot.decisions[id],
     };
-  }, [graphs, notice, preview]);
+  }, [snapshot]);
 
-  return (
-    <WorkspaceContext.Provider value={value}>
-      {children}
-      <div className="sr-only" aria-live="polite">
-        {notice}
-      </div>
-    </WorkspaceContext.Provider>
-  );
+  useEffect(() => {
+    if (!snapshot.notice) return;
+    const timeout = window.setTimeout(() => update({ notice: "" }), 2400);
+    return () => window.clearTimeout(timeout);
+  }, [snapshot.notice]);
+
+  return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 }
+
+const WorkspaceContext = createContext<Workspace | null>(null);
 
 export function useWorkspace() {
   const workspace = useContext(WorkspaceContext);

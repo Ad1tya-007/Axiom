@@ -41,21 +41,20 @@ export function PromptComposer() {
   const [budget, setBudget] = useState<RunConfig["budget"]>("standard");
   const [error, setError] = useState("");
 
-  function submit() {
+  async function submit() {
     const trimmed = question.trim();
     if (!trimmed) {
-      setError("Enter a question to record a local preview.");
+      setError("Enter a question before starting research.");
       return Promise.resolve();
     }
     setError("");
-    return new Promise<void>((resolve) => {
-      window.setTimeout(() => {
-        const run = startRun({ question: trimmed, config: { depth, sources, budget } });
-        setQuestion("");
-        router.push(`/runs/${run.id}`);
-        resolve();
-      }, 700);
-    });
+    try {
+      const run = await startRun({ question: trimmed, config: { depth, sources, budget } });
+      setQuestion("");
+      router.push(`/runs/${run.id}`);
+    } catch {
+      setError("The API did not accept the run. Nothing was stored in this browser.");
+    }
   }
 
   return (
@@ -127,16 +126,16 @@ export function PromptComposer() {
           </div>
         </div>
         <span className="char-count meta">{question.length}</span>
-        <Button className="btn btn-primary" onClick={submit} pendingAnnouncement="Recording preview" type="button">
+        <Button className="btn btn-primary" onClick={() => submit()} pendingAnnouncement="Starting research" type="button">
           <span data-show="idle">
             Start research
             <ArrowRight aria-hidden="true" />
           </span>
-          <span data-show="pending">Recording…</span>
+          <span data-show="pending">Starting…</span>
         </Button>
       </div>
       <p id="composer-hint" className="meta" style={{ marginTop: 8 }}>
-        Preview only. Depth, sources, and budget stay on the local run. Nothing is sent to a worker.
+        Preview sends the question to the API. Depth, sources, and budget are stored on the run.
       </p>
       {error ? (
         <p id="composer-error" role="alert" style={{ margin: "6px 0 0", color: "var(--status-error)", fontSize: 13 }}>

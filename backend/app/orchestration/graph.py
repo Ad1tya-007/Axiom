@@ -72,6 +72,18 @@ async def plan_node(state: SchedulerState) -> dict[str, object]:
                         claimed.question,
                         dict(claimed.configuration),
                     )
+            elif run.status == "PLANNING":
+                tasks = await repo.list_tasks(run_id)
+                if not tasks:
+                    if session.in_transaction():
+                        await session.commit()
+                    await plan_claimed(
+                        session,
+                        run.id,
+                        run.version,
+                        run.question,
+                        dict(run.configuration),
+                    )
             return await _position(repo, run_id)
 
 
@@ -103,6 +115,8 @@ async def gate_node(state: SchedulerState) -> dict[str, object]:
                 if session.in_transaction():
                     await session.commit()
                 await critique(session, run_id)
+            if session.in_transaction():
+                await session.commit()
             opened = await repo.submit_for_approval(run_id)
             if opened is not None and auto_approve_enabled(dict(opened.configuration)):
                 await repo.approve_run(run_id, "Evaluation harness auto-approved this run.")
@@ -133,7 +147,7 @@ def _phase(status: str, tasks: list) -> str:
         return "done"
     if status == "SYNTHESIZING":
         return "synthesize"
-    if status in {"CREATED", "PLANNING"}:
+    if status == "CREATED" or (status == "PLANNING" and not tasks):
         return "plan"
     research = [task for task in tasks if task.task_type == "research"]
     if any(task.status not in {"completed", "failed"} for task in research):

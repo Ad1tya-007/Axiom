@@ -117,6 +117,11 @@ async def _continue_from_database(run_id: uuid.UUID) -> bool:
     async with maker() as session:
         repo = ResearchRepository(session)
         run = await repo.get_run(run_id)
+        if run.status == "SYNTHESIZING":
+            from app.agents.synthesizer import write_report
+
+            await write_report(session, run_id)
+            return True
         if run.status != "RUNNING":
             return False
         tasks = await repo.list_tasks(run_id)
