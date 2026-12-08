@@ -78,6 +78,43 @@ Demo mode is on unless `AXIOM_DEMO_MODE=false` and both `LLM_API_KEY` and `SEARC
 
 Live mode uses one model vendor and one search vendor: `LLM_PROVIDER=openai` and `SEARCH_PROVIDER=tavily`. The orchestrator calls the provider interface and does not branch on the vendor. `pytest tests/integration/test_live_smoke.py -q` skips the network check unless `AXIOM_LIVE_SMOKE=1`.
 
+## Leaving demo mode
+
+Set these on the host that runs the API and the worker. Keep them out of the repository.
+
+```bash
+AXIOM_DEMO_MODE=false
+LLM_PROVIDER=openai
+LLM_API_KEY=...
+LLM_MODEL=...
+SEARCH_PROVIDER=tavily
+SEARCH_API_KEY=...
+```
+
+Demo mode stays on if either key is missing, even when `AXIOM_DEMO_MODE=false`.
+
+Confirm live mode with the same health check:
+
+```bash
+curl -sS http://127.0.0.1:8000/health
+```
+
+Expect `"demoMode": false` and `"provider": "openai+tavily"`.
+
+With those keys in the environment for that one command, re-run the live smoke test from `backend/`:
+
+```bash
+AXIOM_LIVE_SMOKE=1 AXIOM_DEMO_MODE=false pytest tests/integration/test_live_smoke.py -q
+```
+
+The test skips when `AXIOM_LIVE_SMOKE` is unset. Do not put the keys in the command line of a committed file, and do not commit them.
+
+The frontend is a Next.js app and is already deployed on Vercel. Set `NEXT_PUBLIC_API_BASE` there to the public API origin.
+
+Run the API, the worker, and Postgres on a host that can keep all three up. `docker compose up -d` builds the API and worker images and starts Postgres. The host path in [docs/demo-script.md](docs/demo-script.md) is `make db`, `alembic upgrade head`, `make api`, and `make worker`. Copy the variables from `.env.example` onto that host: `DATABASE_URL`, `AXIOM_DEMO_MODE`, the provider names, both API keys, and `LLM_MODEL`. Leave `OTEL_EXPORTER_OTLP_ENDPOINT` empty unless a collector is configured.
+
+Do not commit `.env`, API keys, or `traces/`. Those paths are gitignored.
+
 ## Recovery
 
 LangGraph checkpoints record scheduler position. The application tables are the source of truth for task outputs. On startup the worker reloads a checkpoint and does not rerun a task that is already completed.
@@ -112,7 +149,7 @@ curl -sS http://127.0.0.1:8000/api/evaluations/export
 curl -sS "http://127.0.0.1:8000/api/evaluations/results?questionId=b01"
 ```
 
-The export is JSON Lines. A question that has not been run stays `not_run`. The click-through for a normal run, approval, crash-test, restart, and Markdown download is [docs/demo-script.md](../docs/demo-script.md).
+The export is JSON Lines. A question that has not been run stays `not_run`. The click-through for a normal run, approval, crash-test, restart, and Markdown download is [docs/demo-script.md](docs/demo-script.md).
 
 ## Known limitations
 

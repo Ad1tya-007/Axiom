@@ -219,4 +219,4 @@ The lines are in timestamp order and include the span name, `duration_ms`, `stat
 
 ## Demo script
 
-The clicks and curls for a survey-style run, approval, crash-test, restart, and Markdown download are in [docs/demo-script.md](../docs/demo-script.md). `docker compose up -d` starts Postgres, the API, and the worker.
+The clicks and curls for a survey-style run, approval, crash-test, restart, and Markdown download are in [docs/demo-script.md](../docs/demo-script.md). `docker compose up -d` starts Postgres, the API, and the worker. If that API reports `"database": "down"`, stop the compose `api` and `worker` services and use `make db`, `make api`, and `make worker` instead. Leaving demo mode, the live health check, and what must not be committed are in the README section "Leaving demo mode".
