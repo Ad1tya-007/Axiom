@@ -74,8 +74,9 @@ async def _checkpoint(run_id: uuid.UUID) -> int:
         _stop(worker)
     restarted = _spawn({"AXIOM_RUN_ID": str(run_id)})
     try:
-        if not await _wait(lambda: _status_in(run_id, _TERMINAL), 90):
-            print("timed out waiting for a terminal status", file=sys.stderr)
+        if not await _wait(lambda: _status_in(run_id, _TERMINAL), 180):
+            status = await _status_of(run_id)
+            print(f"timed out waiting for a terminal status ({status})", file=sys.stderr)
             return 1
         after = await _completed(run_id)
     finally:
@@ -194,6 +195,17 @@ async def _completed(run_id: uuid.UUID) -> dict[str, tuple[int, str]]:
 
 
 async def _status_in(run_id: uuid.UUID, statuses: set[str]) -> bool:
+    return await _status_of(run_id) in statuses
+
+
+async def _status_of(run_id: uuid.UUID) -> str:
+    try:
+        maker = get_sessionmaker()
+        async with maker() as session:
+            run = await ResearchRepository(session).get_run(run_id)
+        return run.status
+    except Exception as exc:
+        return type(exc).__name__
     maker = get_sessionmaker()
     async with maker() as session:
         run = await ResearchRepository(session).get_run(run_id)

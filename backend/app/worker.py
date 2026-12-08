@@ -95,8 +95,36 @@ async def _drive(saver, graph, only_run_id: str | None) -> bool:
         saw = False
         async for _chunk in graph.astream(incoming, config):
             saw = True
+        if await _continue_from_database(run.id):
+            saw = True
         worked = worked or saw
     return worked
+
+
+async def _continue_from_database(run_id: uuid.UUID) -> bool:
+    """Keep going from task rows when a checkpoint resume does not finish the run."""
+
+    from app.agents.critic import critique
+    from app.orchestration.scheduler import research_pass
+
+    maker = get_sessionmaker()
+    async with maker() as session:
+        repo = ResearchRepository(session)
+        run = await repo.get_run(run_id)
+        if run.status != "RUNNING":
+            return False
+        tasks = await repo.list_tasks(run_id)
+        if session.in_transaction():
+            await session.commit()
+        research = [task for task in tasks if task.task_type == "research"]
+        if any(task.status not in {"completed", "failed"} for task in research):
+            return await research_pass(session, run_id=run_id)
+        critic = next((task for task in tasks if task.task_type == "critic"), None)
+        if critic is not None and critic.status != "completed":
+            await critique(session, run_id)
+            return True
+        opened = await repo.submit_for_approval(run_id)
+        return opened is not None
 
 
 def main() -> None:
