@@ -2,7 +2,65 @@
 
 Durable research engine. Research that survives failure.
 
-This repository currently contains the frontend workspace only. It is a fixture UI: four screens, sample runs, and local preview state. There is no API, database, or model provider yet.
+Axiom plans a question, gathers evidence, checks citations, and writes a report. A person approves the evidence before synthesis. The run is stored in Postgres, so a worker can restart without throwing away completed tasks.
+
+## Architecture
+
+The UI is a Next.js app. It talks to a FastAPI process. A separate worker plans the run, schedules research, runs the critic, and writes the report after approval. The tool gateway is the only path that executes a tool. Evaluation runs use the same orchestrator.
+
+```mermaid
+flowchart LR
+  UI[Next.js UI] --> API[FastAPI]
+  API --> PG[(Postgres)]
+  Worker[Worker] --> PG
+  Worker --> Supervisor
+  Worker --> Researcher
+  Worker --> Critic
+  Worker --> Synthesizer
+  Researcher --> Gateway[Tool gateway]
+  Gateway --> PG
+  Eval[Evaluation runner] --> API
+```
+
+A normal run moves through these states. Pause, failure, and cancel can leave the path early.
+
+```mermaid
+flowchart LR
+  CREATED --> PLANNING --> RUNNING
+  RUNNING --> PAUSED
+  PAUSED --> RUNNING
+  RUNNING --> WAITING_APPROVAL --> SYNTHESIZING --> COMPLETED
+  RUNNING --> FAILED
+  RUNNING --> CANCELLED
+```
+
+## Setup
+
+Copy the example environment and start Postgres, the API, and the worker. No API keys are required. Demo mode is the default.
+
+```bash
+cp .env.example .env
+docker compose up -d
+cd backend
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+alembic upgrade head
+```
+
+From the repository root, with that virtualenv still active:
+
+```bash
+make api
+```
+
+In a second shell with the same virtualenv:
+
+```bash
+make worker
+```
+
+The UI:
 
 ```bash
 cd frontend
@@ -10,19 +68,55 @@ npm install
 npm run dev
 ```
 
-See [frontend/README.md](frontend/README.md) for the design system, fixture mode, and the seam a later API should use.
+Open `http://localhost:3000`. The API is `http://127.0.0.1:8000`. `GET /health` reports `demoMode: true` and `provider: "demo"` when `.env.example` is used unchanged.
 
-## Backend
+`docker compose up -d` builds the API and worker from `backend/Dockerfile`. The host `make api` and `make worker` targets use the virtualenv instead of the image. More commands are in [backend/BACKEND_COMMANDS.md](backend/BACKEND_COMMANDS.md). The click-through is [docs/demo-script.md](docs/demo-script.md).
 
-No API keys are required. Demo mode is the default. The commands below match [backend/BACKEND_COMMANDS.md](backend/BACKEND_COMMANDS.md).
+## Demo mode and live mode
+
+Demo mode is on unless `AXIOM_DEMO_MODE=false` and both `LLM_API_KEY` and `SEARCH_API_KEY` are set. Demo runs are simulated. Search hits and page text come from fixtures, and the UI keeps the demo chip while `/health` says `demoMode` is true.
+
+Live mode uses one model vendor and one search vendor: `LLM_PROVIDER=openai` and `SEARCH_PROVIDER=tavily`. The orchestrator calls the provider interface and does not branch on the vendor. `pytest tests/integration/test_live_smoke.py -q` skips the network check unless `AXIOM_LIVE_SMOKE=1`.
+
+## Recovery
+
+LangGraph checkpoints record scheduler position. The application tables are the source of truth for task outputs. On startup the worker reloads a checkpoint and does not rerun a task that is already completed.
+
+External tools are at least once. The duplicate-call window is the crash between tool return and commit: the tool function has returned, and the process dies before the transaction that stores the result finishes. A search or fetch can have happened twice. The idempotency key collapses the stored result to one row. The calculator has no external side effect.
 
 ```bash
-python3.12 -m venv backend/.venv
-source backend/.venv/bin/activate
-pip install -e "backend[dev]"
-make db
-cd backend && alembic upgrade head && pytest -q && cd ..
-make api
+cd backend
+python -m app.cli crash-test --help
+python -m app.cli crash-test --run-id <uuid> --after checkpoint
+python -m app.cli crash-test --run-id <uuid> --after tool-return
 ```
 
-`make api` serves `http://127.0.0.1:8000`. In a second shell with the same virtualenv, `make worker` plans a created run, schedules ready research tasks (up to three at a time), then runs the citation critic and stops for approval. `POST /api/runs/{id}/approve` lets the worker write the report. `POST /api/runs/{id}/revise` sends one research task back. Download a finished report with `GET /api/runs/{id}/report/download`. The crash-test command is `cd backend && python -m app.cli crash-test --help`. Live mode, still off by default, is `LLM_PROVIDER=openai` and `SEARCH_PROVIDER=tavily`; `cd backend && pytest tests/integration/test_live_smoke.py -q` skips the network check unless `AXIOM_LIVE_SMOKE=1`. Evaluations are `POST /api/evaluations/run` and `GET /api/evaluations/results`. A suite body may set `fault` to `timeout`, `worker_crash`, `malformed_output`, `rate_limit`, or `database_interrupt`. Span lines for one run are `cd backend && python -m app.cli traces --run-id <uuid>`. Postgres in Docker is `make db`. The Compose `api` and `worker` services use `backend/Dockerfile` when you start them with Docker; the Make targets above use the host virtualenv.
+`checkpoint` exits 0 when completed outputs survive and the run later reaches a terminal status. `tool-return` exits 0 when the stdout contains `external_calls=2` and `stored_rows=1`.
+
+## Evaluation
+
+The suite is twenty fixed questions, `b01` through `b20`, four in each of Technical, Factual, Science, History, and Current. The suite version is `axiom-rubric-1`.
+
+| Metric | Numerator | Denominator |
+| --- | --- | --- |
+| Task completion | Evaluation runs that completed | Evaluation runs that reached a terminal status. Not-run questions are outside it. |
+| Citation precision | Cited claims that pass the validator | Cited claims checked |
+| Evidence coverage | Required facts supported by accepted evidence | Required facts in scored questions |
+| Recovery success | Injected-fault runs that reached `COMPLETED`, `FAILED`, or `CANCELLED` | Injected-fault runs that have started. A run left `RUNNING` is not recovered. |
+
+Completion, citation precision, evidence coverage, and citation completeness are deterministic. They are computed from stored evidence and the citation validator. A judge record, when stored, includes the model name, prompt version, and rubric version. Recovery bars appear only for fault classes that have been run. Cost is a token estimate, not a provider cost, when the run has no provider cost. Demo mode supplies no provider cost.
+
+```bash
+curl -sS http://127.0.0.1:8000/api/evaluations/results
+curl -sS http://127.0.0.1:8000/api/evaluations/export
+curl -sS "http://127.0.0.1:8000/api/evaluations/results?questionId=b01"
+```
+
+The export is JSON Lines. A question that has not been run stays `not_run`. The click-through for a normal run, approval, crash-test, restart, and Markdown download is [docs/demo-script.md](../docs/demo-script.md).
+
+## Known limitations
+
+- External tools are at least once, not exactly once.
+- One live vendor pair: OpenAI and Tavily.
+- No authentication.
+- The default wall clock is 10 minutes.

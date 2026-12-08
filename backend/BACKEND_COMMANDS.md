@@ -216,3 +216,7 @@ python -m app.cli traces --run-id <uuid>
 ```
 
 The lines are in timestamp order and include the span name, `duration_ms`, `status`, and `error_class`. `GET /api/runs/<id>` includes `metrics`. In demo mode `promptTokens`, `completionTokens`, and `costEstimate` are null and `costLabel` is `unavailable`.
+
+## Demo script
+
+The clicks and curls for a survey-style run, approval, crash-test, restart, and Markdown download are in [docs/demo-script.md](../docs/demo-script.md). `docker compose up -d` starts Postgres, the API, and the worker.
