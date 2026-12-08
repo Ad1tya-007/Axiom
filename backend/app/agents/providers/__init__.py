@@ -1,9 +1,15 @@
-"""Select the demo provider only while demo mode is on."""
+"""Select the demo provider, or the one live vendor pair when demo mode is off."""
 
 from __future__ import annotations
 
-from app.agents.providers.base import ResearchProvider
+from collections.abc import Mapping, Sequence
+
+from pydantic import BaseModel
+
+from app.agents.providers.base import ResearchProvider, SearchHit
 from app.agents.providers.demo import DemoProvider
+from app.agents.providers.live_llm import LiveLlm, UnsupportedProvider
+from app.agents.providers.live_search import LiveSearch
 from app.core.config import Settings, get_settings
 
 
@@ -11,8 +17,43 @@ class DemoProviderNotSelected(Exception):
     """Demo mode is off, so the fixture provider is not used."""
 
 
+class LiveResearchProvider:
+    """Model and search adapters. Callers see the provider interface, not the vendor."""
+
+    def __init__(self, settings: Settings) -> None:
+        self._llm = LiveLlm(settings)
+        self._search = LiveSearch(settings)
+
+    def complete_structured(
+        self,
+        schema: type[BaseModel],
+        messages: Sequence[Mapping[str, object]],
+        *,
+        fault: str | None = None,
+    ) -> BaseModel | str:
+        return self._llm.complete_structured(schema, messages, fault=fault)
+
+    def search(
+        self,
+        query: str,
+        max_results: int,
+        *,
+        sources: str = "mixed",
+    ) -> list[SearchHit]:
+        return self._search.search(query, max_results, sources=sources)
+
+
 def get_provider(settings: Settings | None = None) -> ResearchProvider:
     current = settings if settings is not None else get_settings()
     if not current.demo_mode:
-        raise DemoProviderNotSelected("Demo provider is not used when demo mode is off.")
+        return LiveResearchProvider(current)
     return DemoProvider()
+
+
+__all__ = [
+    "DemoProvider",
+    "DemoProviderNotSelected",
+    "LiveResearchProvider",
+    "UnsupportedProvider",
+    "get_provider",
+]

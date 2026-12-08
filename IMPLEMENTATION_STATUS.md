@@ -1,6 +1,6 @@
 # Implementation status
 
-Step 24 is in place: `crash-test` kills a worker after a checkpoint or a tool return and checks the restart. Nothing past that step is built.
+Step 25 is in place: live mode uses OpenAI for structured completions and Tavily for search. Demo mode stays the default. Nothing past that step is built.
 
 ## Checklist
 
@@ -28,7 +28,7 @@ Step 24 is in place: `crash-test` kills a worker after a checkpoint or a tool re
 - [x] Step 22 — SSE with replay
 - [x] Step 23 — LangGraph checkpoints and restart recovery
 - [x] Step 24 — Crash-test command and the pre-commit window
-- [ ] Step 25 — One live model provider and one live search provider
+- [x] Step 25 — One live model provider and one live search provider
 - [ ] Step 26 — Evaluation dataset, runner, and results API
 - [ ] Step 27 — Fault injection
 - [ ] Step 28 — Tracing and structured logs

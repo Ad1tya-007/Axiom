@@ -154,6 +154,16 @@ curl -sS -D - -o /tmp/axiom-report.md http://127.0.0.1:8000/api/runs/$ID/report/
 
 The download status is 200, the content type is `text/markdown`, and the filename is `axiom-<run_id>.md`.
 
+## Live providers
+
+Demo mode stays the default, and the suite does not call a provider host. The implemented live pair is `LLM_PROVIDER=openai` and `SEARCH_PROVIDER=tavily`. The orchestrator calls the provider interface and does not branch on the vendor.
+
+```bash
+cd backend && pytest tests/integration/test_live_smoke.py -q
+```
+
+That command skips the network smoke and exits 0 while `AXIOM_LIVE_SMOKE` is unset. To run it, export `LLM_API_KEY`, `SEARCH_API_KEY`, `LLM_MODEL`, `AXIOM_DEMO_MODE=false`, and `AXIOM_LIVE_SMOKE=1` for that one command.
+
 ## Crash test
 
 Developer command. It is not a button in the product UI.
