@@ -1,6 +1,6 @@
 # Implementation status
 
-Step 25 is in place: live mode uses OpenAI for structured completions and Tavily for search. Demo mode stays the default. Nothing past that step is built.
+Step 26 is in place: twenty fixed questions, a deterministic scorer, and the evaluation results API. Fault injection is not built. Demo mode stays the default.
 
 ## Checklist
 
@@ -29,7 +29,7 @@ Step 25 is in place: live mode uses OpenAI for structured completions and Tavily
 - [x] Step 23 — LangGraph checkpoints and restart recovery
 - [x] Step 24 — Crash-test command and the pre-commit window
 - [x] Step 25 — One live model provider and one live search provider
-- [ ] Step 26 — Evaluation dataset, runner, and results API
+- [x] Step 26 — Evaluation dataset, runner, and results API
 - [ ] Step 27 — Fault injection
 - [ ] Step 28 — Tracing and structured logs
 - [ ] Step 29 — Connect the existing frontend seam

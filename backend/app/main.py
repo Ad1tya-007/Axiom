@@ -3,6 +3,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.api.errors import ApiError, api_error, validation_error
+from app.api.evaluations import router as evaluations_router
 from app.api.runs import router as runs_router
 from app.core.config import get_settings
 from app.persistence.session import database_is_up
@@ -11,6 +12,7 @@ app = FastAPI(title="Axiom")
 app.add_exception_handler(ApiError, api_error)
 app.add_exception_handler(RequestValidationError, validation_error)
 app.include_router(runs_router)
+app.include_router(evaluations_router)
 
 
 @app.get("/health")

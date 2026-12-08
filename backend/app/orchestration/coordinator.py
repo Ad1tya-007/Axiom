@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents.supervisor import plan
 from app.domain.budgets import SchemaValidationError
 from app.domain.graph_validation import InvalidPlan
-from app.domain.schemas import RunConfig
+from app.domain.schemas import parse_run_config
 from app.domain.state_machine import RunStatus
 from app.orchestration.scheduler import research_pass
 from app.persistence.repositories import ResearchRepository
@@ -36,7 +36,7 @@ async def plan_claimed(
 ) -> None:
     repo = ResearchRepository(session)
     try:
-        config = RunConfig.model_validate(configuration)
+        config = parse_run_config(configuration)
         planned = plan(question, config, provider=provider)
     except (SchemaValidationError, InvalidPlan, ValidationError) as exc:
         await repo.fail_run(run_id, RunStatus.PLANNING, version, str(exc))

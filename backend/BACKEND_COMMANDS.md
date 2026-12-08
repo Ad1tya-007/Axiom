@@ -174,3 +174,23 @@ python -m app.cli crash-test --help
 ```
 
 The help names `checkpoint` and `tool-return`. A repeated external call is expected for `tool-return`: a search or fetch can run twice if the process dies after the tool returns and before the commit, while the stored row stays one. The calculator has no external side effect.
+
+## Evaluations
+
+The suite is twenty fixed questions, `b01` through `b20`, version `axiom-rubric-1`. Demo mode stays the default. The worker runs each question as a normal research run. Approval is automatic only when the body sets `autoApprove` to true, and that choice is stored on the run configuration.
+
+Before any suite run:
+
+```bash
+curl -sS http://127.0.0.1:8000/api/evaluations/results
+```
+
+Every benchmark is `not_run`, completion's denominator is `0`, and `history` and `recovery` are empty arrays.
+
+```bash
+curl -sS -X POST http://127.0.0.1:8000/api/evaluations/run \
+  -H 'content-type: application/json' \
+  -d '{"questionIds":["b01"],"autoApprove":true}'
+```
+
+That returns `202` with `suiteVersion` and `runIds`. After the worker finishes the run, `GET /api/evaluations/results` scores `b01` and leaves `b02` as `not_run`. The completion denominator is the number of scored questions, not 20. The cost hint says `token estimate, not provider cost` when the run has no provider cost. `GET /api/evaluations/results?questionId=b01` returns the stored rows, including the rubric. `GET /api/evaluations/export` returns those rows as JSON Lines.

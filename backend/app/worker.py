@@ -97,6 +97,7 @@ async def _drive(saver, graph, only_run_id: str | None) -> bool:
             saw = True
         if await _continue_from_database(run.id):
             saw = True
+            await _record_checkpoint(graph, config, run.id)
         worked = worked or saw
     return worked
 
@@ -125,6 +126,28 @@ async def _continue_from_database(run_id: uuid.UUID) -> bool:
             return True
         opened = await repo.submit_for_approval(run_id)
         return opened is not None
+
+
+async def _record_checkpoint(graph, config: dict[str, object], run_id: uuid.UUID) -> None:
+    """Save task progress when the database moved and the graph resume did not."""
+
+    from app.orchestration.graph import _phase
+
+    maker = get_sessionmaker()
+    async with maker() as session:
+        repo = ResearchRepository(session)
+        run = await repo.get_run(run_id)
+        tasks = await repo.list_tasks(run_id)
+        if session.in_transaction():
+            await session.commit()
+    phase = _phase(run.status, tasks)
+    as_node = phase if phase in {"plan", "research", "gate", "synthesize"} else "gate"
+    completed = [task.id for task in tasks if task.status == "completed"]
+    await graph.aupdate_state(
+        config,
+        {"run_id": str(run_id), "completed_ids": completed, "phase": phase},
+        as_node=as_node,
+    )
 
 
 def main() -> None:

@@ -81,6 +81,17 @@ class RunConfig(BaseModel):
     budget: Literal["tight", "standard", "extended"]
 
 
+def parse_run_config(configuration: dict[str, object]) -> RunConfig:
+    """Read the run knobs. Evaluation harness fields stay on the stored document."""
+
+    picked = {
+        key: configuration[key]
+        for key in ("depth", "sources", "budget")
+        if key in configuration
+    }
+    return RunConfig.model_validate(picked)
+
+
 class CreateRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

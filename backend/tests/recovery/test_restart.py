@@ -66,8 +66,7 @@ async def _restart() -> None:
         again = await _wait_task(run_id, "research-1", {"completed"})
         assert json.dumps(again.output_json, sort_keys=True) == saved_output
         assert again.attempt_count == saved_attempt
-        after = await _checkpoint_id(run_id)
-        assert after["id"] != before["id"]
+        after = await _wait_new_checkpoint(run_id, str(before["id"]))
         completed = set(after["completed_ids"])
         stored = await _completed_ids(run_id)
         assert "research-1" in completed
@@ -171,6 +170,19 @@ async def _checkpoint_id(run_id) -> dict[str, object]:
     assert tup is not None
     values = tup.checkpoint.get("channel_values", {})
     return {"id": tup.checkpoint.get("id"), "completed_ids": list(values.get("completed_ids") or [])}
+
+
+async def _wait_new_checkpoint(run_id, previous: str) -> dict[str, object]:
+    """The next checkpoint is written when the resumed node finishes, not when a task is claimed."""
+
+    deadline = time.time() + 60
+    last: dict[str, object] | None = None
+    while time.time() < deadline:
+        last = await _checkpoint_id(run_id)
+        if str(last["id"]) != previous:
+            return last
+        await asyncio.sleep(0.2)
+    raise AssertionError(f"checkpoint id stayed {previous}")
 
 
 async def _completed_ids(run_id) -> set[str]:
