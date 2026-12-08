@@ -153,3 +153,14 @@ curl -sS -D - -o /tmp/axiom-report.md http://127.0.0.1:8000/api/runs/$ID/report/
 ```
 
 The download status is 200, the content type is `text/markdown`, and the filename is `axiom-<run_id>.md`.
+
+## Crash test
+
+Developer command. It is not a button in the product UI.
+
+```bash
+cd backend
+python -m app.cli crash-test --help
+```
+
+The help names `checkpoint` and `tool-return`. A repeated external call is expected for `tool-return`: a search or fetch can run twice if the process dies after the tool returns and before the commit, while the stored row stays one. The calculator has no external side effect.

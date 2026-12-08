@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import time
 import uuid
 from collections.abc import Callable
@@ -21,11 +22,26 @@ from app.domain.budgets import (
     backoff_delay,
     classify_error,
 )
-from app.persistence.models import ExecutionEvent, ResearchRun, ToolCall
+from app.persistence.models import ExecutionEvent, ResearchRun, ResearchTask, ToolCall
 from app.persistence.repositories import ResearchRepository
 from app.tools.calculate import calculate
 from app.tools.fetch import fetch_page
 from app.tools.search import web_search
+
+_EXTERNAL = {"web_search", "fetch_page"}
+
+
+def _crash_at_tool_return() -> bool:
+    return os.environ.get("AXIOM_CRASH_AT") == "tool-return"
+
+
+def _note_external_call(name: str, key: str) -> None:
+    path = os.environ.get("AXIOM_EXTERNAL_CALL_LOG")
+    if not path or name not in _EXTERNAL:
+        return
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(f"{name}\t{key}\n")
+
 
 _OUTPUT_LIMIT = 64 * 1024
 _LEASE = timedelta(seconds=60)
@@ -114,6 +130,10 @@ class ToolGateway:
             await self._record(run_id, task_id, "tool.failed", ErrorClass.BUDGET, str(exc), None)
             raise
         result, error_class, message = self._invoke(name, payload)
+        if error_class is None and name in _EXTERNAL:
+            _note_external_call(name, key)
+            if _crash_at_tool_return():
+                await self._pause_before_commit(run_id, task_id, key, name)
         if error_class is not None:
             await self._record(run_id, task_id, "tool.failed", error_class, message, None)
             raise ToolError(message, error_class)
@@ -213,6 +233,34 @@ class ToolGateway:
                 payload=payload,
                 timestamp=self.now(),
             )
+
+    async def _pause_before_commit(self, run_id: uuid.UUID, task_id: str, key: str, name: str) -> None:
+        """Sit after the tool returns and before the result is stored.
+
+        The in-flight tool lease is expired and the task returns to ready at the
+        same attempt, so a restarted worker runs the tool again and then stores
+        one row.
+        """
+
+        pause = os.environ.get("AXIOM_CRASH_PAUSE_FILE")
+        if pause and os.path.exists(pause):
+            return
+        async with self.session.begin():
+            row = await self._locked(key)
+            if row is not None and row.status != "committed":
+                row.created_at = self.now() - self.lease - timedelta(seconds=1)
+            task = await self.session.get(ResearchTask, (task_id, run_id), with_for_update=True)
+            if task is not None and task.status == "running":
+                task.status = "ready"
+                task.lease_expires_at = None
+                if task.attempt_count > 0:
+                    task.attempt_count -= 1
+        if pause:
+            with open(pause, "w", encoding="utf-8") as handle:
+                handle.write(f"{name}\n{key}\n")
+        deadline = time.monotonic() + 300
+        while time.monotonic() < deadline:
+            time.sleep(0.2)
 
 
 def default_tools() -> dict[str, ToolFunc]:
