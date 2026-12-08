@@ -6,7 +6,7 @@ Start Postgres, the API, and the worker, then the UI:
 
 ```bash
 cp .env.example .env
-docker compose up -d
+make db
 cd backend
 source .venv/bin/activate
 alembic upgrade head
@@ -18,6 +18,8 @@ From the repository root, in two shells with that virtualenv:
 make api
 make worker
 ```
+
+`make db` starts only Postgres. `docker compose up -d` also starts an API and a worker from the image, and that API binds port 8000, same as `make api`. Use one API, not both. If `GET /health` on the image API reports `"database": "down"`, stop the compose `api` and `worker` services and use the host `make api` and `make worker` above. Postgres stays up.
 
 ```bash
 cd frontend
@@ -57,7 +59,7 @@ That returns `201` and a UUID. The graph replaces the sample graph with nodes fr
 
 ## Pause and resume
 
-While the badge is Running, click Pause. The badge becomes Paused. Click Resume. The badge becomes Running. Pause is not offered while the run is synthesizing.
+While the badge is Running, click Pause. The badge becomes Paused. Click Resume. The badge becomes Running. Pause is not offered while the run is synthesizing. A standard demo run can leave Running in a fraction of a second, so click Pause as soon as the badge says Running.
 
 ```bash
 curl -sS -X POST http://127.0.0.1:8000/api/runs/$ID/pause

@@ -100,6 +100,19 @@ def test_incomplete_dependency_is_not_ready() -> None:
     assert [task.id for task in ready(tasks, ["a"])] == ["b"]
 
 
+def test_planning_with_tasks_does_not_route_back_to_the_gate() -> None:
+    """A PLANNING row that already has tasks must not keep the worker on the gate edge."""
+
+    from types import SimpleNamespace
+
+    from app.orchestration.graph import _phase
+
+    done = SimpleNamespace(task_type="research", status="completed", id="research-1")
+    assert _phase("PLANNING", []) == "plan"
+    assert _phase("PLANNING", [done]) == "done"
+    assert _phase("RUNNING", [done]) == "gate"
+
+
 def test_depth_cap_rejects_the_wrong_research_count() -> None:
     with pytest.raises(InvalidPlan, match="survey requires 3 research tasks, found 4"):
         validate_plan(

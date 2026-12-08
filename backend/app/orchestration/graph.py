@@ -120,7 +120,11 @@ async def gate_node(state: SchedulerState) -> dict[str, object]:
             opened = await repo.submit_for_approval(run_id)
             if opened is not None and auto_approve_enabled(dict(opened.configuration)):
                 await repo.approve_run(run_id, "Evaluation harness auto-approved this run.")
-            return await _position(repo, run_id)
+            position = await _position(repo, run_id)
+            # One gate visit per resume. A second visit is the worker's next tick.
+            if position["phase"] == "gate":
+                position = {**position, "phase": "done"}
+            return position
 
 
 async def synthesize_node(state: SchedulerState) -> dict[str, object]:
@@ -149,6 +153,10 @@ def _phase(status: str, tasks: list) -> str:
         return "synthesize"
     if status == "CREATED" or (status == "PLANNING" and not tasks):
         return "plan"
+    # A plan that never reached RUNNING must not sit on the gate edge.
+    # That edge routes to itself, so one leftover row pins the worker.
+    if status != "RUNNING":
+        return "done"
     research = [task for task in tasks if task.task_type == "research"]
     if any(task.status not in {"completed", "failed"} for task in research):
         return "research"
