@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict
 class ProviderMeta(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    name: Literal["demo"] = "demo"
+    name: Literal["demo", "openai", "tavily"] = "demo"
     simulated: bool = True
 
 

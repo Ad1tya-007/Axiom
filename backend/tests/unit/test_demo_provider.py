@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from app.agents.providers import DemoProviderNotSelected, get_provider
+from app.agents.providers import get_provider
 from app.agents.providers.demo import CORPUS, DemoProvider
 from app.core.config import load_settings
 from app.domain.graph_validation import validate_plan
@@ -83,6 +83,6 @@ def test_demo_provider_is_not_selected_when_demo_mode_is_off() -> None:
         }
     )
     assert settings.demo_mode is False
-    with pytest.raises(DemoProviderNotSelected):
-        get_provider(settings)
+    selected = get_provider(settings)
+    assert not isinstance(selected, DemoProvider)
     assert isinstance(get_provider(load_settings({})), DemoProvider)

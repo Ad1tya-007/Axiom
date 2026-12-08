@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import socket
 import subprocess
 import sys
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
+
+import pytest
 
 from app.agents.providers.demo import CORPUS
 from app.agents.researcher import research_task, system_prompt
@@ -25,6 +30,34 @@ from app.tools.gateway import ToolError, ToolGateway
 
 BACKEND = Path(__file__).resolve().parents[2]
 QUESTION = "How does Postgres replay a WAL record after a crash?"
+
+
+def _database_host() -> str | None:
+    raw = os.environ.get(
+        "DATABASE_URL",
+        "postgresql+asyncpg://axiom:axiom@localhost:5432/axiom",
+    )
+    return urlsplit(raw.replace("postgresql+asyncpg", "postgresql", 1)).hostname
+
+
+@pytest.fixture(autouse=True)
+def _demo_research_does_not_resolve_provider_hosts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Demo mode stays on fixtures. Resolving any other host fails the test."""
+
+    monkeypatch.setenv("AXIOM_DEMO_MODE", "true")
+    allowed = {"localhost", "127.0.0.1", "::1"}
+    host = _database_host()
+    if host:
+        allowed.add(host)
+    original = socket.getaddrinfo
+
+    def guarded(host_arg: object, port: object, *args: object, **kwargs: object) -> object:
+        name = host_arg.decode() if isinstance(host_arg, bytes) else str(host_arg)
+        if name not in allowed:
+            raise AssertionError(f"demo research resolved {name}")
+        return original(host_arg, port, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", guarded)
 
 
 def _upgrade() -> None:

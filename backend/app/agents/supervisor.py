@@ -8,7 +8,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from app.agents.providers.demo import DemoProvider
+from app.agents.providers import get_provider
 from app.domain.budgets import SchemaValidationError
 from app.domain.graph_validation import InvalidPlan, validate_plan
 from app.domain.schemas import Plan, RunConfig
@@ -31,7 +31,7 @@ class _Rejected(Exception):
 def plan(question: str, config: RunConfig, *, provider: object | None = None) -> Planned:
     """Ask the provider for a plan. One validation failure may be repaired."""
 
-    model = provider if provider is not None else DemoProvider()
+    model = provider if provider is not None else get_provider()
     system = _PROMPT_PATH.read_text(encoding="utf-8")
     messages: list[dict[str, object]] = [
         {"role": "system", "content": system},

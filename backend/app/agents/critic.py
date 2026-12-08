@@ -9,7 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents.providers.demo import DemoProvider
+from app.agents.providers import get_provider
 from app.domain.citations import check_citation
 from app.domain.state_machine import RunStatus
 from app.persistence.repositories import ResearchRepository
@@ -142,7 +142,7 @@ def _ready_for_critic(tasks: list) -> bool:
 
 
 def _judge(provider: object | None, question: str, page_text: list[str]) -> str:
-    model = provider if provider is not None else DemoProvider()
+    model = provider if provider is not None else get_provider()
     messages = [
         {"role": "system", "content": system_prompt()},
         {

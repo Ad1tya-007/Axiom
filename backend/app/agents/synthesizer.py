@@ -7,6 +7,7 @@ from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agents.providers import get_provider
 from app.core.config import get_settings
 from app.domain.citations import ReportValidationError, validate_report
 from app.domain.state_machine import RunStatus
@@ -109,7 +110,7 @@ async def write_report(session: AsyncSession, run_id, *, provider: object | None
             )
         else:
             draft = compose_draft(
-                provider if provider is not None else _EmptyProvider(),
+                provider if provider is not None else get_provider(),
                 evidence=evidence,
                 sources=sources,
                 issues=issues,
@@ -302,9 +303,3 @@ def _issues(output: object) -> list[str]:
     if isinstance(output, dict) and isinstance(output.get("unresolved"), list):
         return [str(item) for item in output["unresolved"]]
     return []
-
-
-class _EmptyProvider:
-    def complete_structured(self, schema: object, messages: list[dict[str, str]], *, fault: str | None = None) -> object:
-        del schema, messages, fault
-        raise ReportValidationError("model output is not a report")
