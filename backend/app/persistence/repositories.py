@@ -113,6 +113,9 @@ class ResearchRepository:
         )
         async with self.session.begin():
             self.session.add(run)
+        from app.observability.tracing import emit
+
+        emit("run.create", run_id=str(run.id))
         return run
 
     async def get_run(self, run_id: uuid.UUID) -> ResearchRun:
@@ -374,6 +377,14 @@ class ResearchRepository:
     async def count_events(self, run_id: uuid.UUID) -> int:
         count = await self.session.scalar(
             select(func.count()).select_from(ExecutionEvent).where(ExecutionEvent.run_id == run_id)
+        )
+        return int(count or 0)
+
+    async def count_retries(self, run_id: uuid.UUID) -> int:
+        count = await self.session.scalar(
+            select(func.count())
+            .select_from(ExecutionEvent)
+            .where(ExecutionEvent.run_id == run_id, ExecutionEvent.event_type == "tool.failed")
         )
         return int(count or 0)
 
@@ -865,4 +876,10 @@ class ResearchRepository:
             payload=payload,
         )
         self.session.add(event)
+        from app.observability.tracing import emit
+
+        if "from" in payload and "to" in payload:
+            emit("transition", run_id=str(run_id), task_id=task_id or "")
+        if event_type in {"approve", "submit_for_approval"}:
+            emit("approval", run_id=str(run_id), task_id=task_id or "")
         return event

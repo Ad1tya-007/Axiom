@@ -205,3 +205,14 @@ curl -sS http://127.0.0.1:8000/api/evaluations/results
 ```
 
 `recovery` then contains a `Timeout` bar. It does not contain a `Worker crash` bar until that fault has been run. `b01.recovery` is `Timeout`. A question that was not given a fault keeps `recovery` as `—`.
+
+## Traces
+
+Spans are JSON lines in `traces/<run_id>.jsonl` under the working directory when `OTEL_EXPORTER_OTLP_ENDPOINT` is empty. When that variable is set, the same spans are also posted to its `/v1/traces` path. Keys that match `api_key`, `authorization`, `token`, or `secret` are hashed before the line is written.
+
+```bash
+cd backend
+python -m app.cli traces --run-id <uuid>
+```
+
+The lines are in timestamp order and include the span name, `duration_ms`, `status`, and `error_class`. `GET /api/runs/<id>` includes `metrics`. In demo mode `promptTokens`, `completionTokens`, and `costEstimate` are null and `costLabel` is `unavailable`.

@@ -28,6 +28,7 @@ def present_run(
     source_count: int,
     demo_mode: bool,
     approval: dict[str, object] | None = None,
+    retries: int = 0,
 ) -> dict[str, object]:
     labels = frontend_status(run.status)
     payload = {
@@ -45,6 +46,7 @@ def present_run(
         "hasReport": run.final_report_id is not None,
         "demoMode": demo_mode,
         "backendStatus": run.status,
+        "metrics": _metrics(run, demo_mode=demo_mode, retries=retries),
     }
     if approval is not None:
         payload["approval"] = approval
@@ -278,6 +280,19 @@ def present_report(run: ResearchRun, report: object, sources: list[Source]) -> d
         "blocks": stored["blocks"],
         "sources": [_source_json(source) for source in sources],
         "limitations": stored["limitations"],
+    }
+
+
+def _metrics(run: ResearchRun, *, demo_mode: bool, retries: int) -> dict[str, object]:
+    estimate = None if demo_mode or run.cost_estimate is None else str(run.cost_estimate)
+    return {
+        "toolCalls": run.tool_call_count,
+        "iterations": run.iteration_count,
+        "retries": retries,
+        "promptTokens": None,
+        "completionTokens": None,
+        "costEstimate": estimate,
+        "costLabel": "unavailable" if estimate is None else "token estimate",
     }
 
 

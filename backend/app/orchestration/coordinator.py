@@ -40,7 +40,7 @@ async def plan_claimed(
     try:
         try:
             config = parse_run_config(configuration)
-            planned = plan(question, config, provider=provider)
+            planned = plan(question, config, provider=provider, run_id=str(run_id))
         except (SchemaValidationError, InvalidPlan, ValidationError) as exc:
             await repo.fail_run(run_id, RunStatus.PLANNING, version, str(exc))
             return

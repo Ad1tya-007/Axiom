@@ -12,6 +12,7 @@ from app.agents.providers import get_provider
 from app.domain.budgets import SchemaValidationError
 from app.domain.graph_validation import InvalidPlan, validate_plan
 from app.domain.schemas import Plan, RunConfig
+from app.observability.tracing import span
 
 _PROMPT_PATH = Path(__file__).with_name("prompts") / "supervisor.md"
 
@@ -28,7 +29,13 @@ class _Rejected(Exception):
     """The model output failed schema or graph checks."""
 
 
-def plan(question: str, config: RunConfig, *, provider: object | None = None) -> Planned:
+def plan(
+    question: str,
+    config: RunConfig,
+    *,
+    provider: object | None = None,
+    run_id: str | None = None,
+) -> Planned:
     """Ask the provider for a plan. One validation failure may be repaired."""
 
     model = provider if provider is not None else get_provider()
@@ -37,26 +44,28 @@ def plan(question: str, config: RunConfig, *, provider: object | None = None) ->
         {"role": "system", "content": system},
         {"role": "user", "content": question, "depth": config.depth},
     ]
-    first = model.complete_structured(Plan, messages)
-    try:
-        accepted = _accept(first, config.depth)
-    except _Rejected as exc:
-        messages.append({"role": "user", "content": str(exc), "depth": config.depth})
-        second = model.complete_structured(Plan, messages)
+    with span("plan.generate", run_id=run_id or ""):
+        first = model.complete_structured(Plan, messages)
         try:
-            accepted = _accept(second, config.depth)
-        except _Rejected as again:
-            raise SchemaValidationError(str(again)) from again
-        return Planned(plan=accepted, repair_count=1)
-    return Planned(plan=accepted, repair_count=0)
+            accepted = _accept(first, config.depth, run_id=run_id)
+        except _Rejected as exc:
+            messages.append({"role": "user", "content": str(exc), "depth": config.depth})
+            second = model.complete_structured(Plan, messages)
+            try:
+                accepted = _accept(second, config.depth, run_id=run_id)
+            except _Rejected as again:
+                raise SchemaValidationError(str(again)) from again
+            return Planned(plan=accepted, repair_count=1)
+        return Planned(plan=accepted, repair_count=0)
 
 
-def _accept(raw: object, depth: str) -> Plan:
-    try:
-        parsed = _as_plan(raw)
-        return validate_plan(parsed, depth)
-    except (InvalidPlan, ValidationError, SchemaValidationError) as exc:
-        raise _Rejected(str(exc)) from exc
+def _accept(raw: object, depth: str, *, run_id: str | None = None) -> Plan:
+    with span("plan.validate", run_id=run_id or ""):
+        try:
+            parsed = _as_plan(raw)
+            return validate_plan(parsed, depth)
+        except (InvalidPlan, ValidationError, SchemaValidationError) as exc:
+            raise _Rejected(str(exc)) from exc
 
 
 def _as_plan(raw: object) -> Plan:

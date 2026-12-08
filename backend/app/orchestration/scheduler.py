@@ -17,6 +17,7 @@ from app.evaluation.fault_injection import (
 from app.domain.state_machine import RunStatus
 from app.persistence.models import ResearchRun, ResearchTask
 from app.persistence.repositories import ResearchRepository, TransitionConflict
+from app.observability.tracing import span
 from app.tools.gateway import ToolError, ToolGateway
 
 LEASE = timedelta(seconds=60)
@@ -120,14 +121,20 @@ async def _execute(
             started = clock()
 
     try:
-        await research_task(
-            gateway,
-            repo,
-            task,
-            run_id=run.id,
-            attempt=task.attempt_count,
-            refresh=refresh,
-        )
+        with span(
+            "agent.research",
+            run_id=str(run.id),
+            task_id=task.id,
+            attempt_id=str(task.attempt_count),
+        ):
+            await research_task(
+                gateway,
+                repo,
+                task,
+                run_id=run.id,
+                attempt=task.attempt_count,
+                refresh=refresh,
+            )
     except BudgetExhausted as exc:
         await repo.fail_task(
             run.id,

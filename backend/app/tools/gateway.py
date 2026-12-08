@@ -24,6 +24,7 @@ from app.domain.budgets import (
     classify_error,
 )
 from app.evaluation.fault_injection import configured_fault, pause_path, take_tool_fault, worker_crash_due
+from app.observability.tracing import span
 from app.persistence.models import ExecutionEvent, ResearchRun, ResearchTask, ToolCall
 from app.persistence.repositories import ResearchRepository
 from app.tools.calculate import calculate
@@ -144,7 +145,7 @@ class ToolGateway:
             await self._record(run_id, task_id, "tool.failed", ErrorClass.BUDGET, str(exc), None)
             raise
         injected = _injected_fault(str(run_id), task_id, fault)
-        result, error_class, message = self._invoke(name, payload, injected)
+        result, error_class, message = self._invoke(name, payload, injected, run_id=run_id, task_id=task_id)
         if error_class is None and name in _EXTERNAL:
             _note_external_call(name, key)
             if _crash_at_tool_return():
@@ -211,16 +212,25 @@ class ToolGateway:
         name: str,
         payload: Any,
         injected: BaseException | None = None,
+        *,
+        run_id: uuid.UUID | None = None,
+        task_id: str = "",
     ) -> tuple[Any, ErrorClass | None, str]:
         last_class = ErrorClass.PERMANENT
         last_message = "tool failed"
         for used in range(1, TRANSIENT_ATTEMPT_CAP + 1):
             try:
-                if injected is not None:
-                    exc = injected
-                    injected = None
-                    raise exc
-                return self.tools[name](payload), None, ""
+                with span(
+                    f"tool.{name}",
+                    run_id=str(run_id or ""),
+                    task_id=task_id,
+                    attempt_id=str(used),
+                ):
+                    if injected is not None:
+                        exc = injected
+                        injected = None
+                        raise exc
+                    return self.tools[name](payload), None, ""
             except Exception as exc:
                 last_class = getattr(exc, "error_class", None) or classify_error(exc)
                 last_message = str(exc)

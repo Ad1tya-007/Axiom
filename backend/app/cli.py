@@ -43,10 +43,31 @@ def main(argv: list[str] | None = None) -> int:
     )
     crash.add_argument("--run-id", required=True)
     crash.add_argument("--after", required=True, choices=["checkpoint", "tool-return"])
+    traces = commands.add_parser("traces", help="Print spans for one run in timestamp order.")
+    traces.add_argument("--run-id", required=True)
     args = parser.parse_args(argv)
     if args.command == "crash-test":
         return asyncio.run(_crash_test(args.run_id, args.after))
+    if args.command == "traces":
+        return _traces(args.run_id)
     return 2
+
+
+def _traces(run_id: str) -> int:
+    from app.observability.tracing import read_spans
+
+    rows = read_spans(run_id)
+    if not rows:
+        print(f"no spans for {run_id}", file=sys.stderr)
+        return 1
+    for row in rows:
+        error = row.get("error_class")
+        shown = error if error else "-"
+        print(
+            f"{row.get('name')} duration_ms={row.get('duration_ms')} "
+            f"status={row.get('status')} error_class={shown}"
+        )
+    return 0
 
 
 async def _crash_test(run_id: str, after: str) -> int:

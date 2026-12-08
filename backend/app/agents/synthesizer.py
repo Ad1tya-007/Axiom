@@ -11,6 +11,7 @@ from app.agents.providers import get_provider
 from app.core.config import get_settings
 from app.domain.citations import ReportValidationError, validate_report
 from app.domain.state_machine import RunStatus
+from app.observability.tracing import span
 from app.persistence.models import Evidence, Source
 from app.persistence.repositories import ResearchRepository
 
@@ -101,13 +102,14 @@ async def write_report(session: AsyncSession, run_id, *, provider: object | None
     try:
         if provider is None and simulated:
             draft = demo_report(question, evidence, sources, issues, simulated=True)
-            validate_report(
-                markdown=draft.markdown,
-                blocks=draft.blocks,
-                limitations=draft.limitations,
-                sources=sources,
-                evidence=evidence,
-            )
+            with span("report.validate", run_id=str(run_id)):
+                validate_report(
+                    markdown=draft.markdown,
+                    blocks=draft.blocks,
+                    limitations=draft.limitations,
+                    sources=sources,
+                    evidence=evidence,
+                )
         else:
             draft = compose_draft(
                 provider if provider is not None else get_provider(),
