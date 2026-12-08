@@ -25,7 +25,7 @@ export function BenchmarkTable({ rows }: { rows: BenchmarkRow[] }) {
     <>
       <div className="panel table-scroll">
         <table className="data">
-          <caption className="sr-only">Sample benchmark questions</caption>
+          <caption className="sr-only">Benchmark questions</caption>
           <thead>
             <tr>
               <th scope="col">Question</th>
@@ -78,7 +78,7 @@ export function BenchmarkTable({ rows }: { rows: BenchmarkRow[] }) {
           </DrawerDescription>
           {selected ? (
             <div style={{ marginTop: 14 }}>
-              <p className="meta-label">Rubric · sample-rubric-0.3</p>
+              <p className="meta-label">Rubric</p>
               <p className="body-copy">{selected.rubric}</p>
               <p className="meta-label" style={{ marginTop: 14 }}>Notes</p>
               <p className="body-copy">{selected.notes}</p>
@@ -91,7 +91,7 @@ export function BenchmarkTable({ rows }: { rows: BenchmarkRow[] }) {
                 <dd>{selected.recovery}</dd>
               </dl>
               <p className="meta" style={{ marginTop: 14 }}>
-                Sample evaluation. A dash means the question was not scored, not that the score is zero.
+                A dash means the question was not scored, not that the score is zero.
               </p>
             </div>
           ) : null}

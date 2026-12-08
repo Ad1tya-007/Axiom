@@ -142,7 +142,7 @@ def test_health_reports_demo_mode(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name, raising=False)
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "demoMode": True, "database": "up"}
+    assert response.json() == {"status": "ok", "demoMode": True, "database": "up", "provider": "demo"}
 
 
 def test_health_reports_live_mode_without_echoing_secrets(
@@ -158,5 +158,10 @@ def test_health_reports_live_mode_without_echoing_secrets(
     monkeypatch.setattr("app.main.database_is_up", _database_up)
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "demoMode": False, "database": "up"}
+    assert response.json() == {
+        "status": "ok",
+        "demoMode": False,
+        "database": "up",
+        "provider": "fixture+fixture",
+    }
     assert _SECRET not in response.text

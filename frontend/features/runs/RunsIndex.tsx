@@ -46,7 +46,7 @@ export function RunsIndex() {
       <div className="page-narrow stack-lg">
         <PageHeader
           title="Runs"
-          subtitle="Every sample run in this demo, including ones you record locally."
+          subtitle="Runs returned by the API."
         />
         <div className="filters">
           <div className="field" style={{ flex: 1, minWidth: 200 }}>
@@ -79,7 +79,7 @@ export function RunsIndex() {
         {visible.length === 0 ? (
           <EmptyState
             title="No runs match"
-            body="The sample set does not include that status or phrase. Clear the filter to see the fixture runs again."
+            body="No API run matches that status or phrase. Clear the filter to see the list again."
             action={
               <button
                 type="button"

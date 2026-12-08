@@ -5,9 +5,12 @@ import { usePathname } from "next/navigation";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { Mark } from "@/components/shell/Mark";
 import { primaryNav, settingsNav } from "@/components/shell/nav";
+import { useWorkspace } from "@/lib/workspace";
 
 export function Sidebar() {
   const pathname = usePathname();
+  const { health } = useWorkspace();
+  const showDemo = health?.demoMode !== false;
 
   return (
     <>
@@ -41,7 +44,7 @@ export function Sidebar() {
             <settingsNav.icon aria-hidden="true" />
             {settingsNav.label}
           </Link>
-          <DemoStatus />
+          {showDemo ? <DemoStatus /> : null}
         </div>
       </aside>
       <aside className="rail rail-sidebar" aria-label="Primary">
@@ -77,12 +80,14 @@ export function Sidebar() {
             </TooltipTrigger>
             <TooltipContent>{settingsNav.label}</TooltipContent>
           </Tooltip>
-          <Tooltip>
-            <TooltipTrigger className="icon-button" aria-label="Demo mode, simulated providers">
-              <span className="demo-dot" />
-            </TooltipTrigger>
-            <TooltipContent>Demo mode. Providers are simulated. Figures are sample data.</TooltipContent>
-          </Tooltip>
+          {showDemo ? (
+            <Tooltip>
+              <TooltipTrigger className="icon-button" aria-label="Demo mode, simulated providers">
+                <span className="demo-dot" />
+              </TooltipTrigger>
+              <TooltipContent>DEMO MODE — simulated providers</TooltipContent>
+            </Tooltip>
+          ) : null}
         </div>
       </aside>
     </>
@@ -99,7 +104,7 @@ function DemoStatus() {
           Simulated providers
         </span>
       </TooltipTrigger>
-      <TooltipContent>No live model or search provider is connected. Metrics and reports are fixtures.</TooltipContent>
+      <TooltipContent>DEMO MODE — simulated providers</TooltipContent>
     </Tooltip>
   );
 }

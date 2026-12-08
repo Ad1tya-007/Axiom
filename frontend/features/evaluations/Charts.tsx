@@ -30,7 +30,7 @@ export function HistoryChart({ points }: { points: HistoryPoint[] }) {
   const d = coords.map((point, index) => `${index === 0 ? "M" : "L"}${point.x},${point.y}`).join(" ");
 
   return (
-    <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Sample completion rate across six windows, ending at 82 percent">
+    <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Completion rate for finished evaluation suites">
       {[0.25, 0.5, 0.75].map((tick) => {
         const y = height - pad - tick * (height - pad * 2);
         return <line key={tick} x1={pad} x2={width - pad} y1={y} y2={y} stroke="#343b36" strokeWidth="1" />;

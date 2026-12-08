@@ -11,20 +11,19 @@ export function SampleStrip({ runs, reports }: { runs: Run[]; reports: Report[] 
   const claims = reports.reduce((sum, report) => sum + report.citationCoverage.claims, 0);
 
   return (
-    <aside className="panel panel-pad" aria-label="Sample summary">
-      <p className="sample-pill">Sample data</p>
+    <aside className="panel panel-pad" aria-label="Recent summary">
       <div className="metric-list">
         <div className="metric-row">
           <div>
             <div className="section-heading" style={{ fontSize: 13 }}>Runs this week</div>
-            <p className="metric-hint" style={{ textAlign: "left" }}>Fixtures in view</p>
+            <p className="metric-hint" style={{ textAlign: "left" }}>Returned by the API</p>
           </div>
           <div className="metric-value">{runs.length}</div>
         </div>
         <div className="metric-row">
           <div>
             <div className="section-heading" style={{ fontSize: 13 }}>Median duration</div>
-            <p className="metric-hint" style={{ textAlign: "left" }}>Across the sample</p>
+            <p className="metric-hint" style={{ textAlign: "left" }}>Across the runs in view</p>
           </div>
           <div className="metric-value">{formatDuration(median)}</div>
         </div>
@@ -39,8 +38,7 @@ export function SampleStrip({ runs, reports }: { runs: Run[]; reports: Report[] 
         </div>
       </div>
       <div style={{ marginTop: 8, paddingTop: 12, borderTop: "1px solid var(--border-subtle)" }}>
-        <p className="meta-label">Latest sample evaluation</p>
-        <p style={{ margin: "6px 0 0" }}>Task completion 17 / 20</p>
+        <p className="meta-label">Evaluations</p>
         <Link href="/evaluations" className="meta" style={{ display: "inline-block", marginTop: 6, color: "var(--text-secondary)" }}>
           Open evaluations
         </Link>

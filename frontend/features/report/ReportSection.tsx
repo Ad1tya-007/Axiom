@@ -19,9 +19,9 @@ export function ReportSection({
   }
   if (block.type === "paragraph") {
     return (
-      <p className="rich">
+      <div className="rich">
         <RichText text={block.text} sources={sources} onOpen={onOpen} />
-      </p>
+      </div>
     );
   }
   if (block.type === "list") {
@@ -39,9 +39,9 @@ export function ReportSection({
     return (
       <aside className="callout" data-tone={block.tone}>
         <h3>{block.title}</h3>
-        <p className="rich" style={{ margin: 0 }}>
+        <div className="rich" style={{ margin: 0 }}>
           <RichText text={block.body} sources={sources} onOpen={onOpen} />
-        </p>
+        </div>
       </aside>
     );
   }

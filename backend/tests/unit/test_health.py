@@ -20,7 +20,7 @@ def test_health_ok(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name, raising=False)
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "demoMode": True, "database": "up"}
+    assert response.json() == {"status": "ok", "demoMode": True, "database": "up", "provider": "demo"}
 
 
 def test_health_reports_database_down(monkeypatch: pytest.MonkeyPatch) -> None:

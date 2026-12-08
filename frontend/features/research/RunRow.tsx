@@ -24,7 +24,6 @@ export function RunRow({ run }: { run: Run }) {
             <p style={{ margin: 0, fontSize: 13, lineHeight: 1.45 }}>{run.question}</p>
             <p className="meta" style={{ marginTop: 8 }}>
               {run.id}
-              {run.preview ? " · local preview" : " · sample run"}
             </p>
           </HoverCardContent>
         </HoverCard>
