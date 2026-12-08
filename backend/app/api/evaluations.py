@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import ApiError
 from app.evaluation.dataset import question_by_id
+from app.evaluation.fault_injection import UnknownFault
 from app.evaluation.runner import UnknownQuestion, result_rows, scored_fixture, start_suite
 from app.persistence.session import get_sessionmaker
 
@@ -23,6 +24,7 @@ class EvaluationRunRequest(BaseModel):
 
     question_ids: Literal["all"] | list[str] = Field(alias="questionIds")
     auto_approve: bool = Field(default=False, alias="autoApprove")
+    fault: str | None = Field(default=None, alias="fault")
 
 
 async def get_session() -> AsyncSession:
@@ -37,7 +39,14 @@ async def run_evaluations(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> JSONResponse:
     try:
-        payload = await start_suite(session, body.question_ids, auto_approve=body.auto_approve)
+        payload = await start_suite(
+            session,
+            body.question_ids,
+            auto_approve=body.auto_approve,
+            fault=body.fault,
+        )
+    except UnknownFault as exc:
+        raise ApiError(422, "validation_error", f"Unknown fault {exc.fault}.") from exc
     except UnknownQuestion as exc:
         message = "Unknown question id." if exc.question_id else "questionIds is empty."
         if exc.question_id:

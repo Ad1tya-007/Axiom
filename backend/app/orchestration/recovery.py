@@ -17,6 +17,26 @@ _ACTIVE = {"PLANNING", "RUNNING", "SYNTHESIZING"}
 
 
 def is_database_outage(exc: BaseException) -> bool:
+    seen: set[int] = set()
+
+    def walk(error: BaseException):
+        if id(error) in seen:
+            return
+        seen.add(id(error))
+        yield error
+        nested = getattr(error, "exceptions", None)
+        if isinstance(nested, tuple):
+            for item in nested:
+                if isinstance(item, BaseException):
+                    yield from walk(item)
+        for link in (error.__cause__, error.__context__):
+            if isinstance(link, BaseException):
+                yield from walk(link)
+
+    return any(_outage_text(item) for item in walk(exc))
+
+
+def _outage_text(exc: BaseException) -> bool:
     if classify_error(exc) is ErrorClass.SYSTEM:
         return True
     text = f"{type(exc).__name__} {exc}".lower()

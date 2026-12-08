@@ -10,6 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents.researcher import research_task
 from app.domain.budgets import Budget, BudgetExhausted, ErrorClass
 from app.domain.schemas import parse_run_config
+from app.evaluation.fault_injection import (
+    configured_fault,
+    database_interrupt_due,
+)
 from app.domain.state_machine import RunStatus
 from app.persistence.models import ResearchRun, ResearchTask
 from app.persistence.repositories import ResearchRepository, TransitionConflict
@@ -79,6 +83,14 @@ async def research_pass(
     for claimed in started_tasks:
         await _execute(session, repo, run, claimed, budget, clock)
         await repo.set_counters(current_id, iterations=budget.iterations, tool_calls=budget.tool_calls)
+        finished = await repo.get_task(current_id, claimed.id)
+        if database_interrupt_due(
+            str(current_id),
+            claimed.id,
+            configured_fault(dict(run.configuration)),
+            finished is not None and finished.status == "completed",
+        ):
+            raise RuntimeError("asyncpg connection closed")
     return True
 
 

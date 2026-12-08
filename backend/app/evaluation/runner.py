@@ -10,6 +10,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.evaluation.dataset import QUESTIONS, SUITE_VERSION, BenchmarkQuestion, question_by_id
+from app.evaluation.fault_injection import (
+    UnknownFault,
+    recovery_bars,
+    recovery_label,
+    require_fault,
+)
 from app.evaluation.metrics import (
     QuestionScore,
     assemble_fixture,
@@ -67,27 +73,32 @@ async def start_suite(
     question_ids: list[str] | str,
     *,
     auto_approve: bool,
+    fault: str | None = None,
 ) -> dict[str, object]:
     """Create one research run per question through the normal run path."""
 
     chosen = select_questions(question_ids)
+    chosen_fault = require_fault(fault)
     execution = str(uuid.uuid4())
     repo = ResearchRepository(session)
     run_ids: dict[str, str] = {}
     for item in chosen:
+        evaluation: dict[str, object] = {
+            "harness": True,
+            "suiteVersion": SUITE_VERSION,
+            "questionId": item.id,
+            "autoApprove": auto_approve,
+            "suiteExecution": execution,
+        }
+        if chosen_fault is not None:
+            evaluation["fault"] = chosen_fault
         run = await repo.create_run(
             question=item.question,
             configuration={
                 "depth": "survey",
                 "sources": "mixed",
                 "budget": "standard",
-                "evaluation": {
-                    "harness": True,
-                    "suiteVersion": SUITE_VERSION,
-                    "questionId": item.id,
-                    "autoApprove": auto_approve,
-                    "suiteExecution": execution,
-                },
+                "evaluation": evaluation,
             },
         )
         run_ids[item.id] = str(run.id)
@@ -163,7 +174,7 @@ async def _write_score(session: AsyncSession, run: ResearchRun) -> None:
         "taskDurationsMs": _task_durations(tasks),
         "costEstimate": None if run.cost_estimate is None else str(run.cost_estimate),
         "providerCost": provider_cost,
-        "recovery": "—",
+        "recovery": recovery_label(dict(run.configuration)),
     }
     judge_outputs = {
         "model": "deterministic",
@@ -255,6 +266,7 @@ async def scored_fixture(session: AsyncSession) -> dict[str, object]:
         scores,
         _history(runs),
         provider_cost=any(_provider_cost(run) for run in runs if run.status in _TERMINAL),
+        recovery=recovery_bars(runs),
     )
 
 
@@ -272,6 +284,7 @@ def _score(row: EvaluationResult) -> QuestionScore:
         facts_required=int(coverage.get("required") or 0),
         tool_calls=int(values.get("toolCalls") or 0),
         completed=completion == "yes",
+        recovery=str(values.get("recovery") or "—"),
     )
 
 

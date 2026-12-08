@@ -9,6 +9,7 @@ from app.agents.supervisor import plan
 from app.domain.budgets import SchemaValidationError
 from app.domain.graph_validation import InvalidPlan
 from app.domain.schemas import parse_run_config
+from app.evaluation.fault_injection import bind_fault, reset_fault, configured_fault
 from app.domain.state_machine import RunStatus
 from app.orchestration.scheduler import research_pass
 from app.persistence.repositories import ResearchRepository
@@ -35,13 +36,17 @@ async def plan_claimed(
     provider: object | None = None,
 ) -> None:
     repo = ResearchRepository(session)
+    token = bind_fault(str(run_id), configured_fault(configuration))
     try:
-        config = parse_run_config(configuration)
-        planned = plan(question, config, provider=provider)
-    except (SchemaValidationError, InvalidPlan, ValidationError) as exc:
-        await repo.fail_run(run_id, RunStatus.PLANNING, version, str(exc))
-        return
-    await repo.store_plan(run_id, version, list(planned.plan.tasks))
+        try:
+            config = parse_run_config(configuration)
+            planned = plan(question, config, provider=provider)
+        except (SchemaValidationError, InvalidPlan, ValidationError) as exc:
+            await repo.fail_run(run_id, RunStatus.PLANNING, version, str(exc))
+            return
+        await repo.store_plan(run_id, version, list(planned.plan.tasks))
+    finally:
+        reset_fault(token)
 
 
 async def approval_gate(session: AsyncSession) -> bool:

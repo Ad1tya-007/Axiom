@@ -1,6 +1,6 @@
 # Implementation status
 
-Step 26 is in place: twenty fixed questions, a deterministic scorer, and the evaluation results API. Fault injection is not built. Demo mode stays the default.
+Step 27 is in place: an evaluation run can inject one fault on the first research task, and the results API shows a recovery bar for each fault that has run. Tracing is not built.
 
 ## Checklist
 
@@ -30,7 +30,7 @@ Step 26 is in place: twenty fixed questions, a deterministic scorer, and the eva
 - [x] Step 24 — Crash-test command and the pre-commit window
 - [x] Step 25 — One live model provider and one live search provider
 - [x] Step 26 — Evaluation dataset, runner, and results API
-- [ ] Step 27 — Fault injection
+- [x] Step 27 — Fault injection
 - [ ] Step 28 — Tracing and structured logs
 - [ ] Step 29 — Connect the existing frontend seam
 - [ ] Step 30 — Documentation and the demo script

@@ -75,7 +75,7 @@ async def _one_question_body() -> None:
         assert before.status_code == 200
         body = before.json()
         assert body["history"] == [] or all(point["label"].startswith("S") for point in body["history"])
-        assert body["recovery"] == []
+        assert all(item["total"] > 0 for item in body["recovery"])
         assert "17 / 20" not in before.text
         assert "Six fixture windows" not in before.text
 
@@ -138,11 +138,13 @@ async def _one_question_body() -> None:
         assert rows["b02"]["status"] == "not_run"
         assert rows["b02"]["notes"] == "Not run"
         assert rows["b02"]["citation"] is None
+        assert rows["b01"]["recovery"] == "—"
+        assert rows["b02"]["recovery"] == "—"
         completion = next(item for item in scored["metrics"] if item["id"] == "completion")
         assert completion["denominator"] == 1
         cost = next(item for item in scored["metrics"] if item["id"] == "cost")
         assert "token estimate" in cost["hint"]
-        assert scored["recovery"] == []
+        assert all(item["total"] > 0 for item in scored["recovery"])
         assert scored["history"]
         assert all(point["label"].startswith("S") for point in scored["history"])
         assert "17 / 20" not in results.text
