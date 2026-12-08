@@ -14,6 +14,7 @@ from app.agents.synthesizer import write_report
 from app.evaluation.runner import auto_approve_enabled
 from app.orchestration.coordinator import plan_claimed
 from app.orchestration.scheduler import research_pass
+from app.observability.tracing import span
 from app.persistence.repositories import ResearchRepository
 from app.persistence.session import get_sessionmaker
 
@@ -54,63 +55,67 @@ def _route(state: SchedulerState) -> str:
 
 async def plan_node(state: SchedulerState) -> dict[str, object]:
     run_id = uuid.UUID(state["run_id"])
-    maker = get_sessionmaker()
-    async with maker() as session:
-        repo = ResearchRepository(session)
-        run = await repo.get_run(run_id)
-        if run.status == "CREATED":
-            if session.in_transaction():
-                await session.commit()
-            claimed = await repo.claim_created(run_id)
-            if claimed is not None:
-                await plan_claimed(
-                    session,
-                    claimed.id,
-                    claimed.version,
-                    claimed.question,
-                    dict(claimed.configuration),
-                )
-        return await _position(repo, run_id)
+    with span("node.plan", run_id=str(run_id)):
+        maker = get_sessionmaker()
+        async with maker() as session:
+            repo = ResearchRepository(session)
+            run = await repo.get_run(run_id)
+            if run.status == "CREATED":
+                if session.in_transaction():
+                    await session.commit()
+                claimed = await repo.claim_created(run_id)
+                if claimed is not None:
+                    await plan_claimed(
+                        session,
+                        claimed.id,
+                        claimed.version,
+                        claimed.question,
+                        dict(claimed.configuration),
+                    )
+            return await _position(repo, run_id)
 
 
 async def research_node(state: SchedulerState) -> dict[str, object]:
     run_id = uuid.UUID(state["run_id"])
-    await _hold_if_requested(state["completed_ids"])
-    maker = get_sessionmaker()
-    async with maker() as session:
-        repo = ResearchRepository(session)
-        await research_pass(session, run_id=run_id)
-        if session.in_transaction():
-            await session.commit()
-        return await _position(repo, run_id)
+    with span("node.research", run_id=str(run_id)):
+        await _hold_if_requested(state["completed_ids"])
+        maker = get_sessionmaker()
+        async with maker() as session:
+            repo = ResearchRepository(session)
+            await research_pass(session, run_id=run_id)
+            if session.in_transaction():
+                await session.commit()
+            return await _position(repo, run_id)
 
 
 async def gate_node(state: SchedulerState) -> dict[str, object]:
     run_id = uuid.UUID(state["run_id"])
-    maker = get_sessionmaker()
-    async with maker() as session:
-        repo = ResearchRepository(session)
-        tasks = await repo.list_tasks(run_id)
-        research = [task for task in tasks if task.task_type == "research"]
-        critic = next((task for task in tasks if task.task_type == "critic"), None)
-        ready = bool(research) and critic is not None and critic.status != "completed"
-        ready = ready and all(task.status in {"completed", "failed"} for task in research)
-        if ready:
-            if session.in_transaction():
-                await session.commit()
-            await critique(session, run_id)
-        opened = await repo.submit_for_approval(run_id)
-        if opened is not None and auto_approve_enabled(dict(opened.configuration)):
-            await repo.approve_run(run_id, "Evaluation harness auto-approved this run.")
-        return await _position(repo, run_id)
+    with span("node.gate", run_id=str(run_id)):
+        maker = get_sessionmaker()
+        async with maker() as session:
+            repo = ResearchRepository(session)
+            tasks = await repo.list_tasks(run_id)
+            research = [task for task in tasks if task.task_type == "research"]
+            critic = next((task for task in tasks if task.task_type == "critic"), None)
+            ready = bool(research) and critic is not None and critic.status != "completed"
+            ready = ready and all(task.status in {"completed", "failed"} for task in research)
+            if ready:
+                if session.in_transaction():
+                    await session.commit()
+                await critique(session, run_id)
+            opened = await repo.submit_for_approval(run_id)
+            if opened is not None and auto_approve_enabled(dict(opened.configuration)):
+                await repo.approve_run(run_id, "Evaluation harness auto-approved this run.")
+            return await _position(repo, run_id)
 
 
 async def synthesize_node(state: SchedulerState) -> dict[str, object]:
     run_id = uuid.UUID(state["run_id"])
-    maker = get_sessionmaker()
-    async with maker() as session:
-        await write_report(session, run_id)
-        return await _position(ResearchRepository(session), run_id)
+    with span("node.synthesize", run_id=str(run_id)):
+        maker = get_sessionmaker()
+        async with maker() as session:
+            await write_report(session, run_id)
+            return await _position(ResearchRepository(session), run_id)
 
 
 async def _position(repo: ResearchRepository, run_id: uuid.UUID) -> dict[str, object]:

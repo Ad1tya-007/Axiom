@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents.providers import get_provider
 from app.domain.citations import check_citation
 from app.domain.state_machine import RunStatus
+from app.observability.tracing import emit
 from app.persistence.repositories import ResearchRepository
 
 _PROMPT_PATH = Path(__file__).with_name("prompts") / "critic.md"
@@ -53,6 +54,7 @@ async def critique(
 ) -> dict[str, object]:
     """Check citations. A revision request adds one research task and waits."""
 
+    emit("agent.critic", run_id=str(run_id))
     repo = ResearchRepository(session)
     run = await repo.get_run(run_id)
     tasks = await repo.list_tasks(run_id)

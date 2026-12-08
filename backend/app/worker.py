@@ -9,6 +9,7 @@ import uuid
 
 from app.orchestration.checkpointing import open_checkpointer
 from app.orchestration.graph import build_graph
+from app.observability.tracing import emit
 from app.orchestration.recovery import is_database_outage, recover_run
 from app.persistence.repositories import ResearchRepository
 from app.persistence.session import get_sessionmaker
@@ -87,6 +88,8 @@ async def _drive(saver, graph, only_run_id: str | None) -> bool:
             continue
         config = {"configurable": {"thread_id": str(run.id)}}
         existing = await saver.aget_tuple(config)
+        if existing is not None:
+            emit("checkpoint.load", run_id=str(run.id))
         incoming = None if existing is not None else {
             "run_id": str(run.id),
             "completed_ids": [],
@@ -95,6 +98,8 @@ async def _drive(saver, graph, only_run_id: str | None) -> bool:
         saw = False
         async for _chunk in graph.astream(incoming, config):
             saw = True
+        if saw:
+            emit("checkpoint.save", run_id=str(run.id))
         if await _continue_from_database(run.id):
             saw = True
             await _record_checkpoint(graph, config, run.id)
@@ -148,9 +153,13 @@ async def _record_checkpoint(graph, config: dict[str, object], run_id: uuid.UUID
         {"run_id": str(run_id), "completed_ids": completed, "phase": phase},
         as_node=as_node,
     )
+    emit("checkpoint.save", run_id=str(run_id))
 
 
 def main() -> None:
+    from app.core.logging import setup_logging
+
+    setup_logging()
     logging.basicConfig(level=logging.INFO)
     asyncio.run(serve(os.environ.get("AXIOM_RUN_ID")))
 

@@ -1,6 +1,6 @@
 # Implementation status
 
-Step 27 is in place: an evaluation run can inject one fault on the first research task, and the results API shows a recovery bar for each fault that has run. Tracing is not built.
+Step 28 is in place: spans are JSON logs, a local traces file, and optional OTLP export. Run metrics are on `GET /api/runs/{id}`. The frontend is not connected yet.
 
 ## Checklist
 
@@ -31,6 +31,6 @@ Step 27 is in place: an evaluation run can inject one fault on the first researc
 - [x] Step 25 — One live model provider and one live search provider
 - [x] Step 26 — Evaluation dataset, runner, and results API
 - [x] Step 27 — Fault injection
-- [ ] Step 28 — Tracing and structured logs
+- [x] Step 28 — Tracing and structured logs
 - [ ] Step 29 — Connect the existing frontend seam
 - [ ] Step 30 — Documentation and the demo script

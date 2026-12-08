@@ -112,6 +112,7 @@ async def read_run(
         source_count=await repo.count_sources(run.id),
         demo_mode=get_settings().demo_mode,
         approval=await _approval_view(repo, run.id),
+        retries=await repo.count_retries(run.id),
     )
 
 
@@ -132,6 +133,7 @@ async def _control(session: AsyncSession, run_id: str, action) -> dict[str, obje
         source_count=await repo.count_sources(run.id),
         demo_mode=get_settings().demo_mode,
         approval=await _approval_view(repo, run.id),
+        retries=await repo.count_retries(run.id),
     )
 
 
@@ -199,6 +201,7 @@ async def _decide(session: AsyncSession, run_id: str, *, note: str, revise: bool
         source_count=await repo.count_sources(run.id),
         demo_mode=get_settings().demo_mode,
         approval=await _approval_view(repo, run.id),
+        retries=await repo.count_retries(run.id),
     )
 
 
