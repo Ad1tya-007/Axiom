@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import uuid
 
 from app.orchestration.checkpointing import open_checkpointer
@@ -16,7 +17,12 @@ from app.persistence.session import get_sessionmaker
 
 logger = logging.getLogger("axiom.worker")
 _POLL_SECONDS = 1
+_TICK_FAILURE_CAP = 2
 _ACTIVE = ("CREATED", "PLANNING", "RUNNING", "SYNTHESIZING")
+_FAILABLE = {"PLANNING", "RUNNING", "SYNTHESIZING"}
+_SECRET = re.compile(r"(?i)(?:bearer\s+\S+|sk-[A-Za-z0-9_\-]+)")
+_JSON_BLOB = re.compile(r"\{.*\}", re.DOTALL)
+_tick_failures: dict[str, int] = {}
 
 
 async def serve(only_run_id: str | None = None) -> None:
@@ -36,7 +42,7 @@ async def serve(only_run_id: str | None = None) -> None:
                             await asyncio.sleep(delay)
                             delay = min(8.0, delay * 2)
                             break
-                        logger.exception("worker tick failed")
+                        logger.error("worker tick failed: %s", _redacted_tick_reason(exc))
                         worked = False
                     if not worked:
                         await asyncio.sleep(_POLL_SECONDS)
@@ -86,25 +92,75 @@ async def _drive(saver, graph, only_run_id: str | None) -> bool:
     for run in runs:
         if run.status not in _ACTIVE:
             continue
-        config = {"configurable": {"thread_id": str(run.id)}}
-        existing = await saver.aget_tuple(config)
-        if existing is not None:
-            emit("checkpoint.load", run_id=str(run.id))
-        incoming = None if existing is not None else {
-            "run_id": str(run.id),
-            "completed_ids": [],
-            "phase": "plan",
-        }
-        saw = False
-        async for _chunk in graph.astream(incoming, config):
-            saw = True
-        if saw:
-            emit("checkpoint.save", run_id=str(run.id))
-        if await _continue_from_database(run.id):
-            saw = True
-            await _record_checkpoint(graph, config, run.id)
-        worked = worked or saw
+        try:
+            worked = await _advance_run(saver, graph, run) or worked
+        except Exception as exc:
+            if is_database_outage(exc):
+                raise
+            count = _note_tick_failure(run.id)
+            reason = _redacted_tick_reason(exc)
+            logger.error("worker tick failed: %s", reason)
+            if count >= _TICK_FAILURE_CAP:
+                await _stop_run(run.id, f"The worker stopped after a repeated error: {reason}")
+                _clear_tick_failure(run.id)
+            worked = False
     return worked
+
+
+def _redacted_tick_reason(exc: BaseException) -> str:
+    """Exception class and a short message. No key material and no model document."""
+
+    text = f"{type(exc).__name__}: {exc}"
+    text = _SECRET.sub("[redacted]", text)
+    text = _JSON_BLOB.sub("[redacted]", text)
+    if "input_value" in text or len(text) > 240:
+        text = f"{type(exc).__name__}: repeated step failed"
+    return text
+
+
+def _note_tick_failure(run_id: uuid.UUID) -> int:
+    key = str(run_id)
+    count = _tick_failures.get(key, 0) + 1
+    _tick_failures[key] = count
+    return count
+
+
+def _clear_tick_failure(run_id: uuid.UUID) -> None:
+    _tick_failures.pop(str(run_id), None)
+
+
+async def _stop_run(run_id: uuid.UUID, reason: str) -> None:
+    maker = get_sessionmaker()
+    async with maker() as session:
+        repo = ResearchRepository(session)
+        run = await repo.get_run(run_id)
+        if session.in_transaction():
+            await session.commit()
+        if run.status not in _FAILABLE:
+            return
+        await repo.fail_run(run_id, run.status, run.version, reason[:500])
+
+
+async def _advance_run(saver, graph, run) -> bool:
+    config = {"configurable": {"thread_id": str(run.id)}}
+    existing = await saver.aget_tuple(config)
+    if existing is not None:
+        emit("checkpoint.load", run_id=str(run.id))
+    incoming = None if existing is not None else {
+        "run_id": str(run.id),
+        "completed_ids": [],
+        "phase": "plan",
+    }
+    saw = False
+    async for _chunk in graph.astream(incoming, config):
+        saw = True
+    if saw:
+        emit("checkpoint.save", run_id=str(run.id))
+    if await _continue_from_database(run.id):
+        saw = True
+        await _record_checkpoint(graph, config, run.id)
+    _clear_tick_failure(run.id)
+    return saw
 
 
 async def _continue_from_database(run_id: uuid.UUID) -> bool:

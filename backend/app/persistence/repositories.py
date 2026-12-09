@@ -359,6 +359,14 @@ class ResearchRepository:
             )
             self.session.add(report)
             await self.session.flush()
+            synthesis = await self.session.get(ResearchTask, ("synthesis", run_id), with_for_update=True)
+            if synthesis is not None:
+                synthesis.status = "completed"
+                synthesis.attempt_count = max(synthesis.attempt_count, 1)
+                synthesis.completed_at = now
+                if synthesis.started_at is None:
+                    synthesis.started_at = now
+                synthesis.version += 1
             new_status = transition(run.status, RunEvent.COMPLETE)
             run.final_report_id = report.id
             run.status = new_status.value
