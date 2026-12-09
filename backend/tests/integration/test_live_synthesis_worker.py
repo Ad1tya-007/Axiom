@@ -10,9 +10,11 @@ import sys
 from pathlib import Path
 
 import httpx
+from httpx import ASGITransport, AsyncClient
 
 from app.agents.critic import critique
 from app.agents.providers.live_llm import LiveLlm
+from app.main import app
 from app.core.config import load_settings
 from app.orchestration.checkpointing import open_checkpointer
 from app.orchestration.coordinator import plan_claimed, run_research
@@ -167,6 +169,65 @@ async def _synthesize(monkeypatch) -> None:
     assert synthesis.attempt_count >= 1
     critic = next(task for task in tasks if task.task_type == "critic")
     assert critic.status == "completed"
+
+
+def test_sectioned_live_report_downloads_after_approval(monkeypatch) -> None:
+    _upgrade()
+    try:
+        asyncio.run(_sections(monkeypatch))
+    finally:
+        asyncio.run(_close_pool())
+
+
+async def _sections(monkeypatch) -> None:
+    run_id, source_id = await _approved_after_critic()
+    _live_env(monkeypatch)
+    mark = _cite(source_id)
+    provider, state = _openai(
+        [
+            {
+                "title": "Autonomy and compounding error",
+                "summary": "Increasing autonomy does not reliably improve performance.",
+                "sections": [
+                    {
+                        "id": "findings",
+                        "heading": "Findings",
+                        "content": (
+                            "Single-agent gains often track extra inference-time compute. " + mark
+                        ),
+                    },
+                    {
+                        "id": "conflict",
+                        "title": "Contradictory findings",
+                        "paragraphs": ["Some fixed-role multi-agent setups still help. " + mark],
+                    },
+                ],
+                "limitations": ["The evidence is uneven across tasks."],
+            }
+        ]
+    )
+    monkeypatch.setattr("app.agents.synthesizer.get_provider", lambda: provider)
+    await _tick(run_id)
+    assert state["calls"] == 1
+
+    maker = get_sessionmaker()
+    async with maker() as session:
+        repo = ResearchRepository(session)
+        stored = await repo.get_run(run_id)
+        tasks = await repo.list_tasks(run_id)
+        if session.in_transaction():
+            await session.commit()
+    assert stored.status == "COMPLETED"
+    synthesis = next(task for task in tasks if task.task_type == "synthesis")
+    assert synthesis.status == "completed"
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        download = await client.get(f"/api/runs/{run_id}/report/download")
+    assert download.status_code == 200
+    assert "text/markdown" in download.headers["content-type"]
+    assert source_id in download.text
+    assert "Findings" in download.text
 
 
 def test_unrecoverable_live_report_does_not_call_openai_again(monkeypatch) -> None:

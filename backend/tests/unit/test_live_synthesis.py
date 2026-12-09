@@ -95,6 +95,113 @@ def test_incomplete_live_json_is_repaired_into_a_cited_report() -> None:
     assert any(_SOURCE in str(block.get("text", "")) for block in draft.blocks)
 
 
+def _sections_report() -> dict[str, object]:
+    mark = _cite(_SOURCE)
+    return {
+        "title": "Autonomy and compounding error",
+        "summary": "Increasing autonomy does not reliably improve performance.",
+        "sections": [
+            {
+                "id": "findings",
+                "heading": "Findings",
+                "content": f"Single-agent gains often track extra inference-time compute. {mark}",
+            },
+            {
+                "id": "conflict",
+                "title": "Contradictory findings",
+                "paragraphs": [f"Some fixed-role multi-agent setups still help. {mark}"],
+            },
+            {
+                "heading": "Open research problems",
+                "text": "How to separate reasoning gains from extra compute is open.",
+            },
+        ],
+        "limitations": ["The evidence is uneven across tasks."],
+    }
+
+
+def test_sectioned_live_report_keeps_citations_in_the_body() -> None:
+    """A complex answer often arrives as sections, which the schema used to drop."""
+
+    provider, state = _openai([_sections_report()])
+    draft = compose_draft(
+        provider,
+        evidence=[_Evidence()],
+        sources=[_Source()],
+        issues=[],
+        simulated=False,
+    )
+    assert state["calls"] == 1
+    assert _SOURCE in draft.markdown
+    assert any(_SOURCE in str(block.get("text", "")) for block in draft.blocks)
+    assert any(block.get("text") == "Findings" for block in draft.blocks)
+
+
+def test_body_string_and_block_map_are_accepted() -> None:
+    mark = _cite(_SOURCE)
+    prose = f"Hierarchical setups add cost without a reliable accuracy gain. {mark}"
+    provider, state = _openai(
+        [
+            {
+                "title": "Autonomy",
+                "summary": "See the body.",
+                "body": prose,
+            }
+        ]
+    )
+    draft = compose_draft(
+        provider,
+        evidence=[_Evidence()],
+        sources=[_Source()],
+        issues=[],
+        simulated=False,
+    )
+    assert state["calls"] == 1
+    assert _SOURCE in draft.markdown
+
+    mapped, mapped_state = _openai(
+        [
+            {
+                "title": "Autonomy",
+                "summary": "Mapped.",
+                "blocks": {"findings": prose},
+            }
+        ]
+    )
+    mapped_draft = compose_draft(
+        mapped,
+        evidence=[_Evidence()],
+        sources=[_Source()],
+        issues=[],
+        simulated=False,
+    )
+    assert mapped_state["calls"] == 1
+    assert _SOURCE in mapped_draft.markdown
+
+
+def test_bad_citation_in_sections_is_still_rejected() -> None:
+    mark = _cite("does-not-exist")
+    payload = {
+        "title": "Autonomy",
+        "summary": "Cited badly.",
+        "sections": [{"heading": "Findings", "content": f"A claim. {mark}"}],
+        "limitations": [],
+    }
+    provider, state = _openai([payload, payload])
+    with pytest.raises(ReportValidationError, match="unknown citation") as raised:
+        compose_draft(
+            provider,
+            evidence=[_Evidence()],
+            sources=[_Source()],
+            issues=[],
+            simulated=False,
+        )
+    assert state["calls"] == 2
+    message = str(raised.value)
+    assert "input_value" not in message
+    assert "missing the body" not in message
+
+
 def test_two_incomplete_live_reports_stop_without_the_raw_document() -> None:
     provider, state = _openai(
         [

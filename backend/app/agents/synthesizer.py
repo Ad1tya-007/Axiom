@@ -29,6 +29,37 @@ _OUTLINE = [
 ]
 _BLOCK_TYPES = {"paragraph", "heading", "list", "callout", "table"}
 _SECRET = re.compile(r"(?i)(?:bearer\s+\S+|sk-[A-Za-z0-9_\-]+)")
+_CITE = re.compile(r"\{\{([^{}]+)\}\}")
+_META_KEYS = {
+    "title",
+    "summary",
+    "markdown",
+    "report_markdown",
+    "blocks",
+    "sections",
+    "limitations",
+    "content",
+    "text",
+    "body",
+    "report",
+    "type",
+    "id",
+    "tone",
+}
+_SECTION_TITLES = {
+    "summary": "Executive summary",
+    "executive_summary": "Executive summary",
+    "findings": "Findings",
+    "evidence": "Evidence",
+    "conflict": "Disagreements and uncertainties",
+    "disagreements": "Disagreements and uncertainties",
+    "uncertainties": "Disagreements and uncertainties",
+    "limits": "Limitations",
+    "limitations_section": "Limitations",
+    "mechanisms": "Underlying mechanisms",
+    "open_problems": "Open research problems",
+    "sources": "Sources",
+}
 
 
 @dataclass(frozen=True)
@@ -41,9 +72,9 @@ class Draft:
 
 
 class ReportBlockModel(BaseModel):
-    """One block the live model is asked to emit. Extra keys are ignored."""
+    """One block the live model is asked to emit. Extra keys are kept."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="allow")
 
     type: str = "paragraph"
     id: str | None = None
@@ -53,18 +84,23 @@ class ReportBlockModel(BaseModel):
     body: str = ""
     tone: str | None = None
     items: list[str] = Field(default_factory=list)
+    paragraphs: list[str] = Field(default_factory=list)
 
 
 class ReportSchema(BaseModel):
-    """JSON shape sent to the live model. A dataclass has no schema hint."""
+    """JSON shape sent to the live model. Extra keys are kept for normalization."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="allow")
 
     title: str = ""
     summary: str = ""
     markdown: str = ""
-    blocks: list[ReportBlockModel] = Field(default_factory=list)
-    limitations: list[str] = Field(default_factory=list)
+    content: str = ""
+    text: str = ""
+    body: str | list[object] | dict[str, object] | None = None
+    blocks: list[object] | dict[str, object] | None = None
+    sections: list[object] | dict[str, object] | None = None
+    limitations: list[object] | str | None = None
 
 
 def system_prompt() -> str:
@@ -314,14 +350,16 @@ def _as_draft(raw: object) -> Draft:
     payload = _report_payload(raw)
     title = str(payload.get("title") or "").strip()
     summary = str(payload.get("summary") or "").strip()
-    blocks = _blocks(payload.get("blocks"))
     limitations = _limitations(payload.get("limitations"))
-    supplied = str(payload.get("markdown") or "").strip()
-    if not supplied and not blocks:
+    blocks = _all_blocks(payload)
+    supplied = _supplied_markdown(payload)
+    if not supplied and not _has_prose(blocks):
         raise ReportValidationError("report is missing the body")
-    markdown = supplied or _markdown(title or "Research findings", summary, blocks).strip()
     if not title:
         title = "Research findings"
+    markdown = supplied or _markdown(title, summary, blocks).strip()
+    if _missing_citations(markdown, blocks):
+        markdown = _markdown(title, summary, blocks).strip()
     return Draft(
         title=title,
         summary=summary or title,
@@ -329,6 +367,170 @@ def _as_draft(raw: object) -> Draft:
         blocks=blocks,
         limitations=limitations,
     )
+
+
+def _supplied_markdown(payload: dict[str, object]) -> str:
+    for key in ("markdown", "report_markdown"):
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
+def _missing_citations(markdown: str, blocks: list[dict[str, object]]) -> bool:
+    in_blocks = set(_CITE.findall(_plain(blocks)))
+    in_markdown = set(_CITE.findall(markdown))
+    return bool(in_blocks - in_markdown)
+
+
+def _all_blocks(payload: dict[str, object]) -> list[dict[str, object]]:
+    primary = _blocks(payload.get("blocks"))
+    extra: list[dict[str, object]] = []
+    extra.extend(_blocks_from_value(payload.get("sections"), ""))
+    body = payload.get("body")
+    if isinstance(body, str) and _is_prose(body):
+        extra.append({"type": "paragraph", "text": body.strip()})
+    else:
+        extra.extend(_blocks_from_value(body, ""))
+    for key in ("content", "text"):
+        value = payload.get(key)
+        if isinstance(value, str) and _is_prose(value):
+            extra.append({"type": "paragraph", "text": value.strip()})
+        elif isinstance(value, (list, dict)):
+            extra.extend(_blocks_from_value(value, ""))
+    summary = payload.get("summary")
+    if isinstance(summary, str) and _is_substantial(summary):
+        extra.append({"type": "paragraph", "text": summary.strip()})
+    for key, value in payload.items():
+        if key in _META_KEYS or key in {"content", "body"}:
+            continue
+        label = _SECTION_TITLES.get(str(key), "")
+        if not label and not _is_prose(value if isinstance(value, str) else ""):
+            if not isinstance(value, (list, dict)):
+                continue
+        extra.extend(_blocks_from_value(value, label or str(key).replace("_", " ").title()))
+    return _merge_blocks(primary, extra)
+
+
+def _has_prose(blocks: list[dict[str, object]]) -> bool:
+    return bool(_plain(blocks).strip())
+
+
+def _plain(blocks: list[dict[str, object]]) -> str:
+    parts: list[str] = []
+    for block in blocks:
+        parts.append(str(block.get("text") or ""))
+        parts.append(str(block.get("body") or ""))
+        items = block.get("items")
+        if isinstance(items, list):
+            parts.extend(str(item) for item in items)
+    return "\n".join(parts)
+
+
+def _merge_blocks(
+    primary: list[dict[str, object]],
+    extra: list[dict[str, object]],
+) -> list[dict[str, object]]:
+    if not _has_prose(primary):
+        return _dedupe_blocks(extra)
+    have = _plain(primary)
+    merged = list(primary)
+    for block in extra:
+        text = _plain([block])
+        tokens = _CITE.findall(text)
+        if text.strip() and text not in have and (not tokens or any(token not in have for token in tokens)):
+            merged.append(block)
+            have = f"{have}\n{text}"
+    return merged
+
+
+def _dedupe_blocks(blocks: list[dict[str, object]]) -> list[dict[str, object]]:
+    seen: set[str] = set()
+    kept: list[dict[str, object]] = []
+    for block in blocks:
+        text = _plain([block]).strip()
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        kept.append(block)
+    return kept
+
+
+def _is_prose(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    text = value.strip()
+    return bool(text) and (" " in text or "{{" in text)
+
+
+def _is_substantial(value: str) -> bool:
+    text = value.strip()
+    if "{{" in text or len(text) >= 280:
+        return True
+    return text.count(". ") >= 2
+
+
+def _blocks_from_value(value: object, fallback_title: str) -> list[dict[str, object]]:
+    if isinstance(value, str):
+        if not _is_prose(value):
+            return []
+        blocks: list[dict[str, object]] = []
+        if fallback_title:
+            blocks.append({"type": "heading", "text": fallback_title})
+        blocks.append({"type": "paragraph", "text": value.strip()})
+        return blocks
+    if isinstance(value, dict):
+        return _section_dict_to_blocks(value, fallback_title)
+    if isinstance(value, list):
+        blocks = []
+        for item in value:
+            blocks.extend(_blocks_from_value(item, fallback_title))
+        return blocks
+    return []
+
+
+def _section_dict_to_blocks(item: dict[str, object], fallback_title: str) -> list[dict[str, object]]:
+    kind = item.get("type") or item.get("kind")
+    if kind in _BLOCK_TYPES:
+        return _blocks([item])
+    label = ""
+    for key in ("heading", "label", "name", "title"):
+        candidate = item.get(key)
+        if isinstance(candidate, str) and candidate.strip():
+            label = candidate.strip()
+            break
+    label = label or fallback_title
+    prose = _prose_from_section(item)
+    blocks: list[dict[str, object]] = []
+    if label and prose:
+        blocks.append({"type": "heading", "text": label})
+    if prose:
+        blocks.append({"type": "paragraph", "text": prose})
+    return blocks
+
+
+def _prose_from_section(item: dict[str, object]) -> str:
+    parts: list[str] = []
+    for key in ("text", "content", "body", "paragraph", "markdown"):
+        value = item.get(key)
+        if isinstance(value, str) and value.strip():
+            parts.append(value.strip())
+    for key in ("paragraphs", "items", "bullets", "points"):
+        value = item.get(key)
+        if not isinstance(value, list):
+            continue
+        for entry in value:
+            if isinstance(entry, str) and entry.strip():
+                parts.append(entry.strip())
+            elif isinstance(entry, dict):
+                nested = _prose_from_section(entry)
+                if nested:
+                    parts.append(nested)
+    unique: list[str] = []
+    for part in parts:
+        if part not in unique:
+            unique.append(part)
+    return "\n\n".join(unique)
 
 
 def _report_payload(raw: object) -> dict[str, object]:
@@ -349,24 +551,47 @@ def _report_payload(raw: object) -> dict[str, object]:
 
 
 def _blocks(value: object) -> list[dict[str, object]]:
+    if isinstance(value, dict):
+        lifted: list[object] = []
+        for key, item in value.items():
+            if isinstance(item, str):
+                lifted.append({"id": str(key), "heading": _SECTION_TITLES.get(str(key), ""), "text": item})
+            elif isinstance(item, dict):
+                copied = dict(item)
+                copied.setdefault("id", str(key))
+                if "heading" not in copied and str(key) in _SECTION_TITLES:
+                    copied["heading"] = _SECTION_TITLES[str(key)]
+                lifted.append(copied)
+        value = lifted
     if not isinstance(value, list):
         return []
     blocks: list[dict[str, object]] = []
     for item in value:
+        if isinstance(item, str):
+            if _is_prose(item):
+                blocks.append({"type": "paragraph", "text": item.strip()})
+            continue
         if not isinstance(item, dict):
             continue
-        kind = str(item.get("type") or "paragraph")
+        kind = str(item.get("type") or item.get("kind") or "paragraph")
+        heading = item.get("heading") if isinstance(item.get("heading"), str) else ""
         if kind not in _BLOCK_TYPES:
-            kind = "paragraph"
-        block: dict[str, object] = {"type": kind}
-        text = item.get("text") or item.get("content") or ""
-        if text:
-            block["text"] = str(text)
+            kind = "heading" if heading and not _prose_from_section(item) else "paragraph"
+        prose = _prose_from_section(item)
+        if heading and kind != "heading":
+            blocks.append({"type": "heading", "text": heading.strip()})
+        block: dict[str, object] = {"type": kind if kind in _BLOCK_TYPES else "paragraph"}
+        if prose and block["type"] != "heading":
+            block["text"] = prose
+        elif prose and block["type"] == "heading" and not heading:
+            block["text"] = prose
+        elif heading and block["type"] == "heading":
+            block["text"] = heading.strip()
         title = item.get("title")
-        if isinstance(title, str) and title:
+        if isinstance(title, str) and title and block["type"] == "callout":
             block["title"] = title
-        body = item.get("body") or item.get("content")
-        if isinstance(body, str) and body and kind == "callout":
+        body = item.get("body") if isinstance(item.get("body"), str) else ""
+        if body and block["type"] == "callout":
             block["body"] = body
         tone = item.get("tone")
         if isinstance(tone, str) and tone:
@@ -375,9 +600,19 @@ def _blocks(value: object) -> list[dict[str, object]]:
         if isinstance(identifier, str) and identifier:
             block["id"] = identifier
         items = item.get("items")
-        if isinstance(items, list):
-            block["items"] = [str(entry) for entry in items]
-        blocks.append(block)
+        if isinstance(items, list) and block["type"] == "list":
+            rendered: list[str] = []
+            for entry in items:
+                if isinstance(entry, str) and entry.strip():
+                    rendered.append(entry.strip())
+                elif isinstance(entry, dict):
+                    nested = _prose_from_section(entry)
+                    if nested:
+                        rendered.append(nested)
+            if rendered:
+                block["items"] = rendered
+        if _plain([block]).strip():
+            blocks.append(block)
     return blocks
 
 
