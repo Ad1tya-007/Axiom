@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.providers import get_provider
@@ -25,6 +28,7 @@ _OUTLINE = [
     {"id": "sources", "label": "Sources"},
 ]
 _BLOCK_TYPES = {"paragraph", "heading", "list", "callout", "table"}
+_SECRET = re.compile(r"(?i)(?:bearer\s+\S+|sk-[A-Za-z0-9_\-]+)")
 
 
 @dataclass(frozen=True)
@@ -34,6 +38,33 @@ class Draft:
     markdown: str
     blocks: list[dict[str, object]]
     limitations: list[str]
+
+
+class ReportBlockModel(BaseModel):
+    """One block the live model is asked to emit. Extra keys are ignored."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    type: str = "paragraph"
+    id: str | None = None
+    text: str = ""
+    content: str = ""
+    title: str = ""
+    body: str = ""
+    tone: str | None = None
+    items: list[str] = Field(default_factory=list)
+
+
+class ReportSchema(BaseModel):
+    """JSON shape sent to the live model. A dataclass has no schema hint."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    title: str = ""
+    summary: str = ""
+    markdown: str = ""
+    blocks: list[ReportBlockModel] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
 
 
 def system_prompt() -> str:
@@ -53,8 +84,8 @@ def compose_draft(
     error: str | None = None
     last: ReportValidationError | None = None
     for _ in range(2):
-        raw = provider.complete_structured(Draft, _messages(evidence, issues, error))
         try:
+            raw = provider.complete_structured(ReportSchema, _messages(evidence, issues, error))
             draft = _as_draft(raw)
             validate_report(
                 markdown=draft.markdown,
@@ -64,8 +95,12 @@ def compose_draft(
                 evidence=evidence,
             )
         except ReportValidationError as exc:
-            error = str(exc)
-            last = exc
+            error = _safe_report_error(exc)
+            last = ReportValidationError(error)
+            continue
+        except Exception as exc:
+            error = _safe_report_error(exc)
+            last = ReportValidationError(error)
             continue
         return draft
     assert last is not None
@@ -276,15 +311,98 @@ def _messages(evidence: list[object], issues: list[str], error: str | None) -> l
 def _as_draft(raw: object) -> Draft:
     if isinstance(raw, Draft):
         return raw
+    payload = _report_payload(raw)
+    title = str(payload.get("title") or "").strip()
+    summary = str(payload.get("summary") or "").strip()
+    blocks = _blocks(payload.get("blocks"))
+    limitations = _limitations(payload.get("limitations"))
+    supplied = str(payload.get("markdown") or "").strip()
+    if not supplied and not blocks:
+        raise ReportValidationError("report is missing the body")
+    markdown = supplied or _markdown(title or "Research findings", summary, blocks).strip()
+    if not title:
+        title = "Research findings"
+    return Draft(
+        title=title,
+        summary=summary or title,
+        markdown=markdown if markdown.endswith("\n") else markdown + "\n",
+        blocks=blocks,
+        limitations=limitations,
+    )
+
+
+def _report_payload(raw: object) -> dict[str, object]:
+    if isinstance(raw, BaseModel):
+        dumped = raw.model_dump()
+        return dumped if isinstance(dumped, dict) else {}
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ReportValidationError("model output is not a report") from exc
     if isinstance(raw, dict):
-        return Draft(
-            title=str(raw["title"]),
-            summary=str(raw["summary"]),
-            markdown=str(raw["markdown"]),
-            blocks=list(raw["blocks"]),
-            limitations=list(raw["limitations"]),
-        )
+        nested = raw.get("report")
+        if isinstance(nested, dict) and "title" not in raw and "markdown" not in raw:
+            return nested
+        return raw
     raise ReportValidationError("model output is not a report")
+
+
+def _blocks(value: object) -> list[dict[str, object]]:
+    if not isinstance(value, list):
+        return []
+    blocks: list[dict[str, object]] = []
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        kind = str(item.get("type") or "paragraph")
+        if kind not in _BLOCK_TYPES:
+            kind = "paragraph"
+        block: dict[str, object] = {"type": kind}
+        text = item.get("text") or item.get("content") or ""
+        if text:
+            block["text"] = str(text)
+        title = item.get("title")
+        if isinstance(title, str) and title:
+            block["title"] = title
+        body = item.get("body") or item.get("content")
+        if isinstance(body, str) and body and kind == "callout":
+            block["body"] = body
+        tone = item.get("tone")
+        if isinstance(tone, str) and tone:
+            block["tone"] = tone
+        identifier = item.get("id")
+        if isinstance(identifier, str) and identifier:
+            block["id"] = identifier
+        items = item.get("items")
+        if isinstance(items, list):
+            block["items"] = [str(entry) for entry in items]
+        blocks.append(block)
+    return blocks
+
+
+def _limitations(value: object) -> list[str]:
+    if isinstance(value, str):
+        text = value.strip()
+        return [text] if text else []
+    if isinstance(value, list):
+        return [str(item) for item in value if str(item).strip()]
+    return []
+
+
+def _safe_report_error(exc: BaseException) -> str:
+    """A repair or run message with no model document and no key material."""
+
+    if isinstance(exc, ReportValidationError):
+        text = str(exc)
+    elif isinstance(exc, KeyError):
+        text = "report is missing a required field"
+    else:
+        text = type(exc).__name__
+    text = _SECRET.sub("[redacted]", text)
+    if "input_value" in text or text.startswith("{") or len(text) > 240:
+        return "report did not match the required shape"
+    return text or "report did not match the required shape"
 
 
 def _coverage(draft: Draft) -> dict[str, int]:
