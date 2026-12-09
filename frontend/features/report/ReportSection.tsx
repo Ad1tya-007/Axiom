@@ -11,36 +11,41 @@ export function ReportSection({
   onOpen: (id: string) => void;
 }) {
   if (block.type === "heading") {
-    return (
-      <h2 id={block.id}>
-        {block.text}
-      </h2>
-    );
+    const id =
+      block.id ||
+      block.text
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "") ||
+      "section";
+    return <h2 id={id}>{block.text}</h2>;
   }
   if (block.type === "paragraph") {
     return (
       <div className="rich">
-        <RichText text={block.text} sources={sources} onOpen={onOpen} />
+        <RichText text={block.text ?? ""} sources={sources} onOpen={onOpen} />
       </div>
     );
   }
   if (block.type === "list") {
     return (
       <ul>
-        {block.items.map((item) => (
+        {(block.items ?? []).map((item) => (
           <li key={item}>
-            <RichText text={item} sources={sources} onOpen={onOpen} />
+            <RichText text={item ?? ""} sources={sources} onOpen={onOpen} />
           </li>
         ))}
       </ul>
     );
   }
   if (block.type === "callout") {
+    // Live synthesis sometimes stores prose on `text` instead of `body`.
+    const body = block.body || block.text || "";
     return (
-      <aside className="callout" data-tone={block.tone}>
-        <h3>{block.title}</h3>
+      <aside className="callout" data-tone={block.tone ?? "findings"}>
+        <h3>{block.title || "Note"}</h3>
         <div className="rich" style={{ margin: 0 }}>
-          <RichText text={block.body} sources={sources} onOpen={onOpen} />
+          <RichText text={body} sources={sources} onOpen={onOpen} />
         </div>
       </aside>
     );

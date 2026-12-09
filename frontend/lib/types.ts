@@ -111,13 +111,15 @@ export type ActivityEvent = {
 
 export type ReportBlock =
   | { type: "paragraph"; text: string }
-  | { type: "heading"; id: string; text: string }
+  | { type: "heading"; id?: string; text: string }
   | { type: "list"; items: string[] }
   | {
       type: "callout";
-      tone: "findings" | "conflict" | "limitation" | "method";
-      title: string;
-      body: string;
+      tone?: "findings" | "conflict" | "limitation" | "method";
+      title?: string;
+      body?: string;
+      /** Present on some live-synthesis payloads before body is normalized. */
+      text?: string;
     }
   | {
       type: "table";

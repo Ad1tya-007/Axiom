@@ -179,6 +179,41 @@ def test_body_string_and_block_map_are_accepted() -> None:
     assert _SOURCE in mapped_draft.markdown
 
 
+def test_callout_with_only_text_gets_body_title_and_tone() -> None:
+    """Models often emit callouts as {type, text}; the UI reads body/title/tone."""
+
+    mark = _cite(_SOURCE)
+    prose = f"Qualitative metrics belong next to completion rates. {mark}"
+    provider, state = _openai(
+        [
+            {
+                "title": "Multi-agent evaluation",
+                "summary": prose,
+                "blocks": [
+                    {"type": "heading", "text": "Beyond Task-Based Metrics"},
+                    {"type": "callout", "text": prose},
+                ],
+                "limitations": [],
+            }
+        ]
+    )
+    draft = compose_draft(
+        provider,
+        evidence=[_Evidence()],
+        sources=[_Source()],
+        issues=[],
+        simulated=False,
+    )
+    assert state["calls"] == 1
+    callout = next(block for block in draft.blocks if block.get("type") == "callout")
+    assert callout.get("body") == prose
+    assert callout.get("title") == "Note"
+    assert callout.get("tone") == "findings"
+    assert "text" not in callout
+    heading = next(block for block in draft.blocks if block.get("type") == "heading")
+    assert heading.get("id") == "beyond-task-based-metrics"
+
+
 def test_bad_citation_in_sections_is_still_rejected() -> None:
     mark = _cite("does-not-exist")
     payload = {

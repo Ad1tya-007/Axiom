@@ -1,8 +1,12 @@
-"use client";
+'use client';
 
-import { HoverCard, HoverCardContent, HoverCardTrigger } from "@ui-sdk/react/hover-card";
-import { formatDate } from "@/lib/formatters";
-import type { Source } from "@/lib/types";
+import {
+  HoverCard,
+  HoverCardContent,
+  HoverCardTrigger,
+} from '@ui-sdk/react/hover-card';
+import { formatDate } from '@/lib/formatters';
+import type { Source } from '@/lib/types';
 
 export function CitationChip({
   source,
@@ -14,7 +18,7 @@ export function CitationChip({
   onOpen: (id: string) => void;
 }) {
   return (
-    <HoverCard>
+    <HoverCard key={index}>
       <HoverCardTrigger
         href={`#source-${source.id}`}
         className="cite"
@@ -22,17 +26,20 @@ export function CitationChip({
         onClick={(event) => {
           event.preventDefault();
           onOpen(source.id);
-        }}
-      >
+        }}>
         {index}
       </HoverCardTrigger>
       <HoverCardContent>
         <p className="meta-label">{source.domain}</p>
-        <p style={{ margin: "6px 0 0", fontSize: 13, lineHeight: 1.4 }}>{source.title}</p>
+        <p style={{ margin: '6px 0 0', fontSize: 13, lineHeight: 1.4 }}>
+          {source.title}
+        </p>
         <p className="meta" style={{ marginTop: 6 }}>
           {source.publisher} · {formatDate(source.retrievedAt)}
         </p>
-        <p className="body-copy" style={{ margin: "8px 0 0", fontSize: 12 }}>{source.excerpt}</p>
+        <p className="body-copy" style={{ margin: '8px 0 0', fontSize: 12 }}>
+          {source.excerpt}
+        </p>
       </HoverCardContent>
     </HoverCard>
   );
@@ -47,17 +54,25 @@ export function RichText({
   sources: Source[];
   onOpen: (id: string) => void;
 }) {
-  const parts = text.split(/(\{\{[a-z0-9_-]+\}\})/g);
+  const parts = (text ?? '').split(/(\{\{[a-z0-9_-]+\}\})/g);
+
   return (
     <>
       {parts.map((part, index) => {
         const match = part.match(/^\{\{([a-z0-9_-]+)\}\}$/);
         if (!match) return <span key={index}>{part}</span>;
-        const sourceIndex = sources.findIndex((source) => source.id === match[1]);
+        const sourceIndex = sources.findIndex(
+          (source) => source.id === match[1],
+        );
         const source = sources[sourceIndex];
         if (!source) return null;
         return (
-          <CitationChip key={index} source={source} index={sourceIndex + 1} onOpen={onOpen} />
+          <CitationChip
+            key={index}
+            source={source}
+            index={sourceIndex + 1}
+            onOpen={onOpen}
+          />
         );
       })}
     </>

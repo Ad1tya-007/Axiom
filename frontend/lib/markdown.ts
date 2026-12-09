@@ -34,7 +34,12 @@ export function reportToMarkdown(report: Report) {
       for (const item of block.items) lines.push(`- ${plain(item, report.sources)}`);
       lines.push(``);
     } else if (block.type === "callout") {
-      lines.push(`**${block.title}**`, ``, plain(block.body, report.sources), ``);
+      lines.push(
+        `**${block.title || "Note"}**`,
+        ``,
+        plain(block.body || block.text || "", report.sources),
+        ``,
+      );
     } else if (block.type === "table") {
       lines.push(block.caption, ``);
       lines.push(`| ${block.columns.join(" | ")} |`);

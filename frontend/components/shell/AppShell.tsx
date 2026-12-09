@@ -8,7 +8,7 @@ import { cx } from "@/lib/cx";
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const runWorkspace = /^\/runs\/[^/]+$/.test(pathname);
+  const runWorkspace = /^\/runs\/[^/]+\/?$/.test(pathname);
 
   return (
     <div className="shell">

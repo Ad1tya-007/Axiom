@@ -1,7 +1,7 @@
-"use client";
+'use client';
 
-import { useParams } from "next/navigation";
-import { ReportLayout } from "@/features/report/ReportLayout";
+import { useParams } from 'next/navigation';
+import { ReportLayout } from '@/features/report/ReportLayout';
 
 export default function Page() {
   const params = useParams<{ id: string }>();

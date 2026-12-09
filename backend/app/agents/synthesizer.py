@@ -581,24 +581,28 @@ def _blocks(value: object) -> list[dict[str, object]]:
         if heading and kind != "heading":
             blocks.append({"type": "heading", "text": heading.strip()})
         block: dict[str, object] = {"type": kind if kind in _BLOCK_TYPES else "paragraph"}
-        if prose and block["type"] != "heading":
+        if block["type"] == "heading":
+            label = heading.strip() if heading else (prose.strip() if prose else "")
+            if label:
+                block["text"] = label
+        elif block["type"] == "callout":
+            title = item.get("title")
+            block["title"] = title.strip() if isinstance(title, str) and title.strip() else "Note"
+            body = item.get("body") if isinstance(item.get("body"), str) else ""
+            if not body.strip() and prose:
+                body = prose
+            if body.strip():
+                block["body"] = body.strip()
+            tone = item.get("tone")
+            allowed = {"findings", "conflict", "limitation", "method"}
+            block["tone"] = tone if isinstance(tone, str) and tone in allowed else "findings"
+        elif prose:
             block["text"] = prose
-        elif prose and block["type"] == "heading" and not heading:
-            block["text"] = prose
-        elif heading and block["type"] == "heading":
-            block["text"] = heading.strip()
-        title = item.get("title")
-        if isinstance(title, str) and title and block["type"] == "callout":
-            block["title"] = title
-        body = item.get("body") if isinstance(item.get("body"), str) else ""
-        if body and block["type"] == "callout":
-            block["body"] = body
-        tone = item.get("tone")
-        if isinstance(tone, str) and tone:
-            block["tone"] = tone
         identifier = item.get("id")
-        if isinstance(identifier, str) and identifier:
-            block["id"] = identifier
+        if isinstance(identifier, str) and identifier.strip():
+            block["id"] = identifier.strip()
+        elif block["type"] == "heading" and isinstance(block.get("text"), str):
+            block["id"] = _heading_id(str(block["text"]))
         items = item.get("items")
         if isinstance(items, list) and block["type"] == "list":
             rendered: list[str] = []
@@ -614,6 +618,11 @@ def _blocks(value: object) -> list[dict[str, object]]:
         if _plain([block]).strip():
             blocks.append(block)
     return blocks
+
+
+def _heading_id(label: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")
+    return slug or "section"
 
 
 def _limitations(value: object) -> list[str]:

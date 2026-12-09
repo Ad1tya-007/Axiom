@@ -32,7 +32,7 @@ const GraphCanvas = dynamic(
 );
 
 function subscribeWide(onChange: () => void) {
-  const media = window.matchMedia("(min-width: 1280px)");
+  const media = window.matchMedia("(min-width: 1100px)");
   media.addEventListener("change", onChange);
   return () => media.removeEventListener("change", onChange);
 }
@@ -57,7 +57,7 @@ export function RunWorkspace({ runId }: { runId: string }) {
   const [inspectOpen, setInspectOpen] = useState(false);
   const wide = useSyncExternalStore(
     subscribeWide,
-    () => window.matchMedia("(min-width: 1280px)").matches,
+    () => window.matchMedia("(min-width: 1100px)").matches,
     () => true,
   );
   const watchRun = workspace.watchRun;
@@ -110,67 +110,71 @@ export function RunWorkspace({ runId }: { runId: string }) {
   return (
     <div className="run-screen">
       <header className="run-header">
-        <h1>{run.question}</h1>
-        <div className="run-meta">
-          <StatusBadge status={run.status} />
-          <span className="meta">{run.id}</span>
-          <span className="meta">{formatConfig(run.config)}</span>
-          {run.liveElapsedMs != null && run.status === "running" ? (
-            <>
-              <span className="meta"><LiveStarted baseMs={run.liveElapsedMs} /></span>
-              <span className="meta">Elapsed <LiveDuration baseMs={run.liveElapsedMs} /></span>
-            </>
-          ) : (
-            <>
-              <span className="meta">{run.startedAt ? `Started ${formatTimestamp(run.startedAt)}` : "Not started"}</span>
-              <span className="meta">{run.durationMs != null ? formatDuration(run.durationMs) : "—"}</span>
-            </>
-          )}
-        </div>
-        <div className="run-actions">
-          <ControlButton
-            label="Pause"
-            disabled={!canPause}
-            hint={canPause ? "Pause the worker." : "Pause is available while a run is running."}
-            onClick={() => control("paused")}
-          />
-          <ControlButton
-            label="Resume"
-            disabled={!canResume}
-            hint={canResume ? "Resume the worker." : "Resume is available while a run is paused."}
-            onClick={() => control("running")}
-          />
-          <ControlButton
-            label="Cancel"
-            disabled={!canCancel}
-            hint={canCancel ? "Cancel the run." : "This run is already finished."}
-            onClick={() => control("cancelled")}
-          />
-          {run.hasReport ? (
-            <Link className="btn" href={`/runs/${run.id}/report`}>
-              Open report
-            </Link>
-          ) : (
-            <Tooltip>
-              <TooltipTrigger className="btn" aria-disabled="true">
+        <div className="run-header-main">
+          <div className="run-header-copy">
+            <h1>{run.question}</h1>
+            <div className="run-meta">
+              <StatusBadge status={run.status} />
+              <span className="meta">{run.id}</span>
+              <span className="meta">{formatConfig(run.config)}</span>
+              {run.liveElapsedMs != null && run.status === "running" ? (
+                <>
+                  <span className="meta"><LiveStarted baseMs={run.liveElapsedMs} /></span>
+                  <span className="meta">Elapsed <LiveDuration baseMs={run.liveElapsedMs} /></span>
+                </>
+              ) : (
+                <>
+                  <span className="meta">{run.startedAt ? `Started ${formatTimestamp(run.startedAt)}` : "Not started"}</span>
+                  <span className="meta">{run.durationMs != null ? formatDuration(run.durationMs) : "—"}</span>
+                </>
+              )}
+            </div>
+          </div>
+          <div className="run-actions">
+            <ControlButton
+              label="Pause"
+              disabled={!canPause}
+              hint={canPause ? "Pause the worker." : "Pause is available while a run is running."}
+              onClick={() => control("paused")}
+            />
+            <ControlButton
+              label="Resume"
+              disabled={!canResume}
+              hint={canResume ? "Resume the worker." : "Resume is available while a run is paused."}
+              onClick={() => control("running")}
+            />
+            <ControlButton
+              label="Cancel"
+              disabled={!canCancel}
+              hint={canCancel ? "Cancel the run." : "This run is already finished."}
+              onClick={() => control("cancelled")}
+            />
+            {run.hasReport ? (
+              <Link className="btn btn-primary" href={`/runs/${run.id}/report`}>
                 Open report
-              </TooltipTrigger>
-              <TooltipContent>No report exists for this run yet.</TooltipContent>
-            </Tooltip>
-          )}
-          <DropdownMenu
-            items={[
-              { value: "copy", label: "Copy run id" },
-              { value: "report", label: run.hasReport ? "Open report" : "Report not ready", disabled: !run.hasReport },
-            ]}
-            onAction={(value) => {
-              if (value === "copy") {
-                void navigator.clipboard.writeText(run.id);
-                workspace.announce(`Copied ${run.id}`);
-              }
-              if (value === "report" && run.hasReport) router.push(`/runs/${run.id}/report`);
-            }}
-          />
+              </Link>
+            ) : (
+              <Tooltip>
+                <TooltipTrigger className="btn" aria-disabled="true">
+                  Open report
+                </TooltipTrigger>
+                <TooltipContent>No report exists for this run yet.</TooltipContent>
+              </Tooltip>
+            )}
+            <DropdownMenu
+              items={[
+                { value: "copy", label: "Copy run id" },
+                { value: "report", label: run.hasReport ? "Open report" : "Report not ready", disabled: !run.hasReport },
+              ]}
+              onAction={(value) => {
+                if (value === "copy") {
+                  void navigator.clipboard.writeText(run.id);
+                  workspace.announce(`Copied ${run.id}`);
+                }
+                if (value === "report" && run.hasReport) router.push(`/runs/${run.id}/report`);
+              }}
+            />
+          </div>
         </div>
       </header>
 
@@ -181,7 +185,7 @@ export function RunWorkspace({ runId }: { runId: string }) {
         </p>
       ) : null}
       {run.status === "awaiting_review" ? (
-        <div style={{ padding: "0 0 4px" }}>
+        <div className="run-approval">
           <ApprovalPanel
             approval={run.approval}
             decision={approval}
@@ -193,35 +197,35 @@ export function RunWorkspace({ runId }: { runId: string }) {
       ) : null}
 
       {wide ? (
-        <div className="workspace">
-          <Resizable style={{ flex: 1, minHeight: 0 }}>
-            <ResizablePanel defaultSize={68} minSize={46}>
+        <div className="workspace workspace-wide">
+          <Resizable style={{ flex: 1, minHeight: 0, width: "100%" }}>
+            <ResizablePanel defaultSize={70} minSize={48}>
               <Resizable orientation="vertical" style={{ height: "100%" }}>
-                <ResizablePanel defaultSize={70} minSize={38}>
+                <ResizablePanel defaultSize={58} minSize={40}>
                   {graphPane}
                 </ResizablePanel>
                 <ResizableHandle aria-label="Resize activity" />
-                <ResizablePanel defaultSize={30} minSize={16}>
+                <ResizablePanel defaultSize={42} minSize={28}>
                   {activity}
                 </ResizablePanel>
               </Resizable>
             </ResizablePanel>
             <ResizableHandle aria-label="Resize inspector" />
-            <ResizablePanel defaultSize={32} minSize={22} maxSize={44}>
+            <ResizablePanel defaultSize={30} minSize={22} maxSize={42}>
               {inspector}
             </ResizablePanel>
           </Resizable>
         </div>
       ) : (
-        <div className="workspace">
+        <div className="workspace workspace-compact">
           <div className="compact-stack">
-            {graphPane}
-            <div className="run-actions" style={{ marginTop: 0 }}>
+            <div className="compact-graph">{graphPane}</div>
+            <div className="compact-tools">
               <button type="button" className="btn" onClick={() => setInspectOpen(true)}>
                 {selected ? `Inspect ${selected.title}` : "Open inspector"}
               </button>
             </div>
-            {activity}
+            <div className="compact-activity">{activity}</div>
           </div>
           <Drawer open={inspectOpen} onOpenChange={setInspectOpen} side="right">
             <DrawerBackdrop />
