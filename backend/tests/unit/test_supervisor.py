@@ -272,9 +272,11 @@ def test_short_plan_with_two_critics_still_fails() -> None:
     payload["tasks"].append(duplicate)
     raw = json.dumps(payload)
     provider = _Script([raw, raw])
-    with pytest.raises(SchemaValidationError, match="exactly one critic"):
+    with pytest.raises(SchemaValidationError, match="exactly one critic") as raised:
         plan("zeta-question-token: two critics", _config("standard"), provider=provider)
     assert provider.calls == 2
+    assert "input_value" not in str(raised.value)
+    assert "tasks" not in str(raised.value)
 
 
 def test_survey_plan_with_an_extra_research_task_still_fails() -> None:

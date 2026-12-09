@@ -39,10 +39,10 @@ def plan(
 ) -> Planned:
     """Ask the provider for a plan. One validation failure may be repaired.
 
-    A plan that is sound except for a short research-task count is filled to
-    the depth's required count. A payload with no critic is given exactly one
-    on that same fill, depending on every research task. That fill is the one
-    repair.
+    A plan that is missing its one critic is repaired in that single pass.
+    The critic depends on every research task. A short research count is
+    filled in the same pass. An exact count does not gain another research
+    task.
     """
 
     model = provider if provider is not None else get_provider()
@@ -66,7 +66,7 @@ def plan(
                 repaired = _accept_short_repair(second, config.depth, question, run_id=run_id)
                 if repaired is not None:
                     return Planned(plan=repaired, repair_count=1)
-                raise SchemaValidationError(str(again)) from again
+                raise SchemaValidationError(_public_plan_error(again)) from again
             return Planned(plan=accepted, repair_count=1)
         return Planned(plan=accepted, repair_count=0)
 
@@ -105,8 +105,13 @@ def _plan_with_required_research_count(raw: object, depth: str, question: str) -
         return None
     expected = DEPTH_RESEARCH_TASKS[depth]
     found = sum(task.task_type == "research" for task in parsed.tasks)
-    if found >= expected:
+    if found > expected:
         return None
+    if found == expected:
+        try:
+            return validate_plan(parsed, depth)
+        except InvalidPlan:
+            return None
     try:
         validate_plan(parsed, depth)
     except InvalidPlan as exc:
@@ -115,6 +120,24 @@ def _plan_with_required_research_count(raw: object, depth: str, question: str) -
     else:
         return None
     return _add_research_tasks(parsed, expected - found, question)
+
+
+def _public_plan_error(exc: BaseException) -> str:
+    """Validation text for the run banner, without the raw model document."""
+
+    text = str(exc)
+    if "input_value=" not in text:
+        return text
+    marker = "Value error, "
+    start = text.find(marker)
+    if start == -1:
+        return "The plan did not match the required shape."
+    detail = text[start + len(marker) :]
+    bracket = detail.find(" [type=")
+    if bracket != -1:
+        detail = detail[:bracket]
+    detail = detail.strip()
+    return detail or "The plan did not match the required shape."
 
 
 def _plan_or_single_critic(raw: object, question: str) -> Plan | None:
@@ -130,28 +153,44 @@ def _plan_or_single_critic(raw: object, question: str) -> Plan | None:
 
 
 def _with_single_critic(raw: object, question: str) -> Plan | None:
-    """Build a plan whose one critic depends on every current research task."""
+    """Build a plan whose one critic depends on every current research task.
+
+    A task id ``critic`` stored as research is that critic, not a fifth
+    research task. Two tasks already typed as critic stay invalid.
+    """
 
     tasks = _parse_tasks(raw)
     if tasks is None:
         return None
-    research = [task for task in tasks if task.task_type == "research"]
-    critics = [task for task in tasks if task.task_type == "critic"]
-    syntheses = [task for task in tasks if task.task_type == "synthesis"]
-    if critics or len(syntheses) > 1 or not research:
+    research: list[Task] = []
+    misclassified: list[Task] = []
+    critics: list[Task] = []
+    syntheses: list[Task] = []
+    for task in tasks:
+        if task.id == "critic" and task.task_type == "research":
+            misclassified.append(task)
+        elif task.task_type == "research":
+            research.append(task)
+        elif task.task_type == "critic":
+            critics.append(task)
+        else:
+            syntheses.append(task)
+    if critics or len(misclassified) > 1 or len(syntheses) > 1 or not research:
         return None
-    if len(tasks) != len(research) + len(syntheses):
+    if len(tasks) != len(research) + len(misclassified) + len(syntheses):
         return None
-    used = {task.id for task in tasks}
+    used = {task.id for task in research}
     if "critic" in used or (not syntheses and "synthesis" in used):
         return None
-    critic = _closing_task(
-        "critic",
-        "critic",
-        "Check the evidence",
-        question,
-        [task.id for task in research],
-        "unsupported claims and gaps",
+    source = misclassified[0] if misclassified else None
+    critic = Task(
+        id="critic",
+        task_type="critic",
+        title=source.title if source is not None else "Check the evidence",
+        question=source.question if source is not None else _bounded_question(question),
+        dependencies=[task.id for task in research],
+        expected_evidence="unsupported claims and gaps",
+        assigned_role="critic",
     )
     if syntheses:
         closing = [syntheses[0].model_copy(update={"dependencies": ["critic"]})]
