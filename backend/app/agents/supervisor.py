@@ -40,7 +40,9 @@ def plan(
     """Ask the provider for a plan. One validation failure may be repaired.
 
     A plan that is sound except for a short research-task count is filled to
-    the depth's required count. That fill is the one repair.
+    the depth's required count. A payload with no critic is given exactly one
+    on that same fill, depending on every research task. That fill is the one
+    repair.
     """
 
     model = provider if provider is not None else get_provider()
@@ -98,9 +100,8 @@ def _plan_with_required_research_count(raw: object, depth: str, question: str) -
 
     if depth not in DEPTH_RESEARCH_TASKS:
         return None
-    try:
-        parsed = _as_plan(raw)
-    except (InvalidPlan, ValidationError, SchemaValidationError):
+    parsed = _plan_or_single_critic(raw, question)
+    if parsed is None:
         return None
     expected = DEPTH_RESEARCH_TASKS[depth]
     found = sum(task.task_type == "research" for task in parsed.tasks)
@@ -114,6 +115,107 @@ def _plan_with_required_research_count(raw: object, depth: str, question: str) -
     else:
         return None
     return _add_research_tasks(parsed, expected - found, question)
+
+
+def _plan_or_single_critic(raw: object, question: str) -> Plan | None:
+    """Return a plan, adding one critic when the payload has none.
+
+    Two critics stay invalid. This does not drop or merge a critic.
+    """
+
+    try:
+        return _as_plan(raw)
+    except (InvalidPlan, ValidationError, SchemaValidationError):
+        return _with_single_critic(raw, question)
+
+
+def _with_single_critic(raw: object, question: str) -> Plan | None:
+    """Build a plan whose one critic depends on every current research task."""
+
+    tasks = _parse_tasks(raw)
+    if tasks is None:
+        return None
+    research = [task for task in tasks if task.task_type == "research"]
+    critics = [task for task in tasks if task.task_type == "critic"]
+    syntheses = [task for task in tasks if task.task_type == "synthesis"]
+    if critics or len(syntheses) > 1 or not research:
+        return None
+    if len(tasks) != len(research) + len(syntheses):
+        return None
+    used = {task.id for task in tasks}
+    if "critic" in used or (not syntheses and "synthesis" in used):
+        return None
+    critic = _closing_task(
+        "critic",
+        "critic",
+        "Check the evidence",
+        question,
+        [task.id for task in research],
+        "unsupported claims and gaps",
+    )
+    if syntheses:
+        closing = [syntheses[0].model_copy(update={"dependencies": ["critic"]})]
+    else:
+        closing = [
+            _closing_task(
+                "synthesis",
+                "synthesis",
+                "Write the report",
+                question,
+                ["critic"],
+                "a cited report",
+            )
+        ]
+    try:
+        return Plan(tasks=[*research, critic, *closing])
+    except ValidationError:
+        return None
+
+
+def _parse_tasks(raw: object) -> list[Task] | None:
+    payload: object = raw
+    if isinstance(raw, str):
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            return None
+    if not isinstance(payload, dict):
+        return None
+    items = payload.get("tasks")
+    if not isinstance(items, list):
+        return None
+    parsed: list[Task] = []
+    for item in items:
+        try:
+            parsed.append(item if isinstance(item, Task) else Task.model_validate(item))
+        except ValidationError:
+            return None
+    return parsed
+
+
+def _closing_task(
+    task_id: str,
+    task_type: str,
+    title: str,
+    question: str,
+    dependencies: list[str],
+    expected_evidence: str,
+) -> Task:
+    role = {"critic": "critic", "synthesis": "synthesizer"}[task_type]
+    return Task(
+        id=task_id,
+        task_type=task_type,
+        title=title,
+        question=_bounded_question(question),
+        dependencies=dependencies,
+        expected_evidence=expected_evidence,
+        assigned_role=role,
+    )
+
+
+def _bounded_question(question: str) -> str:
+    body = " ".join(question.split())
+    return (body or "What do the sources support?")[:4000]
 
 
 def _add_research_tasks(plan: Plan, missing: int, question: str) -> Plan | None:

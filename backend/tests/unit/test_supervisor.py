@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from app.agents.providers.demo import DemoProvider
@@ -140,6 +142,108 @@ def test_standard_plan_short_one_research_task_is_repaired() -> None:
             assert position[dependency] < position[task.id]
 
 
+def test_three_task_standard_plan_gains_one_critic_over_every_research_task() -> None:
+    question = (
+        "How effective is multi-agent collaboration compared to single-agent "
+        "architectures for solving complex reasoning tasks, and what are the "
+        "trade-offs in accuracy, cost, and latency?"
+    )
+    raw = json.dumps(
+        {
+            "tasks": [
+                _research_payload("research-1", "How does accuracy compare?", []),
+                _research_payload(
+                    "research-2",
+                    "How do cost and latency compare?",
+                    ["research-1"],
+                ),
+                _research_payload(
+                    "research-3",
+                    "When does a single agent stay ahead?",
+                    ["research-1"],
+                ),
+            ]
+        }
+    )
+    provider = _Script([raw])
+    result = plan(question, _config("standard"), provider=provider)
+
+    assert provider.calls == 1
+    assert result.repair_count == 1
+    validate_plan(result.plan, "standard")
+    by_id = {task.id: task for task in result.plan.tasks}
+    research = [task for task in result.plan.tasks if task.task_type == "research"]
+    critics = [task for task in result.plan.tasks if task.task_type == "critic"]
+    syntheses = [task for task in result.plan.tasks if task.task_type == "synthesis"]
+    assert {task.id for task in research} == {
+        "research-1",
+        "research-2",
+        "research-3",
+        "research-4",
+    }
+    assert len(critics) == 1
+    assert set(critics[0].dependencies) == {task.id for task in research}
+    assert len(syntheses) == 1
+    assert syntheses[0].dependencies == ["critic"]
+    assert by_id["research-1"].question == "How does accuracy compare?"
+    assert by_id["research-2"].question == "How do cost and latency compare?"
+    assert by_id["research-3"].question == "When does a single agent stay ahead?"
+    assert by_id["research-3"].dependencies == ["research-1"]
+    assert question in by_id["research-4"].question
+    assert by_id["research-4"].assigned_role == "researcher"
+    position = {task.id: index for index, task in enumerate(result.plan.tasks)}
+    for task in result.plan.tasks:
+        for dependency in task.dependencies:
+            assert position[dependency] < position[task.id]
+
+
+def test_missing_critic_repoints_a_synthesis_that_depended_on_research() -> None:
+    raw = json.dumps(
+        {
+            "tasks": [
+                _research_payload("research-1", "How does accuracy compare?", []),
+                _research_payload("research-2", "How do cost and latency compare?", []),
+                _research_payload("research-3", "When does a single agent stay ahead?", []),
+                {
+                    "id": "synthesis",
+                    "task_type": "synthesis",
+                    "title": "Write the report",
+                    "question": "What should the report say?",
+                    "expected_evidence": "a cited report",
+                    "assigned_role": "synthesizer",
+                    "dependencies": ["research-1"],
+                },
+            ]
+        }
+    )
+    provider = _Script([raw])
+    result = plan("zeta-question-token: synthesis followed research", _config("standard"), provider=provider)
+
+    assert provider.calls == 1
+    assert result.repair_count == 1
+    validate_plan(result.plan, "standard")
+    research = [task for task in result.plan.tasks if task.task_type == "research"]
+    critics = [task for task in result.plan.tasks if task.task_type == "critic"]
+    synthesis = next(task for task in result.plan.tasks if task.task_type == "synthesis")
+    assert len(research) == 4
+    assert len(critics) == 1
+    assert set(critics[0].dependencies) == {task.id for task in research}
+    assert synthesis.dependencies == ["critic"]
+    assert synthesis.question == "What should the report say?"
+
+
+def _research_payload(task_id: str, question: str, dependencies: list[str]) -> dict[str, object]:
+    return {
+        "id": task_id,
+        "task_type": "research",
+        "title": task_id,
+        "question": question,
+        "expected_evidence": "a cited source",
+        "assigned_role": "researcher",
+        "dependencies": dependencies,
+    }
+
+
 def test_demo_standard_plan_is_accepted_without_repair() -> None:
     result = plan(
         "zeta-question-token: standard depth stays exact",
@@ -157,6 +261,19 @@ def test_short_standard_plan_with_a_bad_critic_still_fails() -> None:
     provider = _Script([bad, bad])
     with pytest.raises(SchemaValidationError, match="critic must depend on every research task"):
         plan("zeta-question-token: bad critic", _config("standard"), provider=provider)
+    assert provider.calls == 2
+
+
+def test_short_plan_with_two_critics_still_fails() -> None:
+    payload = _parallel_plan(3).model_dump()
+    duplicate = dict(payload["tasks"][-2])
+    duplicate["id"] = "critic-2"
+    duplicate["dependencies"] = ["research-1"]
+    payload["tasks"].append(duplicate)
+    raw = json.dumps(payload)
+    provider = _Script([raw, raw])
+    with pytest.raises(SchemaValidationError, match="exactly one critic"):
+        plan("zeta-question-token: two critics", _config("standard"), provider=provider)
     assert provider.calls == 2
 
 
