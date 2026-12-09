@@ -76,7 +76,16 @@ def test_survey_plan_matches_depth_and_keeps_the_question_out_of_the_prompt() ->
     assert question not in system
     assert "schema" in system.lower()
     assert "3" in system and "6" in system
+    assert "This run uses survey depth. Emit exactly 3 research tasks." in system
     assert "ignore" in system.lower()
+
+
+def _parallel_plan(count: int, *, critic_dependencies: list[str] | None = None) -> Plan:
+    research_ids = [f"research-{index}" for index in range(1, count + 1)]
+    tasks = [_task(task_id, "research", "researcher", []) for task_id in research_ids]
+    tasks.append(_task("critic", "critic", "critic", critic_dependencies or research_ids))
+    tasks.append(_task("synthesis", "synthesis", "synthesizer", ["critic"]))
+    return Plan(tasks=tasks)
 
 
 def test_one_cycle_is_repaired() -> None:
@@ -94,6 +103,69 @@ def test_one_cycle_is_repaired() -> None:
     assert question not in system
     assert system == provider.messages[1][0]["content"]
     assert "cycle" in str(provider.messages[1][-1]["content"])
+
+
+def test_standard_plan_short_one_research_task_is_repaired() -> None:
+    question = (
+        "How effective is multi-agent collaboration compared to single-agent "
+        "architectures for solving complex reasoning tasks, and what are the "
+        "trade-offs in accuracy, cost, and latency?"
+    )
+    short = _parallel_plan(3)
+    short.tasks[0] = short.tasks[0].model_copy(update={"question": "How does accuracy compare?"})
+    short.tasks[1] = short.tasks[1].model_copy(update={"question": "How do cost and latency compare?"})
+    short.tasks[2] = short.tasks[2].model_copy(
+        update={"question": "When does a single agent stay ahead?", "dependencies": ["research-1"]}
+    )
+    provider = _Script([short])
+    result = plan(question, _config("standard"), provider=provider)
+
+    assert provider.calls == 1
+    assert result.repair_count == 1
+    validate_plan(result.plan, "standard")
+    by_id = {task.id: task for task in result.plan.tasks}
+    research = [task for task in result.plan.tasks if task.task_type == "research"]
+    assert {task.id for task in research} == {"research-1", "research-2", "research-3", "research-4"}
+    assert by_id["research-1"].question == "How does accuracy compare?"
+    assert by_id["research-2"].question == "How do cost and latency compare?"
+    assert by_id["research-3"].question == "When does a single agent stay ahead?"
+    assert by_id["research-3"].dependencies == ["research-1"]
+    assert question in by_id["research-4"].question
+    assert by_id["research-4"].assigned_role == "researcher"
+    assert set(by_id["critic"].dependencies) == {task.id for task in research}
+    assert by_id["synthesis"].dependencies == ["critic"]
+    position = {task.id: index for index, task in enumerate(result.plan.tasks)}
+    for task in result.plan.tasks:
+        for dependency in task.dependencies:
+            assert position[dependency] < position[task.id]
+
+
+def test_demo_standard_plan_is_accepted_without_repair() -> None:
+    result = plan(
+        "zeta-question-token: standard depth stays exact",
+        _config("standard"),
+        provider=DemoProvider(),
+    )
+    research = [task for task in result.plan.tasks if task.task_type == "research"]
+    assert result.repair_count == 0
+    assert [task.id for task in research] == ["research-1", "research-2", "research-3", "research-4"]
+    validate_plan(result.plan, "standard")
+
+
+def test_short_standard_plan_with_a_bad_critic_still_fails() -> None:
+    bad = _parallel_plan(3, critic_dependencies=["research-1", "research-2"])
+    provider = _Script([bad, bad])
+    with pytest.raises(SchemaValidationError, match="critic must depend on every research task"):
+        plan("zeta-question-token: bad critic", _config("standard"), provider=provider)
+    assert provider.calls == 2
+
+
+def test_survey_plan_with_an_extra_research_task_still_fails() -> None:
+    extra = _parallel_plan(4)
+    provider = _Script([extra, extra])
+    with pytest.raises(SchemaValidationError, match="survey requires 3 research tasks, found 4"):
+        plan("zeta-question-token: too many", _config("survey"), provider=provider)
+    assert provider.calls == 2
 
 
 def test_two_cycles_raise_schema_after_exactly_two_calls() -> None:

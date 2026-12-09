@@ -113,6 +113,11 @@ def test_planning_with_tasks_does_not_route_back_to_the_gate() -> None:
     assert _phase("RUNNING", [done]) == "gate"
 
 
+def test_standard_depth_rejects_three_research_tasks() -> None:
+    with pytest.raises(InvalidPlan, match="standard requires 4 research tasks, found 3"):
+        validate_plan(_survey_chain(), "standard")
+
+
 def test_depth_cap_rejects_the_wrong_research_count() -> None:
     with pytest.raises(InvalidPlan, match="survey requires 3 research tasks, found 4"):
         validate_plan(
