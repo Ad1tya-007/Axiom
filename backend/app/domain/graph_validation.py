@@ -35,6 +35,7 @@ def validate_plan(plan: Plan, depth: str) -> Plan:
     _require_critic_dependencies(critics, research)
     _require_synthesis_dependencies(syntheses, critics)
     expected = DEPTH_RESEARCH_TASKS[depth]
+    # The supervisor fills a short sound plan. The count enforced here stays exact.
     if len(research) != expected:
         raise InvalidPlan(f"{depth} requires {expected} research tasks, found {len(research)}")
     return plan.model_copy(update={"tasks": _topological(tasks)})
