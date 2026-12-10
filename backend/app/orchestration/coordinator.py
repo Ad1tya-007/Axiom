@@ -22,7 +22,10 @@ async def plan_once(session: AsyncSession, *, provider: object | None = None) ->
     run = await repo.claim_next_created()
     if run is None:
         return False
-    await plan_claimed(session, run.id, run.version, run.question, dict(run.configuration), provider=provider)
+    configuration = dict(run.configuration)
+    if run.llm_model and "model" not in configuration:
+        configuration["model"] = run.llm_model
+    await plan_claimed(session, run.id, run.version, run.question, configuration, provider=provider)
     return True
 
 

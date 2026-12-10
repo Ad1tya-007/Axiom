@@ -74,9 +74,16 @@ def log_provider_call(
 class LiveLlm:
     """`LLM_PROVIDER=openai`. Other names raise before any socket opens."""
 
-    def __init__(self, settings: Settings, *, transport: httpx.BaseTransport | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        transport: httpx.BaseTransport | None = None,
+        model: str | None = None,
+    ) -> None:
         self._settings = settings
         self._transport = transport
+        self._model = model.strip() if isinstance(model, str) and model.strip() else None
 
     def complete_structured(
         self,
@@ -93,7 +100,7 @@ class LiveLlm:
                 f"LLM_PROVIDER must be openai, not {self._settings.llm_provider!r}."
             )
         secret = self._settings.llm_api_key.get_secret_value()
-        model = self._settings.llm_model or _DEFAULT_MODEL
+        model = self._model or self._settings.llm_model or _DEFAULT_MODEL
         payload = {
             "model": model,
             "messages": _openai_messages(messages, schema),

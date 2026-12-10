@@ -70,7 +70,7 @@ async def plan_node(state: SchedulerState) -> dict[str, object]:
                         claimed.id,
                         claimed.version,
                         claimed.question,
-                        dict(claimed.configuration),
+                        _run_configuration(claimed),
                     )
             elif run.status == "PLANNING":
                 tasks = await repo.list_tasks(run_id)
@@ -82,7 +82,7 @@ async def plan_node(state: SchedulerState) -> dict[str, object]:
                         run.id,
                         run.version,
                         run.question,
-                        dict(run.configuration),
+                        _run_configuration(run),
                     )
             return await _position(repo, run_id)
 
@@ -161,6 +161,14 @@ def _phase(status: str, tasks: list) -> str:
     if any(task.status not in {"completed", "failed"} for task in research):
         return "research"
     return "gate"
+
+
+def _run_configuration(run: object) -> dict[str, object]:
+    configuration = dict(getattr(run, "configuration", {}) or {})
+    llm_model = getattr(run, "llm_model", None)
+    if isinstance(llm_model, str) and llm_model and "model" not in configuration:
+        configuration["model"] = llm_model
+    return configuration
 
 
 async def _hold_if_requested(completed_ids: list[str]) -> None:

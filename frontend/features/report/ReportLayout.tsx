@@ -67,6 +67,13 @@ export function ReportLayout({ runId }: { runId: string }) {
 
   const source = report.sources.find((item) => item.id === sourceId) ?? null;
   const coverage = report.citationCoverage;
+  const summaryInBody =
+    Boolean(report.summary.trim()) &&
+    report.blocks.some(
+      (block) =>
+        (block.type === 'heading' && block.id === 'summary') ||
+        (block.type === 'paragraph' && block.text.trim() === report.summary.trim()),
+    );
 
   return (
     <div className="page">
@@ -78,6 +85,9 @@ export function ReportLayout({ runId }: { runId: string }) {
             <div className="run-meta">
               <StatusBadge status={run.status} />
               <span className="meta">{formatDate(report.generatedAt)}</span>
+              {run.config.model ? (
+                <span className="meta">{run.config.model}</span>
+              ) : null}
               <span className="meta">{report.sources.length} sources</span>
               <span className="meta">
                 Citation coverage{' '}
@@ -102,13 +112,15 @@ export function ReportLayout({ runId }: { runId: string }) {
               </Tooltip>
             </div>
           </header>
-          <div className="report-summary">
-            <RichText
-              text={report.summary}
-              sources={report.sources}
-              onOpen={setSourceId}
-            />
-          </div>
+          {!summaryInBody && report.summary.trim() ? (
+            <div className="report-summary">
+              <RichText
+                text={report.summary}
+                sources={report.sources}
+                onOpen={setSourceId}
+              />
+            </div>
+          ) : null}
           <div className="report-body">
             {report.blocks.map((block, index) => (
               <ReportSection

@@ -1350,6 +1350,14 @@ table.data tbody tr:hover {
   letter-spacing: -0.02em;
 }
 
+.report-body h3 {
+  margin: 20px 0 8px;
+  font-size: 14px;
+  font-weight: 560;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+
 .report-body p,
 .rich {
   font-size: 14.5px;

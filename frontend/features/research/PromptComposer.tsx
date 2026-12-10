@@ -17,7 +17,8 @@ import {
 } from "@ui-sdk/react/segmented-control";
 import { Textarea } from "@ui-sdk/react/textarea";
 import { ArrowRight, ChevronDown } from "lucide-react";
-import type { RunConfig } from "@/lib/types";
+import { modelOptions } from "@/lib/formatters";
+import type { ModelId, RunConfig } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 
 const budgets = [
@@ -39,6 +40,7 @@ export function PromptComposer() {
   const [depth, setDepth] = useState<RunConfig["depth"]>("standard");
   const [sources, setSources] = useState<RunConfig["sources"]>("mixed");
   const [budget, setBudget] = useState<RunConfig["budget"]>("standard");
+  const [model, setModel] = useState<ModelId>("gpt-4o-mini");
   const [error, setError] = useState("");
 
   async function submit() {
@@ -49,7 +51,7 @@ export function PromptComposer() {
     }
     setError("");
     try {
-      const run = await startRun({ question: trimmed, config: { depth, sources, budget } });
+      const run = await startRun({ question: trimmed, config: { depth, sources, budget, model } });
       setQuestion("");
       router.push(`/runs/${run.id}`);
     } catch {
@@ -124,6 +126,22 @@ export function PromptComposer() {
               </SelectContent>
             </Select>
           </div>
+          <div className="field">
+            <span className="meta-label" id="model-label">Model</span>
+            <Select value={model} onValueChange={(value) => value && setModel(value as ModelId)}>
+              <SelectTrigger aria-labelledby="model-label">
+                <SelectValue />
+                <ChevronDown aria-hidden="true" />
+              </SelectTrigger>
+              <SelectContent>
+                {modelOptions.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
         </div>
         <span className="char-count meta">{question.length}</span>
         <Button className="btn btn-primary" onClick={() => submit()} pendingAnnouncement="Starting research" type="button">
@@ -135,7 +153,7 @@ export function PromptComposer() {
         </Button>
       </div>
       <p id="composer-hint" className="meta" style={{ marginTop: 8 }}>
-        Preview sends the question to the API. Depth, sources, and budget are stored on the run.
+        Stronger models (such as gpt-4.1 or gpt-4o) produce better research plans and cited reports, with higher cost and slower speed.
       </p>
       {error ? (
         <p id="composer-error" role="alert" style={{ margin: "6px 0 0", color: "var(--status-error)", fontSize: 13 }}>

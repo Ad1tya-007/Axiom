@@ -39,6 +39,7 @@ class ResearchRun(Base):
     question: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False)
     configuration: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False)
+    llm_model: Mapped[str | None] = mapped_column(String(64))
     schema_version: Mapped[int] = mapped_column(
         Integer, nullable=False, server_default=text("1")
     )

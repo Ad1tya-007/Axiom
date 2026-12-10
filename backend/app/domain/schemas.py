@@ -73,12 +73,22 @@ class Plan(BaseModel):
         return self
 
 
+SUPPORTED_MODELS: tuple[str, ...] = (
+    "gpt-4o-mini",
+    "gpt-4.1-mini",
+    "gpt-4o",
+    "gpt-4.1",
+)
+SupportedModel = Literal["gpt-4o-mini", "gpt-4.1-mini", "gpt-4o", "gpt-4.1"]
+
+
 class RunConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     depth: Literal["survey", "standard", "deep"]
     sources: Literal["open-web", "primary", "mixed"]
     budget: Literal["tight", "standard", "extended"]
+    model: SupportedModel | None = None
 
 
 def parse_run_config(configuration: dict[str, object]) -> RunConfig:
@@ -86,8 +96,8 @@ def parse_run_config(configuration: dict[str, object]) -> RunConfig:
 
     picked = {
         key: configuration[key]
-        for key in ("depth", "sources", "budget")
-        if key in configuration
+        for key in ("depth", "sources", "budget", "model")
+        if key in configuration and configuration[key] is not None
     }
     return RunConfig.model_validate(picked)
 

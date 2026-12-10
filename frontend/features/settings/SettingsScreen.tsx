@@ -2,6 +2,7 @@
 
 import { SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { modelOptions } from "@/lib/formatters";
 import { useWorkspace } from "@/lib/workspace";
 
 const shortcuts = [
@@ -34,6 +35,19 @@ export function SettingsScreen() {
               : "Live providers are selected. The demo chip is hidden."}{" "}
             The provider reported by /health is {provider}. Runs you start from Research are sent to the API.
           </p>
+        </section>
+        <section className="panel panel-pad">
+          <p className="meta-label">Models</p>
+          <h2 className="section-heading" style={{ marginTop: 6 }}>Per-run OpenAI model selection</h2>
+          <p className="body-copy">
+            Choose a model in the Research composer before starting a run. Stronger models produce better research plans and more thorough cited reports, at higher token cost and slower speed. Unspecified runs fall back to the server default (gpt-4o-mini). Demo mode simulates all model calls.
+          </p>
+          <dl className="kv" style={{ marginTop: 12, gridTemplateColumns: "180px 1fr" }}>
+            {modelOptions.flatMap((option) => [
+              <dt key={`${option.value}-k`}>{option.value}</dt>,
+              <dd key={`${option.value}-v`}>{option.note}</dd>,
+            ])}
+          </dl>
         </section>
         <section className="panel panel-pad">
           <p className="meta-label">Appearance</p>
