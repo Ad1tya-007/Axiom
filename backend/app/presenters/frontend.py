@@ -31,6 +31,9 @@ def present_run(
     retries: int = 0,
 ) -> dict[str, object]:
     labels = frontend_status(run.status)
+    config = dict(run.configuration)
+    if run.llm_model and "model" not in config:
+        config["model"] = run.llm_model
     payload = {
         "id": str(run.id),
         "question": run.question,
@@ -42,7 +45,7 @@ def present_run(
         "durationMs": _duration_ms(run),
         "phase": run.current_phase or labels.phase,
         "errorSummary": run.error_summary,
-        "config": run.configuration,
+        "config": config,
         "hasReport": run.final_report_id is not None,
         "demoMode": demo_mode,
         "backendStatus": run.status,

@@ -64,7 +64,15 @@ async def _report_body() -> None:
         report = (await client.get(f"/api/runs/{run_id}/report")).json()
         assert report["runId"] == str(run_id)
         assert set(report["citationCoverage"]) >= {"cited", "claims"}
+        assert report["citationCoverage"]["cited"] > 0
+        assert report["citationCoverage"]["cited"] <= report["citationCoverage"]["claims"]
         assert {block["type"] for block in report["blocks"]} <= _BLOCK_TYPES
+        outline_headings = [
+            (block.get("id"), block.get("text"))
+            for block in report["blocks"]
+            if block["type"] == "heading" and block.get("level") != 3
+        ]
+        assert outline_headings == [(item["id"], item["label"]) for item in report["outline"]]
         source_ids = {source["id"] for source in report["sources"]}
         tokens = _tokens(report)
         assert tokens
@@ -76,7 +84,8 @@ async def _report_body() -> None:
         disposition = download.headers["content-disposition"]
         assert f'filename="axiom-{run_id}.md"' in disposition
         assert report["title"] in download.text
-        assert "Sources" in download.text
+        for item in report["outline"]:
+            assert f"## {item['label']}" in download.text
 
     waiting = await _researched("A run that has not been approved")
     async with AsyncClient(transport=transport, base_url="http://test") as client:

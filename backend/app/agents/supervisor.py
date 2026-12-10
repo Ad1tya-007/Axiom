@@ -45,7 +45,9 @@ def plan(
     task.
     """
 
-    model = provider if provider is not None else get_provider()
+    model = provider if provider is not None else (
+        get_provider(model=config.model) if config.model else get_provider()
+    )
     messages: list[dict[str, object]] = [
         {"role": "system", "content": _system_prompt(config.depth)},
         {"role": "user", "content": question, "depth": config.depth},

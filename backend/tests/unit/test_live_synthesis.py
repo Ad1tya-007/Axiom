@@ -210,8 +210,15 @@ def test_callout_with_only_text_gets_body_title_and_tone() -> None:
     assert callout.get("title") == "Note"
     assert callout.get("tone") == "findings"
     assert "text" not in callout
-    heading = next(block for block in draft.blocks if block.get("type") == "heading")
-    assert heading.get("id") == "beyond-task-based-metrics"
+    headings = [block for block in draft.blocks if block.get("type") == "heading"]
+    assert any(
+        block.get("text") == "Beyond Task-Based Metrics"
+        and block.get("id") == "beyond-task-based-metrics"
+        for block in headings
+    )
+    assert [
+        block.get("id") for block in headings if block.get("level") != 3
+    ] == ["summary", "findings", "evidence", "conflict", "limits", "sources"]
 
 
 def test_bad_citation_in_sections_is_still_rejected() -> None:

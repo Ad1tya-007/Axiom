@@ -75,7 +75,12 @@ async def create_run(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> JSONResponse:
     repo = ResearchRepository(session)
-    run = await repo.create_run(question=body.question, configuration=body.config.model_dump())
+    config = body.config.model_dump(exclude_none=True)
+    run = await repo.create_run(
+        question=body.question,
+        configuration=config,
+        llm_model=body.config.model,
+    )
     payload = present_run(run, source_count=0, demo_mode=get_settings().demo_mode)
     return JSONResponse(status_code=201, content=payload)
 

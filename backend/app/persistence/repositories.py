@@ -96,13 +96,24 @@ class ResearchRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    async def create_run(self, *, question: str, configuration: dict[str, object]) -> ResearchRun:
+    async def create_run(
+        self,
+        *,
+        question: str,
+        configuration: dict[str, object],
+        llm_model: str | None = None,
+    ) -> ResearchRun:
         now = _now()
+        chosen_model = llm_model
+        if chosen_model is None and isinstance(configuration.get("model"), str):
+            candidate = str(configuration["model"]).strip()
+            chosen_model = candidate or None
         run = ResearchRun(
             id=uuid.uuid4(),
             question=question,
             status=RunStatus.CREATED.value,
             configuration=configuration,
+            llm_model=chosen_model,
             schema_version=1,
             created_at=now,
             updated_at=now,

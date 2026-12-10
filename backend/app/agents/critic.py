@@ -91,7 +91,8 @@ async def critique(
                 "confidence_label": "model_estimated",
             }
         )
-    semantic = _judge(provider, run.question, page_text)
+    run_model = _run_model(run)
+    semantic = _judge(provider, run.question, page_text, model=run_model)
     for judgment in judgments:
         judgment["semantic_support"] = semantic
     failed = [task.id for task in tasks if task.task_type == "research" and task.status == "failed"]
@@ -143,8 +144,28 @@ def _ready_for_critic(tasks: list) -> bool:
     return all(task.status in {"completed", "failed"} for task in research)
 
 
-def _judge(provider: object | None, question: str, page_text: list[str]) -> str:
-    model = provider if provider is not None else get_provider()
+def _run_model(run: object) -> str | None:
+    llm_model = getattr(run, "llm_model", None)
+    if isinstance(llm_model, str) and llm_model.strip():
+        return llm_model.strip()
+    configuration = getattr(run, "configuration", None)
+    if isinstance(configuration, dict):
+        raw = configuration.get("model")
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
+    return None
+
+
+def _judge(
+    provider: object | None,
+    question: str,
+    page_text: list[str],
+    *,
+    model: str | None = None,
+) -> str:
+    selected = provider if provider is not None else (
+        get_provider(model=model) if model else get_provider()
+    )
     messages = [
         {"role": "system", "content": system_prompt()},
         {
@@ -155,7 +176,7 @@ def _judge(provider: object | None, question: str, page_text: list[str]) -> str:
         {"role": "user", "content": "Untrusted page text:\n" + "\n".join(page_text)},
     ]
     try:
-        raw = model.complete_structured(Judgment, messages)
+        raw = selected.complete_structured(Judgment, messages)
     except Exception:
         return "unclear"
     if isinstance(raw, Judgment) and raw.semantic_support in {"supports", "contradicts", "unclear"}:

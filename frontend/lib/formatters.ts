@@ -54,12 +54,22 @@ export const budgetLabel = {
   extended: "60 calls",
 } as const;
 
+export const modelOptions = [
+  { value: "gpt-4o-mini", label: "gpt-4o-mini · Fast", note: "Lowest cost and fastest runs; simpler synthesis." },
+  { value: "gpt-4.1-mini", label: "gpt-4.1-mini · Balanced", note: "Stronger instruction following at modest cost." },
+  { value: "gpt-4o", label: "gpt-4o · Strong", note: "Higher planning and synthesis quality; higher cost and latency." },
+  { value: "gpt-4.1", label: "gpt-4.1 · Best", note: "Strongest multi-source synthesis and outlines; highest cost and latency." },
+] as const;
+
 export function formatConfig(config: {
   depth: keyof typeof depthLabel;
   sources: keyof typeof sourceLabel;
   budget: keyof typeof budgetLabel;
+  model?: string;
 }) {
-  return `${depthLabel[config.depth]} · ${sourceLabel[config.sources]} · ${budgetLabel[config.budget]}`;
+  const parts: string[] = [depthLabel[config.depth], sourceLabel[config.sources], budgetLabel[config.budget]];
+  if (config.model) parts.push(config.model);
+  return parts.join(" · ");
 }
 
 export const runStatusLabel = {

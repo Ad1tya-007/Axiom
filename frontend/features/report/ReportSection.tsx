@@ -18,6 +18,9 @@ export function ReportSection({
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/^-|-$/g, "") ||
       "section";
+    if (block.level === 3) {
+      return <h3 id={id}>{block.text}</h3>;
+    }
     return <h2 id={id}>{block.text}</h2>;
   }
   if (block.type === "paragraph") {
@@ -30,8 +33,8 @@ export function ReportSection({
   if (block.type === "list") {
     return (
       <ul>
-        {(block.items ?? []).map((item) => (
-          <li key={item}>
+        {(block.items ?? []).map((item, index) => (
+          <li key={`${index}-${item}`}>
             <RichText text={item ?? ""} sources={sources} onOpen={onOpen} />
           </li>
         ))}
@@ -56,16 +59,18 @@ export function ReportSection({
       <table className="report-table">
         <thead>
           <tr>
-            {block.columns.map((column) => (
-              <th key={column} scope="col">{column}</th>
+            {block.columns.map((column, index) => (
+              <th key={`${index}-${column}`} scope="col">{column}</th>
             ))}
           </tr>
         </thead>
         <tbody>
-          {block.rows.map((row) => (
-            <tr key={row.join("|")}>
-              {row.map((cell) => (
-                <td key={cell}>{cell}</td>
+          {block.rows.map((row, rowIndex) => (
+            <tr key={`${rowIndex}-${row.join("|")}`}>
+              {row.map((cell, cellIndex) => (
+                <td key={`${cellIndex}-${cell}`}>
+                  <RichText text={cell ?? ""} sources={sources} onOpen={onOpen} />
+                </td>
               ))}
             </tr>
           ))}

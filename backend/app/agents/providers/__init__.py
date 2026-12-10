@@ -20,8 +20,8 @@ class DemoProviderNotSelected(Exception):
 class LiveResearchProvider:
     """Model and search adapters. Callers see the provider interface, not the vendor."""
 
-    def __init__(self, settings: Settings) -> None:
-        self._llm = LiveLlm(settings)
+    def __init__(self, settings: Settings, *, model: str | None = None) -> None:
+        self._llm = LiveLlm(settings, model=model)
         self._search = LiveSearch(settings)
 
     def complete_structured(
@@ -43,10 +43,14 @@ class LiveResearchProvider:
         return self._search.search(query, max_results, sources=sources)
 
 
-def get_provider(settings: Settings | None = None) -> ResearchProvider:
+def get_provider(
+    settings: Settings | None = None,
+    *,
+    model: str | None = None,
+) -> ResearchProvider:
     current = settings if settings is not None else get_settings()
     if not current.demo_mode:
-        return LiveResearchProvider(current)
+        return LiveResearchProvider(current, model=model)
     return DemoProvider()
 
 

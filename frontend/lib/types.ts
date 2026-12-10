@@ -18,10 +18,13 @@ export type NodeState =
 
 export type NodeKind = "supervisor" | "research" | "critic" | "synthesis";
 
+export type ModelId = "gpt-4o-mini" | "gpt-4.1-mini" | "gpt-4o" | "gpt-4.1";
+
 export type RunConfig = {
   depth: "survey" | "standard" | "deep";
   sources: "open-web" | "primary" | "mixed";
   budget: "tight" | "standard" | "extended";
+  model?: ModelId;
 };
 
 export type Run = {
@@ -111,7 +114,7 @@ export type ActivityEvent = {
 
 export type ReportBlock =
   | { type: "paragraph"; text: string }
-  | { type: "heading"; id?: string; text: string }
+  | { type: "heading"; id?: string; text: string; level?: 2 | 3 }
   | { type: "list"; items: string[] }
   | {
       type: "callout";
