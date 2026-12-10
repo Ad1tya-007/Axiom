@@ -702,6 +702,141 @@ table.data tbody tr:hover {
   border-left-color: var(--status-error);
 }
 
+.approval-banner {
+  margin: 0;
+}
+
+.approval-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.approval-copy {
+  min-width: min(100%, 240px);
+  flex: 1;
+}
+
+.approval-copy strong {
+  display: block;
+  margin-top: 4px;
+}
+
+.approval-recorded {
+  margin: 2px 0 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.approval-collected {
+  margin-top: 4px;
+}
+
+.approval-dossier {
+  margin-top: 0;
+  max-height: min(28vh, 240px);
+  overflow: auto;
+  padding-right: 2px;
+}
+
+.approval-dossier [data-slot="tabs-list"] {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-1);
+}
+
+.dossier-item {
+  padding: 10px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.dossier-item:first-child {
+  border-top: 0;
+  padding-top: 2px;
+}
+
+.dossier-item h3 {
+  margin: 6px 0 0;
+  font-size: 13px;
+  font-weight: 520;
+  line-height: 1.35;
+}
+
+.dossier-item h3 a {
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+.dossier-item h3 a:hover {
+  color: var(--signal);
+}
+
+.dossier-kicker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.dossier-clamp {
+  margin: 6px 0 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.dossier-summary {
+  margin: 6px 0 0;
+  font-size: 13px;
+}
+
+.dossier-passage {
+  margin: 8px 0 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.dossier-passage .meta-label {
+  display: block;
+  margin-bottom: 4px;
+}
+
+.dossier-block {
+  margin-top: 12px;
+}
+
+.dossier-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.dossier-list li + li {
+  margin-top: 4px;
+}
+
+.badge[data-status="supported"] {
+  --badge: var(--status-success);
+}
+
+.badge[data-status="unsupported"] {
+  --badge: var(--status-error);
+}
+
+.badge[data-status="snippet_only"] {
+  --badge: var(--status-warning);
+}
+
 .workspace {
   display: flex;
   flex-direction: column;
