@@ -89,7 +89,10 @@ export function RunWorkspace({ runId }: { runId: string }) {
   }
 
   const selected = graph.nodes.find((node) => node.id === selectedId) ?? null;
-  const approval = workspace.approvalFor(run.id);
+  const recorded = workspace.approvalFor(run.id);
+  // A revision returns the run to a new pending review. The previous local
+  // decision must not hide Approve and Request revision on that next gate.
+  const approval = run.approval?.status === "pending" ? undefined : recorded;
   const canPause = run.status === "running" && run.backendStatus !== "SYNTHESIZING" && run.phase !== "Synthesizing";
   const canResume = run.status === "paused";
   const canCancel = run.status === "running" || run.status === "paused" || run.status === "awaiting_review" || run.status === "queued";

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Textarea } from "@ui-sdk/react/textarea";
+import { CollectedEvidence } from "@/features/graph/CollectedEvidence";
 import type { ApprovalDecision, RunApproval } from "@/lib/types";
 
 export function ApprovalPanel({
@@ -19,40 +20,34 @@ export function ApprovalPanel({
   const unresolved = approval?.unresolved ?? [];
   const outline = approval?.outline ?? [];
 
+  const collected = approval?.collected;
+  const criticSummary = collected?.critic?.summary;
+
   return (
-    <section className="banner" aria-label="Review required" style={{ marginTop: 12 }}>
-      <p className="meta-label">Review required</p>
-      <strong style={{ display: "block", marginTop: 4 }}>Evidence is ready for a decision</strong>
-      {approval?.note ? <p style={{ margin: "6px 0 0" }}>{approval.note}</p> : null}
-      {unresolved.length ? (
-        <ul style={{ margin: "8px 0 0", paddingLeft: 18 }}>
-          {unresolved.map((item) => (
-            <li key={item}>Unresolved: {item}</li>
-          ))}
-        </ul>
-      ) : null}
-      {outline.length ? (
-        <ol style={{ margin: "8px 0 0", paddingLeft: 18 }}>
-          {outline.map((item) => (
-            <li key={item.id}>{item.label}</li>
-          ))}
-        </ol>
-      ) : null}
-      {decision ? (
-        <p style={{ marginTop: 10 }}>
-          Recorded as {decision.decision === "approved" ? "approved" : "a revision request"}
-          {decision.note ? `: ${decision.note}` : ""}.
-        </p>
-      ) : (
-        <div className="run-actions">
-          <Button className="btn btn-primary" type="button" onClick={() => onDecide("approved", "")}>
-            Approve synthesis
-          </Button>
-          <Button className="btn" type="button" onClick={() => setRevising((open) => !open)}>
-            Request revision
-          </Button>
+    <section className="banner approval-banner" aria-label="Review required">
+      <div className="approval-head">
+        <div className="approval-copy">
+          <p className="meta-label">Review required</p>
+          <strong>Evidence is ready for a decision</strong>
+          {criticSummary ? <p className="dossier-clamp">{criticSummary}</p> : null}
+          {approval?.note ? <p className="dossier-clamp">{approval.note}</p> : null}
         </div>
-      )}
+        {decision ? (
+          <p className="approval-recorded">
+            Recorded as {decision.decision === "approved" ? "approved" : "a revision request"}
+            {decision.note ? `: ${decision.note}` : ""}.
+          </p>
+        ) : (
+          <div className="run-actions">
+            <Button className="btn btn-primary" type="button" onClick={() => onDecide("approved", "")}>
+              Approve synthesis
+            </Button>
+            <Button className="btn" type="button" onClick={() => setRevising((open) => !open)}>
+              Request revision
+            </Button>
+          </div>
+        )}
+      </div>
       {revising && !decision ? (
         <form
           style={{ marginTop: 10 }}
@@ -80,6 +75,26 @@ export function ApprovalPanel({
           </div>
         </form>
       ) : null}
+      {collected ? (
+        <CollectedEvidence collected={collected} outline={outline} />
+      ) : (
+        <>
+          {unresolved.length ? (
+            <ul className="dossier-list">
+              {unresolved.map((item) => (
+                <li key={item}>Unresolved: {item}</li>
+              ))}
+            </ul>
+          ) : null}
+          {outline.length ? (
+            <ol className="dossier-list">
+              {outline.map((item) => (
+                <li key={item.id}>{item.label}</li>
+              ))}
+            </ol>
+          ) : null}
+        </>
+      )}
     </section>
   );
 }

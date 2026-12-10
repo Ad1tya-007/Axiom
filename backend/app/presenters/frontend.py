@@ -257,15 +257,150 @@ _OUTLINE = [
 ]
 
 
-def approval_payload(approval: Approval, unresolved: list[str]) -> dict[str, object]:
+def approval_payload(
+    approval: Approval,
+    unresolved: list[str],
+    *,
+    collected: dict[str, object] | None = None,
+) -> dict[str, object]:
     """The proposal shown while a person decides. It is not a report."""
 
-    return {
+    payload: dict[str, object] = {
         "status": approval.status,
         "note": approval.reviewer_instruction,
         "unresolved": unresolved,
         "outline": _OUTLINE,
     }
+    if collected is not None:
+        payload["collected"] = collected
+    return payload
+
+
+def collected_evidence(
+    tasks: list[ResearchTask],
+    sources: list[Source],
+    evidence: list[Evidence],
+    *,
+    unresolved: list[str],
+) -> dict[str, object]:
+    """Persisted research, sources, passages, and critic notes. No prompts or tool dumps."""
+
+    by_source = {source.id: source for source in sources}
+    critic_task = _critic_task(tasks)
+    judgments = _judgments(critic_task)
+    by_judgment = {str(item["evidenceId"]): item for item in judgments}
+    return {
+        "findings": [_finding(task) for task in tasks if task.task_type == "research"],
+        "sources": [_collected_source(source) for source in _ordered_sources(sources)],
+        "evidence": [
+            _collected_passage(item, by_source.get(item.source_id), by_judgment.get(str(item.id)))
+            for item in _ordered_evidence(evidence)
+        ],
+        "critic": _critic_collected(critic_task, unresolved, judgments),
+    }
+
+
+def _critic_task(tasks: list[ResearchTask]) -> ResearchTask | None:
+    named = next((task for task in tasks if task.id == "critic"), None)
+    if named is not None:
+        return named
+    return next((task for task in tasks if task.task_type == "critic"), None)
+
+
+def _finding(task: ResearchTask) -> dict[str, str]:
+    return {
+        "taskId": task.id,
+        "title": task.title,
+        "question": task.question,
+        "status": task.status,
+        "summary": _summary(task),
+    }
+
+
+def _ordered_sources(sources: list[Source]) -> list[Source]:
+    return sorted(sources, key=lambda source: (source.retrieved_at, str(source.id)))
+
+
+def _ordered_evidence(evidence: list[Evidence]) -> list[Evidence]:
+    return sorted(evidence, key=lambda item: (item.created_at, str(item.id)))
+
+
+def _collected_source(source: Source) -> dict[str, str]:
+    payload = _source_json(source)
+    payload["fetchStatus"] = source.fetch_status
+    return payload
+
+
+def _collected_passage(
+    item: Evidence,
+    source: Source | None,
+    judgment: dict[str, str] | None,
+) -> dict[str, str]:
+    row = {
+        "id": str(item.id),
+        "taskId": item.task_id,
+        "sourceId": str(item.source_id),
+        "claim": item.claim,
+        "passage": item.passage,
+        "evidenceType": item.evidence_type,
+        "supportStatus": item.support_status,
+        "title": source.title if source is not None else "",
+        "url": source.url if source is not None else "",
+        "domain": source.domain if source is not None else "",
+        "publisher": source.publisher if source is not None else "",
+        "excerpt": source.excerpt if source is not None else "",
+    }
+    if judgment is not None and "semanticSupport" in judgment:
+        row["semanticSupport"] = judgment["semanticSupport"]
+    return row
+
+
+def _judgments(task: ResearchTask | None) -> list[dict[str, str]]:
+    output = task.output_json if task is not None and isinstance(task.output_json, dict) else None
+    raw = output.get("judgments") if isinstance(output, dict) else None
+    if not isinstance(raw, list):
+        return []
+    rows: list[dict[str, str]] = []
+    for item in raw:
+        if not isinstance(item, dict) or not isinstance(item.get("evidence_id"), str):
+            continue
+        row = {"evidenceId": str(item["evidence_id"])}
+        if isinstance(item.get("support_status"), str):
+            row["supportStatus"] = str(item["support_status"])
+        if isinstance(item.get("semantic_support"), str):
+            row["semanticSupport"] = str(item["semantic_support"])
+        rows.append(row)
+    return rows
+
+
+def _critic_collected(
+    task: ResearchTask | None,
+    unresolved: list[str],
+    judgments: list[dict[str, str]],
+) -> dict[str, object] | None:
+    if task is None or not isinstance(task.output_json, dict):
+        return None
+    output = task.output_json
+    summary = output.get("summary")
+    gaps = [
+        {"evidenceId": item["evidenceId"], "semanticSupport": item["semanticSupport"]}
+        for item in judgments
+        if item.get("semanticSupport") in {"contradicts", "unclear"}
+    ]
+    return {
+        "summary": summary if isinstance(summary, str) else _summary(task),
+        "issues": list(unresolved),
+        "failedTasks": _string_list(output.get("failed_tasks")),
+        "revisionsIgnored": _string_list(output.get("revisions_ignored")),
+        "judgments": judgments,
+        "gaps": gaps,
+    }
+
+
+def _string_list(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, str)]
 
 
 def present_report(run: ResearchRun, report: object, sources: list[Source]) -> dict[str, object]:

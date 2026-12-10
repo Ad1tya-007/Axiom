@@ -65,6 +65,7 @@ async def _gate_body() -> None:
         assert detail["approval"]["note"] == ""
         assert isinstance(detail["approval"]["unresolved"], list)
         assert [item["id"] for item in detail["approval"]["outline"]] == _OUTLINE
+        await _assert_collected(detail, run_id)
 
         graph = (await client.get(f"/api/runs/{run_id}/graph")).json()
         nodes = {node["id"]: node for node in graph["nodes"]}
@@ -80,6 +81,9 @@ async def _gate_body() -> None:
         assert approved["approval"]["status"] == "approved"
         assert approved["approval"]["note"] == "ok"
         assert approved["hasReport"] is False
+        assert {item["url"] for item in approved["approval"]["collected"]["sources"]} == {
+            item["url"] for item in detail["approval"]["collected"]["sources"]
+        }
 
         again = await client.post(f"/api/runs/{run_id}/approve", json={"note": ""})
         assert again.status_code == 409
@@ -111,6 +115,71 @@ async def _gate_body() -> None:
     research = [task.id for task in tasks if task.task_type == "research"]
     assert "research-1-revision" in research
     assert len(research) == 4
+
+
+def _keys(value: object):
+    if isinstance(value, dict):
+        yield from value
+        for item in value.values():
+            yield from _keys(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _keys(item)
+
+
+async def _assert_collected(detail: dict[str, object], run_id) -> None:
+    """The dossier matches stored rows and omits prompts, tool dumps, and secrets."""
+
+    collected = detail["approval"]["collected"]
+    assert set(collected) == {"findings", "sources", "evidence", "critic"}
+    assert "messages" not in set(_keys(collected))
+    assert "content_hash" not in set(_keys(collected))
+    assert "confidence" not in set(_keys(collected))
+    maker = get_sessionmaker()
+    async with maker() as session:
+        repo = ResearchRepository(session)
+        tasks = await repo.list_tasks(run_id)
+        sources = await repo.list_sources(run_id)
+        evidence = await repo.list_evidence(run_id)
+    research = [task for task in tasks if task.task_type == "research"]
+    assert [item["taskId"] for item in collected["findings"]] == [task.id for task in research]
+    assert research
+    assert {item["summary"] for item in collected["findings"]} == {
+        task.output_json["summary"] for task in research
+    }
+    assert {item["question"] for item in collected["findings"]} == {task.question for task in research}
+    assert "critic" not in {item["taskId"] for item in collected["findings"]}
+    assert "synthesis" not in {item["taskId"] for item in collected["findings"]}
+    assert len(collected["sources"]) == len(sources)
+    assert {item["url"] for item in collected["sources"]} == {source.url for source in sources}
+    assert {item["title"] for item in collected["sources"]} == {source.title for source in sources}
+    assert {item["publisher"] for item in collected["sources"]} == {source.publisher for source in sources}
+    assert {item["domain"] for item in collected["sources"]} == {source.domain for source in sources}
+    assert {item["excerpt"] for item in collected["sources"]} == {source.excerpt for source in sources}
+    assert {item["fetchStatus"] for item in collected["sources"]} == {source.fetch_status for source in sources}
+    assert collected["sources"]
+    assert all(item["url"].startswith("https://") for item in collected["sources"])
+    assert len(collected["evidence"]) == len(evidence)
+    assert {item["passage"] for item in collected["evidence"]} == {row.passage for row in evidence}
+    assert {item["claim"] for item in collected["evidence"]} == {row.claim for row in evidence}
+    assert {item["supportStatus"] for item in collected["evidence"]} == {row.support_status for row in evidence}
+    sources_by_id = {item["id"]: item for item in collected["sources"]}
+    for row in collected["evidence"]:
+        source = sources_by_id[row["sourceId"]]
+        assert row["title"] == source["title"]
+        assert row["url"] == source["url"]
+        assert row["publisher"] == source["publisher"]
+        assert row["domain"] == source["domain"]
+        assert row["excerpt"] == source["excerpt"]
+    critic = collected["critic"]
+    assert critic["issues"] == detail["approval"]["unresolved"]
+    assert isinstance(critic["summary"], str) and critic["summary"]
+    assert isinstance(critic["failedTasks"], list)
+    assert isinstance(critic["gaps"], list)
+    assert isinstance(critic["judgments"], list)
+    stored_critic = next(task for task in tasks if task.id == "critic")
+    assert critic["summary"] == stored_critic.output_json["summary"]
+    assert "messages" not in critic
 
 
 async def _finished_run(question: str):

@@ -19,7 +19,13 @@ from app.events.sse import HEARTBEAT_SECONDS, frames
 from app.persistence.models import Report
 from app.persistence.repositories import ResearchRepository, RunNotFound, TransitionConflict
 from app.persistence.session import get_sessionmaker
-from app.presenters.frontend import approval_payload, present_graph, present_report, present_run
+from app.presenters.frontend import (
+    approval_payload,
+    collected_evidence,
+    present_graph,
+    present_report,
+    present_run,
+)
 
 router = APIRouter(prefix="/api")
 
@@ -217,7 +223,14 @@ async def _approval_view(repo: ResearchRepository, run_id: uuid.UUID) -> dict[st
         raw = critic.output_json.get("unresolved")
         if isinstance(raw, list):
             unresolved = [str(item) for item in raw]
-    return approval_payload(chosen, unresolved)
+    tasks = await repo.list_tasks(run_id)
+    sources = await repo.list_sources(run_id)
+    evidence = await repo.list_evidence(run_id)
+    return approval_payload(
+        chosen,
+        unresolved,
+        collected=collected_evidence(tasks, sources, evidence, unresolved=unresolved),
+    )
 
 
 @router.get("/runs/{run_id}/report")

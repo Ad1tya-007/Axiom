@@ -199,11 +199,67 @@ export type RunMetrics = {
   costLabel: string;
 };
 
+export type CollectedFinding = {
+  taskId: string;
+  title: string;
+  question: string;
+  status: string;
+  summary: string;
+};
+
+export type CollectedSource = Source & {
+  fetchStatus: string;
+};
+
+export type CollectedPassage = {
+  id: string;
+  taskId: string;
+  sourceId: string;
+  claim: string;
+  passage: string;
+  evidenceType: string;
+  supportStatus: string;
+  title: string;
+  url: string;
+  domain: string;
+  publisher: string;
+  excerpt: string;
+  semanticSupport?: string;
+};
+
+export type CriticJudgment = {
+  evidenceId: string;
+  supportStatus?: string;
+  semanticSupport?: string;
+};
+
+export type CriticGap = {
+  evidenceId: string;
+  semanticSupport: string;
+};
+
+export type CollectedCritic = {
+  summary: string;
+  issues: string[];
+  failedTasks: string[];
+  revisionsIgnored: string[];
+  judgments: CriticJudgment[];
+  gaps: CriticGap[];
+};
+
+export type CollectedDossier = {
+  findings: CollectedFinding[];
+  sources: CollectedSource[];
+  evidence: CollectedPassage[];
+  critic: CollectedCritic | null;
+};
+
 export type RunApproval = {
   status: string;
   note: string;
   unresolved: string[];
   outline: { id: string; label: string }[];
+  collected?: CollectedDossier;
 };
 
 export type HealthStatus = {
