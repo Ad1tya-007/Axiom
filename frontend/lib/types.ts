@@ -47,6 +47,7 @@ export type Run = {
   backendStatus?: string;
   hasReport: boolean;
   approval?: RunApproval;
+  collected?: CollectedDossier;
   metrics?: RunMetrics;
 };
 

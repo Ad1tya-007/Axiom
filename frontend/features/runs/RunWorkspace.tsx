@@ -14,7 +14,9 @@ import { LoadingSkeleton } from "@/components/ui/LoadingSkeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { ActivityTimeline } from "@/features/graph/ActivityTimeline";
 import { ApprovalPanel } from "@/features/graph/ApprovalPanel";
+import { FailedRunPanel } from "@/features/graph/FailedRunPanel";
 import { NodeInspector } from "@/features/graph/NodeInspector";
+import { downloadCollectedEvidence } from "@/lib/api";
 import { formatConfig, formatDuration, formatTimestamp } from "@/lib/formatters";
 import type { GraphNode, RunStatus } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
@@ -94,8 +96,16 @@ export function RunWorkspace({ runId }: { runId: string }) {
   // decision must not hide Approve and Request revision on that next gate.
   const approval = run.approval?.status === "pending" ? undefined : recorded;
   const canPause = run.status === "running" && run.backendStatus !== "SYNTHESIZING" && run.phase !== "Synthesizing";
-  const canResume = run.status === "paused";
+  const canResume = run.status === "paused" || run.status === "failed";
   const canCancel = run.status === "running" || run.status === "paused" || run.status === "awaiting_review" || run.status === "queued";
+  const collected = run.collected ?? run.approval?.collected;
+  const hasCollected = Boolean(
+    collected &&
+      (collected.findings.length > 0 ||
+        collected.sources.length > 0 ||
+        collected.evidence.length > 0 ||
+        collected.critic !== null),
+  );
 
   function select(id: string | null) {
     setPicked({ runId, id });
@@ -103,7 +113,18 @@ export function RunWorkspace({ runId }: { runId: string }) {
   }
 
   function control(status: RunStatus) {
-    void workspace.previewControl(run!.id, status);
+    return workspace.previewControl(run!.id, status);
+  }
+
+  async function saveCollected(format: "md" | "json") {
+    try {
+      await downloadCollectedEvidence(run!.id, format);
+      workspace.announce(
+        format === "json" ? "Saved collected data (JSON)." : "Saved collected data (Markdown).",
+      );
+    } catch {
+      workspace.announce("Collected data could not be downloaded.");
+    }
   }
 
   const graphPane = <GraphCanvas graph={graph} selectedId={selectedId} onSelect={select} />;
@@ -138,19 +159,25 @@ export function RunWorkspace({ runId }: { runId: string }) {
               label="Pause"
               disabled={!canPause}
               hint={canPause ? "Pause the worker." : "Pause is available while a run is running."}
-              onClick={() => control("paused")}
+              onClick={() => void control("paused")}
             />
             <ControlButton
               label="Resume"
               disabled={!canResume}
-              hint={canResume ? "Resume the worker." : "Resume is available while a run is paused."}
-              onClick={() => control("running")}
+              hint={
+                run.status === "failed"
+                  ? "Resume from the failed stage without losing completed work."
+                  : canResume
+                    ? "Resume the worker."
+                    : "Resume is available while a run is paused or failed."
+              }
+              onClick={() => void control("running")}
             />
             <ControlButton
               label="Cancel"
               disabled={!canCancel}
               hint={canCancel ? "Cancel the run." : "This run is already finished."}
-              onClick={() => control("cancelled")}
+              onClick={() => void control("cancelled")}
             />
             {run.hasReport ? (
               <Link className="btn btn-primary" href={`/runs/${run.id}/report`}>
@@ -167,6 +194,16 @@ export function RunWorkspace({ runId }: { runId: string }) {
             <DropdownMenu
               items={[
                 { value: "copy", label: "Copy run id" },
+                {
+                  value: "save-md",
+                  label: "Save collected data (.md)",
+                  disabled: !hasCollected && run.status !== "failed",
+                },
+                {
+                  value: "save-json",
+                  label: "Save collected data (.json)",
+                  disabled: !hasCollected && run.status !== "failed",
+                },
                 { value: "report", label: run.hasReport ? "Open report" : "Report not ready", disabled: !run.hasReport },
               ]}
               onAction={(value) => {
@@ -174,6 +211,8 @@ export function RunWorkspace({ runId }: { runId: string }) {
                   void navigator.clipboard.writeText(run.id);
                   workspace.announce(`Copied ${run.id}`);
                 }
+                if (value === "save-md") void saveCollected("md");
+                if (value === "save-json") void saveCollected("json");
                 if (value === "report" && run.hasReport) router.push(`/runs/${run.id}/report`);
               }}
             />
@@ -181,11 +220,15 @@ export function RunWorkspace({ runId }: { runId: string }) {
         </div>
       </header>
 
-      {run.status === "failed" && run.errorSummary ? (
-        <p className="banner banner-error" role="alert">
-          <strong>Run failed. </strong>
-          {run.errorSummary}
-        </p>
+      {run.status === "failed" ? (
+        <div className="run-approval">
+          <FailedRunPanel
+            errorSummary={run.errorSummary}
+            collected={collected}
+            onResume={() => control("running")}
+            onDownload={saveCollected}
+          />
+        </div>
       ) : null}
       {run.status === "awaiting_review" ? (
         <div className="run-approval">

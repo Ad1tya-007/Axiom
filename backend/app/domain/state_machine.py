@@ -78,7 +78,18 @@ _TRANSITIONS: dict[tuple[RunStatus, RunEvent], RunStatus] = {
     (RunStatus.SYNTHESIZING, RunEvent.COMPLETE): RunStatus.COMPLETED,
     (RunStatus.SYNTHESIZING, RunEvent.FAIL): RunStatus.FAILED,
     (RunStatus.SYNTHESIZING, RunEvent.CANCEL): RunStatus.CANCELLED,
+    (RunStatus.FAILED, RunEvent.RESUME): RunStatus.RUNNING,
 }
+
+_FAILED_RESUME_TARGETS: frozenset[RunStatus] = frozenset(
+    {
+        RunStatus.CREATED,
+        RunStatus.PLANNING,
+        RunStatus.RUNNING,
+        RunStatus.WAITING_APPROVAL,
+        RunStatus.SYNTHESIZING,
+    }
+)
 
 _FRONTEND: dict[RunStatus, FrontendStatus] = {
     RunStatus.CREATED: FrontendStatus("queued", "Queued"),
@@ -102,6 +113,16 @@ def transition(current: RunStatus | str, event: RunEvent | str) -> RunStatus:
         return _TRANSITIONS[(current_status, run_event)]
     except KeyError as exc:
         raise InvalidTransition(current_status, run_event) from exc
+
+
+def transition_failed_resume(current: RunStatus | str, target: RunStatus | str) -> RunStatus:
+    """Validate resuming a ``FAILED`` run into its persisted-state target status."""
+
+    current_status = RunStatus(current)
+    target_status = RunStatus(target)
+    if current_status is not RunStatus.FAILED or target_status not in _FAILED_RESUME_TARGETS:
+        raise InvalidTransition(current_status, RunEvent.RESUME)
+    return target_status
 
 
 def frontend_status(current: RunStatus | str) -> FrontendStatus:
