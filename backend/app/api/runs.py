@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.errors import ApiError
 from app.core.config import get_settings
 from app.domain.schemas import CreateRunRequest
+from app.evaluation.runner import is_simulated_run
 from app.events.sse import HEARTBEAT_SECONDS, frames
 from app.persistence.models import Report, ResearchRun
 from app.persistence.repositories import ResearchRepository, RunNotFound, TransitionConflict
@@ -103,7 +104,11 @@ async def list_runs(
     runs = []
     for run in page:
         runs.append(
-            present_run(run, source_count=await repo.count_sources(run.id), demo_mode=demo_mode)
+            present_run(
+                run,
+                source_count=await repo.count_sources(run.id),
+                demo_mode=is_simulated_run(dict(run.configuration), server_demo_mode=demo_mode),
+            )
         )
     next_cursor = None
     if len(rows) > limit and page:
@@ -207,7 +212,9 @@ async def _present_run_detail(repo: ResearchRepository, run: ResearchRun) -> dic
     return present_run(
         run,
         source_count=await repo.count_sources(run.id),
-        demo_mode=get_settings().demo_mode,
+        demo_mode=is_simulated_run(
+            dict(run.configuration), server_demo_mode=get_settings().demo_mode
+        ),
         approval=approval,
         collected=collected,
         retries=await repo.count_retries(run.id),

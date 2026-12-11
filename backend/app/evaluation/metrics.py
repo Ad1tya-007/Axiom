@@ -13,12 +13,12 @@ _CITE = re.compile(r"\{\{([^{}]+)\}\}")
 
 METHODOLOGY: tuple[str, ...] = (
     "Task completion is deterministic: completed evaluation runs divided by evaluation runs that reached a terminal status. Not-run questions are outside the denominator.",
-    "Evidence coverage is deterministic: a required fact counts when its text is a substring of accepted evidence or at least half of its words overlap that evidence.",
+    "Evidence coverage is deterministic: for benchmark questions, a required fact counts when its text is a substring of accepted evidence or at least half of its words overlap that evidence; for user research runs, accepted evidence passages are divided by total collected evidence passages.",
     "Citation precision is deterministic: cited claims that pass the citation validator, divided by cited claims checked.",
     "Citation completeness is deterministic: factual claims that carry a valid citation, divided by factual claims the rubric marks as factual.",
     "Recovery success counts injected-fault runs that reached COMPLETED, FAILED, or CANCELLED, over injected-fault runs that have started. A run left RUNNING is not recovered.",
     "Cost is a token estimate, not provider cost, when the run recorded no provider cost.",
-    "History is one point per finished suite execution, labeled S1, S2, and so on. Unfinished suites are omitted.",
+    "History is one point per finished suite execution, labeled S1, S2, and so on (or R1, R2, and so on for user research runs). Unfinished suites are omitted.",
 )
 
 
@@ -125,6 +125,8 @@ def assemble_fixture(
     *,
     provider_cost: bool,
     recovery: Sequence[dict[str, object]] | None = None,
+    cost_display: str | None = None,
+    cost_detail: str | None = None,
 ) -> dict[str, object]:
     """The EvaluationFixture shape, plus the methodology sentences."""
 
@@ -138,6 +140,11 @@ def assemble_fixture(
     bars = list(recovery or [])
     recovered = sum(int(bar["recovered"]) for bar in bars)
     fault_total = sum(int(bar["total"]) for bar in bars)
+    cost_metric = _metric("cost", "Cost", 0, 0, cost_hint)
+    if cost_display is not None:
+        cost_metric["displayValue"] = cost_display
+    if cost_detail is not None:
+        cost_metric["detail"] = cost_detail
     payload: dict[str, object] = {
         "suiteVersion": SUITE_VERSION,
         "methodology": list(METHODOLOGY),
@@ -170,7 +177,7 @@ def assemble_fixture(
                 fault_total,
                 "Injected-fault runs that reached a terminal status, over injected-fault runs that have started. A run left RUNNING is not recovered.",
             ),
-            _metric("cost", "Cost", 0, 0, cost_hint),
+            cost_metric,
         ],
         "history": [
             {"label": f"S{index}", "completion": rate}

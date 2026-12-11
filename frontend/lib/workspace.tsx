@@ -5,6 +5,7 @@ import {
   ApiError,
   approveRun,
   createRun,
+  downloadEvaluationsExport,
   getEvaluations,
   getGraph,
   getHealth,
@@ -13,12 +14,16 @@ import {
   listRuns,
   postControl,
   reviseRun,
+  runEvaluations,
 } from "@/lib/api";
 import { subscribeRunEvents } from "@/lib/sse";
 import type {
   ActivityEvent,
   ApprovalDecision,
   EvaluationFixture,
+  EvaluationRunRequest,
+  EvaluationRunResponse,
+  EvaluationScope,
   Graph,
   GraphNode,
   HealthStatus,
@@ -36,6 +41,7 @@ type Cache = {
   missing: Record<string, true>;
   disconnected: Record<string, true>;
   evaluations: EvaluationFixture | null;
+  evaluationScope: EvaluationScope;
   health: HealthStatus | null;
   decisions: Record<string, ApprovalDecision>;
   notice: string;
@@ -45,6 +51,7 @@ type Cache = {
 type Workspace = {
   runs: Run[];
   evaluations: EvaluationFixture;
+  evaluationScope: EvaluationScope;
   health: HealthStatus | null;
   notice: string;
   loadError: string;
@@ -59,16 +66,31 @@ type Workspace = {
   startRun: (input: { question: string; config: RunConfig }) => Promise<Run>;
   recordApproval: (id: string, decision: ApprovalDecision["decision"], note: string) => Promise<void>;
   previewControl: (id: string, status: RunStatus, note?: string) => Promise<void>;
+  setEvaluationScope: (scope: EvaluationScope) => Promise<void>;
+  refreshEvaluations: (scope?: EvaluationScope) => Promise<void>;
+  runBenchmarks: (input: EvaluationRunRequest) => Promise<EvaluationRunResponse>;
+  exportEvaluations: (scope?: EvaluationScope) => Promise<void>;
   announce: (message: string) => void;
 };
 
 const emptyEvaluations: EvaluationFixture = {
   suiteVersion: "",
+  scope: "all",
+  historyKind: "suites",
   metrics: [],
   history: [],
   recovery: [],
   efficiency: [],
   benchmarks: [],
+  userRuns: [],
+  activeRuns: [],
+  counts: {
+    benchmarksScored: 0,
+    benchmarksActive: 0,
+    benchmarksTotal: 20,
+    userRunsScored: 0,
+    userRunsActive: 0,
+  },
 };
 
 const listeners = new Set<() => void>();
@@ -80,6 +102,7 @@ let cache: Cache = {
   missing: {},
   disconnected: {},
   evaluations: null,
+  evaluationScope: "all",
   health: null,
   decisions: {},
   notice: "",
@@ -216,6 +239,42 @@ const actions = {
       update({ notice: error instanceof Error ? error.message : "That control was rejected." });
     }
   },
+  async refreshEvaluations(scope?: EvaluationScope) {
+    const target = scope ?? cache.evaluationScope;
+    try {
+      const evaluations = await getEvaluations(target);
+      update({ evaluations, evaluationScope: target, loadError: "" });
+    } catch (error) {
+      update({ loadError: error instanceof Error ? error.message : "The API is unreachable." });
+    }
+  },
+  async setEvaluationScope(scope: EvaluationScope) {
+    update({ evaluationScope: scope });
+    await actions.refreshEvaluations(scope);
+  },
+  async runBenchmarks(input: EvaluationRunRequest) {
+    const response = await runEvaluations({ autoApprove: true, ...input });
+    const count = Object.keys(response.runIds).length;
+    const modeLabel = response.mode === "demo" ? "simulated" : "live";
+    update({
+      notice: `Started ${count} ${modeLabel} benchmark ${count === 1 ? "run" : "runs"}.`,
+    });
+    const [listed, evaluations] = await Promise.all([
+      listRuns(),
+      getEvaluations(cache.evaluationScope),
+    ]);
+    update({ runs: listed.runs.map(withClock), evaluations, loadError: "" });
+    return response;
+  },
+  async exportEvaluations(scope?: EvaluationScope) {
+    const target = scope ?? cache.evaluationScope;
+    try {
+      await downloadEvaluationsExport(target);
+      update({ notice: "Exported evaluation results." });
+    } catch (error) {
+      update({ notice: error instanceof Error ? error.message : "Export failed." });
+    }
+  },
   announce(message: string) {
     update({ notice: message });
   },
@@ -228,7 +287,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     let stop = false;
     void (async () => {
       try {
-        const [health, listed, evaluations] = await Promise.all([getHealth(), listRuns(), getEvaluations()]);
+        const [health, listed, evaluations] = await Promise.all([
+          getHealth(),
+          listRuns(),
+          getEvaluations(cache.evaluationScope),
+        ]);
         if (stop) return;
         update({
           health,
@@ -251,6 +314,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       ...actions,
       runs: snapshot.runs.map(withClock),
       evaluations,
+      evaluationScope: snapshot.evaluationScope,
       health: snapshot.health,
       notice: snapshot.notice,
       loadError: snapshot.loadError,

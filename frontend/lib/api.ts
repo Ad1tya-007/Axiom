@@ -1,6 +1,9 @@
 import type {
   ActivityEvent,
   EvaluationFixture,
+  EvaluationRunRequest,
+  EvaluationRunResponse,
+  EvaluationScope,
   Graph,
   HealthStatus,
   Report,
@@ -90,8 +93,29 @@ export function reviseRun(id: string, note: string) {
   });
 }
 
-export function getEvaluations() {
-  return request<EvaluationFixture>("/api/evaluations/results");
+export function getEvaluations(scope: EvaluationScope = "all") {
+  return request<EvaluationFixture>(`/api/evaluations/results?scope=${encodeURIComponent(scope)}`);
+}
+
+export function runEvaluations(input: EvaluationRunRequest) {
+  return request<EvaluationRunResponse>("/api/evaluations/run", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function downloadEvaluationsExport(scope: EvaluationScope = "all") {
+  const response = await fetch(
+    `${API_BASE}/api/evaluations/export?scope=${encodeURIComponent(scope)}`,
+  );
+  if (!response.ok) throw new ApiError(response.status, "Evaluation results could not be exported.");
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `axiom-evaluations-${scope}.ndjson`;
+  link.click();
+  URL.revokeObjectURL(url);
 }
 
 export async function downloadRunReport(id: string) {

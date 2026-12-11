@@ -15,6 +15,7 @@ import httpx
 from pydantic import BaseModel, ValidationError
 
 from app.core.config import Settings
+from app.evaluation.cost import record_llm_usage
 
 _LOGGER = logging.getLogger("axiom.providers")
 _OPENAI_URL = "https://api.openai.com/v1/chat/completions"
@@ -156,6 +157,7 @@ class LiveLlm:
             completion_tokens=completion_tokens,
             secrets=(secret,),
         )
+        record_llm_usage(model, prompt_tokens, completion_tokens)
         content = _message_content(body)
         return _parse_schema(schema, content)
 

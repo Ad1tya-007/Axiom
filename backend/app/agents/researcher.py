@@ -31,6 +31,7 @@ async def research_task(
     run_id,
     attempt: int,
     refresh: Callable[[], Awaitable[None]] | None = None,
+    demo_mode: bool | None = None,
 ) -> dict[str, object]:
     """Search and fetch. Page text is stored; a snippet is stored only when fetch cannot."""
 
@@ -39,7 +40,7 @@ async def research_task(
     if repo.session.in_transaction():
         await repo.session.commit()
     used = {source.canonical_url or source.url for source in stored}
-    query = _query_for(task, used)
+    query = _query_for(task, used, demo_mode=demo_mode)
     if refresh is not None:
         await refresh()
     hits = await gateway.call(
@@ -115,11 +116,17 @@ async def research_task(
     return output
 
 
-def _query_for(task: ResearchTask, used: set[str]) -> str:
+def _query_for(
+    task: ResearchTask,
+    used: set[str],
+    *,
+    demo_mode: bool | None = None,
+) -> str:
     """Pick a demo query whose first hit is not already stored for this run."""
 
     base = task.question[:500] or task.id
-    if not get_settings().demo_mode:
+    simulated = get_settings().demo_mode if demo_mode is None else demo_mode
+    if not simulated:
         return base
     provider = DemoProvider()
     for salt in range(30):

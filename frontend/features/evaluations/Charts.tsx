@@ -18,28 +18,74 @@ export function RecoveryChart({ bars }: { bars: RecoveryBar[] }) {
   );
 }
 
-export function HistoryChart({ points }: { points: HistoryPoint[] }) {
-  const width = 320;
-  const height = 140;
-  const pad = 16;
+export function HistoryChart({ points, label }: { points: HistoryPoint[]; label?: string }) {
+  const width = 640;
+  const height = 150;
+  const padLeft = 36;
+  const padRight = 24;
+  const padY = 20;
+  const innerWidth = width - padLeft - padRight;
+  const innerHeight = height - padY * 2;
   const coords = points.map((point, index) => {
-    const x = pad + (index * (width - pad * 2)) / Math.max(points.length - 1, 1);
-    const y = height - pad - point.completion * (height - pad * 2);
+    const x =
+      points.length === 1
+        ? padLeft + innerWidth / 2
+        : padLeft + (index * innerWidth) / (points.length - 1);
+    const y = height - padY - point.completion * innerHeight;
     return { ...point, x, y };
   });
   const d = coords.map((point, index) => `${index === 0 ? "M" : "L"}${point.x},${point.y}`).join(" ");
 
   return (
-    <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Completion rate for finished evaluation suites">
-      {[0.25, 0.5, 0.75].map((tick) => {
-        const y = height - pad - tick * (height - pad * 2);
-        return <line key={tick} x1={pad} x2={width - pad} y1={y} y2={y} stroke="#343b36" strokeWidth="1" />;
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      role="img"
+      aria-label={label ?? "Completion rate for finished evaluation suites"}
+    >
+      {[0, 0.25, 0.5, 0.75, 1].map((tick) => {
+        const y = height - padY - tick * innerHeight;
+        return (
+          <g key={tick}>
+            <line x1={padLeft} x2={width - padRight} y1={y} y2={y} stroke="#282d2a" strokeWidth="1" />
+            <text
+              x={padLeft - 6}
+              y={y + 3}
+              textAnchor="end"
+              fill="#737d75"
+              fontSize="10"
+              fontFamily="var(--font-mono)"
+            >
+              {Math.round(tick * 100)}%
+            </text>
+          </g>
+        );
       })}
-      <path d={d} fill="none" stroke="#c7f36b" strokeWidth="1.5" />
+      {coords.length > 1 ? <path d={d} fill="none" stroke="#c7f36b" strokeWidth="1.75" /> : null}
       {coords.map((point) => (
         <g key={point.label}>
-          <circle cx={point.x} cy={point.y} r="2.5" fill="#c7f36b" />
-          <text x={point.x} y={height - 2} textAnchor="middle" fill="#737d75" fontSize="10" fontFamily="var(--font-mono)">
+          <circle cx={point.x} cy={point.y} r="3.5" fill="#c7f36b">
+            <title>{`${point.label}: ${Math.round(point.completion * 100)}% completion`}</title>
+          </circle>
+          {coords.length === 1 ? (
+            <text
+              x={point.x}
+              y={point.y - 8}
+              textAnchor="middle"
+              fill="#c7f36b"
+              fontSize="10"
+              fontFamily="var(--font-mono)"
+            >
+              {Math.round(point.completion * 100)}%
+            </text>
+          ) : null}
+          <text
+            x={point.x}
+            y={height - 3}
+            textAnchor="middle"
+            fill="#737d75"
+            fontSize="10"
+            fontFamily="var(--font-mono)"
+          >
             {point.label}
           </text>
         </g>
@@ -49,25 +95,78 @@ export function HistoryChart({ points }: { points: HistoryPoint[] }) {
 }
 
 export function EfficiencyChart({ points }: { points: EfficiencyPoint[] }) {
-  const width = 320;
-  const height = 160;
-  const pad = 22;
-  const maxCalls = 30;
-  const xOf = (calls: number) => pad + (calls / maxCalls) * (width - pad * 2);
-  const yOf = (value: number) => height - pad - value * (height - pad * 2);
+  if (points.length === 0) {
+    return <p className="meta" style={{ marginTop: 10 }}>No completed runs in this scope yet.</p>;
+  }
+
+  const width = 340;
+  const height = 165;
+  const padLeft = 34;
+  const padRight = 14;
+  const padTop = 12;
+  const padBottom = 26;
+  const maxCalls = Math.max(20, ...points.map((point) => Math.ceil((point.toolCalls + 2) / 5) * 5));
+  const innerWidth = width - padLeft - padRight;
+  const innerHeight = height - padTop - padBottom;
+  const xOf = (calls: number) => padLeft + (Math.min(calls, maxCalls) / maxCalls) * innerWidth;
+  const yOf = (value: number) => height - padBottom - value * innerHeight;
 
   return (
-    <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Citation precision and evidence coverage against tool calls">
-      <line x1={pad} y1={height - pad} x2={width - 8} y2={height - pad} stroke="#343b36" />
-      <line x1={pad} y1={8} x2={pad} y2={height - pad} stroke="#343b36" />
-      {points.map((point) => (
-        <g key={point.id}>
-          <circle cx={xOf(point.toolCalls)} cy={yOf(point.citationPrecision)} r="3.5" fill="#c7f36b" />
-          <circle cx={xOf(point.toolCalls)} cy={yOf(point.coverage)} r="3" fill="none" stroke="#91b9d7" strokeWidth="1.25" />
-        </g>
-      ))}
-      <text x={width / 2} y={height - 4} textAnchor="middle" fill="#737d75" fontSize="10">
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      role="img"
+      aria-label="Citation precision and evidence coverage against tool calls"
+    >
+      {[0, 0.5, 1].map((tick) => {
+        const y = yOf(tick);
+        return (
+          <g key={tick}>
+            <line x1={padLeft} x2={width - padRight} y1={y} y2={y} stroke="#282d2a" strokeWidth="1" />
+            <text
+              x={padLeft - 6}
+              y={y + 3}
+              textAnchor="end"
+              fill="#737d75"
+              fontSize="9"
+              fontFamily="var(--font-mono)"
+            >
+              {Math.round(tick * 100)}%
+            </text>
+          </g>
+        );
+      })}
+      <line x1={padLeft} y1={height - padBottom} x2={width - padRight} y2={height - padBottom} stroke="#343b36" />
+      <line x1={padLeft} y1={padTop} x2={padLeft} y2={height - padBottom} stroke="#343b36" />
+      {points.map((point) => {
+        const title = point.label ?? point.id;
+        const precisionPct = Math.round(point.citationPrecision * 100);
+        const coveragePct = Math.round(point.coverage * 100);
+        return (
+          <g key={point.id}>
+            <circle cx={xOf(point.toolCalls)} cy={yOf(point.citationPrecision)} r="3.75" fill="#c7f36b">
+              <title>{`${title} — ${point.toolCalls} tool calls · Citation precision ${precisionPct}%`}</title>
+            </circle>
+            <circle
+              cx={xOf(point.toolCalls)}
+              cy={yOf(point.coverage)}
+              r="3.25"
+              fill="none"
+              stroke="#91b9d7"
+              strokeWidth="1.4"
+            >
+              <title>{`${title} — ${point.toolCalls} tool calls · Evidence coverage ${coveragePct}%`}</title>
+            </circle>
+          </g>
+        );
+      })}
+      <text x={padLeft} y={height - 6} textAnchor="start" fill="#737d75" fontSize="9" fontFamily="var(--font-mono)">
+        0
+      </text>
+      <text x={padLeft + innerWidth / 2} y={height - 6} textAnchor="middle" fill="#737d75" fontSize="10">
         Tool calls
+      </text>
+      <text x={width - padRight} y={height - 6} textAnchor="end" fill="#737d75" fontSize="9" fontFamily="var(--font-mono)">
+        {maxCalls}
       </text>
     </svg>
   );

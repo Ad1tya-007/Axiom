@@ -13,9 +13,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.providers import get_provider
 from app.agents.providers.live_llm import ProviderCallError, UnsupportedProvider
-from app.core.config import get_settings
 from app.domain.citations import ReportValidationError, validate_report
 from app.domain.state_machine import RunStatus
+from app.evaluation.cost import capture_usage
+from app.evaluation.runner import is_simulated_run
 from app.observability.tracing import span
 from app.persistence.models import Evidence, Source
 from app.persistence.repositories import ResearchRepository
@@ -253,7 +254,8 @@ async def write_report(session: AsyncSession, run_id, *, provider: object | None
     issues = _issues(critic.output_json if critic is not None else None)
     if session.in_transaction():
         await session.commit()
-    simulated = get_settings().demo_mode
+    simulated = is_simulated_run(dict(run.configuration))
+    usage = None
     try:
         if provider is None and simulated:
             draft = demo_report(question, evidence, sources, issues, simulated=True)
@@ -269,15 +271,18 @@ async def write_report(session: AsyncSession, run_id, *, provider: object | None
             selected = provider if provider is not None else (
                 get_provider(model=run_model) if run_model else get_provider()
             )
-            draft = compose_draft(
-                selected,
-                evidence=evidence,
-                sources=sources,
-                issues=issues,
-                simulated=simulated,
-                question=question,
-            )
+            with capture_usage() as usage:
+                draft = compose_draft(
+                    selected,
+                    evidence=evidence,
+                    sources=sources,
+                    issues=issues,
+                    simulated=simulated,
+                    question=question,
+                )
     except ReportValidationError as exc:
+        if usage is not None and usage.total_tokens > 0:
+            await repo.add_usage(run_id, tokens=usage.total_tokens, cost_estimate=usage.cost_usd)
         await repo.fail_run(
             run_id,
             RunStatus.SYNTHESIZING,
@@ -286,6 +291,8 @@ async def write_report(session: AsyncSession, run_id, *, provider: object | None
         )
         return False
     except _PROVIDER_ERRORS as exc:
+        if usage is not None and usage.total_tokens > 0:
+            await repo.add_usage(run_id, tokens=usage.total_tokens, cost_estimate=usage.cost_usd)
         await repo.fail_run(
             run_id,
             RunStatus.SYNTHESIZING,
@@ -293,6 +300,8 @@ async def write_report(session: AsyncSession, run_id, *, provider: object | None
             f"synthesis failed: {_safe_provider_error(exc)}",
         )
         return False
+    if usage is not None and usage.total_tokens > 0:
+        await repo.add_usage(run_id, tokens=usage.total_tokens, cost_estimate=usage.cost_usd)
     await repo.complete_with_report(
         run_id,
         version,

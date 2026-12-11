@@ -5,11 +5,14 @@ from __future__ import annotations
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agents.providers.demo import DemoProvider
 from app.agents.supervisor import plan
 from app.domain.budgets import SchemaValidationError
 from app.domain.graph_validation import InvalidPlan
 from app.domain.schemas import parse_run_config
+from app.evaluation.cost import capture_usage
 from app.evaluation.fault_injection import bind_fault, reset_fault, configured_fault
+from app.evaluation.runner import is_explicitly_simulated
 from app.domain.state_machine import RunStatus
 from app.orchestration.scheduler import research_pass
 from app.persistence.repositories import ResearchRepository
@@ -40,13 +43,21 @@ async def plan_claimed(
 ) -> None:
     repo = ResearchRepository(session)
     token = bind_fault(str(run_id), configured_fault(configuration))
+    selected_provider = (
+        provider
+        if provider is not None
+        else (DemoProvider() if is_explicitly_simulated(configuration) else None)
+    )
     try:
         try:
             config = parse_run_config(configuration)
-            planned = plan(question, config, provider=provider, run_id=str(run_id))
+            with capture_usage() as usage:
+                planned = plan(question, config, provider=selected_provider, run_id=str(run_id))
         except (SchemaValidationError, InvalidPlan, ValidationError) as exc:
             await repo.fail_run(run_id, RunStatus.PLANNING, version, str(exc))
             return
+        if usage.total_tokens > 0:
+            await repo.add_usage(run_id, tokens=usage.total_tokens, cost_estimate=usage.cost_usd)
         await repo.store_plan(run_id, version, list(planned.plan.tasks))
     finally:
         reset_fault(token)
