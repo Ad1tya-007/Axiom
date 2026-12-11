@@ -14,11 +14,12 @@ from app.evaluation.fault_injection import (
     configured_fault,
     database_interrupt_due,
 )
+from app.evaluation.runner import is_explicitly_simulated
 from app.domain.state_machine import RunStatus
 from app.persistence.models import ResearchRun, ResearchTask
 from app.persistence.repositories import ResearchRepository, TransitionConflict
 from app.observability.tracing import span
-from app.tools.gateway import ToolError, ToolGateway
+from app.tools.gateway import ToolError, ToolGateway, default_tools
 
 LEASE = timedelta(seconds=60)
 REFRESH_AFTER = timedelta(seconds=15)
@@ -103,7 +104,13 @@ async def _execute(
     budget: Budget,
     clock: Callable[[], datetime],
 ) -> None:
-    gateway = ToolGateway(session, budget, now=clock)
+    override_demo = True if is_explicitly_simulated(dict(run.configuration)) else None
+    gateway = ToolGateway(
+        session,
+        budget,
+        tools=default_tools(demo_mode=override_demo) if override_demo is not None else None,
+        now=clock,
+    )
     current = await repo.get_task(run.id, task.id)
     await _release(session)
     if current is None or current.status != "running":
@@ -134,6 +141,7 @@ async def _execute(
                 run_id=run.id,
                 attempt=task.attempt_count,
                 refresh=refresh,
+                demo_mode=override_demo,
             )
     except BudgetExhausted as exc:
         await repo.fail_task(

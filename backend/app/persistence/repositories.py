@@ -662,6 +662,21 @@ class ResearchRepository:
             run.tool_call_count = tool_calls
             run.updated_at = _now()
 
+    async def add_usage(
+        self,
+        run_id: uuid.UUID,
+        *,
+        tokens: int,
+        cost_estimate: Decimal,
+    ) -> None:
+        if tokens <= 0 and cost_estimate <= 0:
+            return
+        async with self.session.begin():
+            run = await self._lock_run(run_id)
+            run.token_count = (run.token_count or 0) + max(0, tokens)
+            run.cost_estimate = (run.cost_estimate or Decimal("0")) + cost_estimate
+            run.updated_at = _now()
+
     async def fail_task(self, run_id: uuid.UUID, task_id: str, error: dict[str, object]) -> None:
         async with self.session.begin():
             task = await self.session.get(ResearchTask, (task_id, run_id), with_for_update=True)

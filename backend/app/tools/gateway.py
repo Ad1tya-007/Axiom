@@ -321,16 +321,22 @@ class ToolGateway:
             time.sleep(0.2)
 
 
-def default_tools() -> dict[str, ToolFunc]:
+def default_tools(*, demo_mode: bool | None = None) -> dict[str, ToolFunc]:
+    from app.agents.providers.demo import DemoProvider
+
     def run_calculate(payload: Any) -> dict[str, object]:
         return calculate(payload)
 
     def run_search(payload: Any) -> list[dict[str, object]]:
-        return [hit.model_dump() for hit in web_search(payload)]
+        provider = DemoProvider() if demo_mode is True else None
+        return [
+            hit.model_dump()
+            for hit in web_search(payload, provider=provider, demo_mode=demo_mode)
+        ]
 
     def run_fetch(payload: Any) -> dict[str, object]:
         url = payload["url"] if isinstance(payload, dict) else payload.url
-        fetched = fetch_page(str(url))
+        fetched = fetch_page(str(url), demo_mode=demo_mode)
         if fetched.error_class is not None:
             raise ToolError(fetched.fetch_status, fetched.error_class)
         return {

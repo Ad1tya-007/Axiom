@@ -9,9 +9,11 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents.providers import get_provider
+from app.agents.providers import DemoProvider, get_provider
 from app.domain.citations import check_citation
 from app.domain.state_machine import RunStatus
+from app.evaluation.cost import capture_usage
+from app.evaluation.runner import is_explicitly_simulated
 from app.observability.tracing import emit
 from app.persistence.repositories import ResearchRepository
 
@@ -92,7 +94,15 @@ async def critique(
             }
         )
     run_model = _run_model(run)
-    semantic = _judge(provider, run.question, page_text, model=run_model)
+    selected_provider = (
+        provider
+        if provider is not None
+        else (DemoProvider() if is_explicitly_simulated(dict(run.configuration)) else None)
+    )
+    with capture_usage() as usage:
+        semantic = _judge(selected_provider, run.question, page_text, model=run_model)
+    if usage.total_tokens > 0:
+        await repo.add_usage(run_id, tokens=usage.total_tokens, cost_estimate=usage.cost_usd)
     for judgment in judgments:
         judgment["semantic_support"] = semantic
     failed = [task.id for task in tasks if task.task_type == "research" and task.status == "failed"]

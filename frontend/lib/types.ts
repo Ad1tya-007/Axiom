@@ -146,6 +146,35 @@ export type Report = {
 
 export type EvalStatus = "passed" | "partial" | "failed" | "not_run";
 
+export type EvaluationScope = "all" | "benchmarks" | "runs";
+
+export type EvaluationMode = "auto" | "demo" | "live";
+
+export type EvaluationFault =
+  | "timeout"
+  | "rate_limit"
+  | "malformed_output"
+  | "database_interrupt"
+  | "worker_crash";
+
+export type EvaluationRunRequest = {
+  questionIds: "all" | string[];
+  autoApprove?: boolean;
+  fault?: EvaluationFault | null;
+  model?: ModelId;
+  depth?: RunConfig["depth"];
+  budget?: RunConfig["budget"];
+  mode?: EvaluationMode;
+};
+
+export type EvaluationRunResponse = {
+  suiteVersion: string;
+  suiteExecution: string;
+  mode: "demo" | "live";
+  model: string | null;
+  runIds: Record<string, string>;
+};
+
 export type BenchmarkRow = {
   id: string;
   question: string;
@@ -156,6 +185,58 @@ export type BenchmarkRow = {
   status: EvalStatus;
   notes: string;
   rubric: string;
+  latestRunId?: string | null;
+  latestRunStatus?: string | null;
+  latestRunPhase?: string | null;
+  activeRunId?: string | null;
+  activePhase?: string | null;
+  coverage?: { supported: number; required: number } | null;
+  toolCalls?: number | null;
+  model?: string | null;
+  simulated?: boolean | null;
+  costEstimate?: string | null;
+};
+
+export type ActiveBenchmarkRun = {
+  runId: string;
+  questionId: string;
+  suiteExecution: string;
+  backendStatus: string;
+  phase: string;
+  fault: string | null;
+  simulated: boolean;
+  model: string | null;
+  createdAt: string;
+};
+
+export type EvaluatedUserRun = {
+  runId: string;
+  question: string;
+  backendStatus: string;
+  phase: string;
+  status: "passed" | "partial" | "failed" | "running";
+  completion: "yes" | "no" | null;
+  citation: { supported: number; sampled: number } | null;
+  coverage: { supported: number; required: number } | null;
+  toolCalls: number;
+  retries: number;
+  recovery: string;
+  model: string | null;
+  simulated: boolean;
+  tokenCount: number;
+  costEstimate: string | null;
+  durationMs: number | null;
+  createdAt: string;
+  hasReport: boolean;
+  notes: string;
+};
+
+export type EvaluationCounts = {
+  benchmarksScored: number;
+  benchmarksActive: number;
+  benchmarksTotal: number;
+  userRunsScored: number;
+  userRunsActive: number;
 };
 
 export type HistoryPoint = {
@@ -171,26 +252,40 @@ export type RecoveryBar = {
 
 export type EfficiencyPoint = {
   id: string;
+  label?: string;
+  runId?: string;
+  kind?: "benchmark" | "run";
   toolCalls: number;
   citationPrecision: number;
   coverage: number;
 };
 
+export type EvaluationMetric = {
+  id: string;
+  label: string;
+  numerator: number;
+  denominator: number;
+  hint: string;
+  /** Present only when history points support a comparison. */
+  trend?: string;
+  /** Optional formatted string for non-percentage metrics such as Cost. */
+  displayValue?: string;
+  detail?: string;
+};
+
 export type EvaluationFixture = {
   suiteVersion: string;
-  metrics: {
-    id: string;
-    label: string;
-    numerator: number;
-    denominator: number;
-    hint: string;
-    /** Present only when history points support a comparison. */
-    trend?: string;
-  }[];
+  scope?: EvaluationScope;
+  historyKind?: "suites" | "runs";
+  methodology?: string[];
+  metrics: EvaluationMetric[];
   history: HistoryPoint[];
   recovery: RecoveryBar[];
   efficiency: EfficiencyPoint[];
   benchmarks: BenchmarkRow[];
+  userRuns?: EvaluatedUserRun[];
+  activeRuns?: ActiveBenchmarkRun[];
+  counts?: EvaluationCounts;
 };
 
 export type RunMetrics = {
