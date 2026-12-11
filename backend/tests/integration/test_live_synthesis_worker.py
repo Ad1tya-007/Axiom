@@ -259,9 +259,47 @@ async def _fail(monkeypatch) -> None:
             await session.commit()
     assert stored.status == "FAILED"
     summary = stored.error_summary or ""
+    assert summary.startswith("citation validation failed:")
     assert "input_value" not in summary
     assert _KEY not in summary
     assert "Trade-offs" not in summary
+
+
+def test_provider_timeout_fails_synthesis_without_citation_validation_prefix(monkeypatch) -> None:
+    _upgrade()
+    try:
+        asyncio.run(_timeout_fail(monkeypatch))
+    finally:
+        asyncio.run(_close_pool())
+
+
+async def _timeout_fail(monkeypatch) -> None:
+    run_id, _source_id = await _approved_after_critic()
+    _live_env(monkeypatch)
+    monkeypatch.delenv("LLM_TIMEOUT_SECONDS", raising=False)
+    state = {"calls": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        state["calls"] += 1
+        raise httpx.ReadTimeout("", request=request)
+
+    provider = LiveLlm(_settings(), transport=httpx.MockTransport(handler))
+    monkeypatch.setattr("app.agents.synthesizer.get_provider", lambda: provider)
+    await _tick(run_id)
+    assert state["calls"] == 2
+    await _tick(run_id)
+    assert state["calls"] == 2
+    maker = get_sessionmaker()
+    async with maker() as session:
+        stored = await ResearchRepository(session).get_run(run_id)
+        if session.in_transaction():
+            await session.commit()
+    assert stored.status == "FAILED"
+    assert stored.final_report_id is None
+    summary = stored.error_summary or ""
+    assert summary == "synthesis failed: openai request timed out after 120s"
+    assert "citation validation failed" not in summary
+    assert _KEY not in summary
 
 
 def test_repeated_worker_exception_fails_the_run_without_the_payload(monkeypatch, caplog) -> None:
