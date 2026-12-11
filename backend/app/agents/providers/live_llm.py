@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import math
+import os
 import re
 import time
 from collections.abc import Mapping, Sequence
@@ -17,7 +19,18 @@ from app.core.config import Settings
 _LOGGER = logging.getLogger("axiom.providers")
 _OPENAI_URL = "https://api.openai.com/v1/chat/completions"
 _DEFAULT_MODEL = "gpt-4o-mini"
-_TIMEOUT = 30.0
+_CONNECT_TIMEOUT = 15.0
+_DEFAULT_READ_TIMEOUT = 120.0
+_TIMEOUT_ENV = "LLM_TIMEOUT_SECONDS"
+_TIMEOUT = httpx.Timeout(_DEFAULT_READ_TIMEOUT, connect=_CONNECT_TIMEOUT)
+_GENERIC_TIMEOUT_DETAILS = {
+    "timed out",
+    "read timed out",
+    "the read operation timed out",
+    "connect timed out",
+    "write timed out",
+    "pool timed out",
+}
 
 
 class UnsupportedProvider(Exception):
@@ -80,10 +93,16 @@ class LiveLlm:
         *,
         transport: httpx.BaseTransport | None = None,
         model: str | None = None,
+        timeout: httpx.Timeout | float | None = None,
     ) -> None:
         self._settings = settings
         self._transport = transport
         self._model = model.strip() if isinstance(model, str) and model.strip() else None
+        self._timeout = _resolve_timeout(timeout)
+
+    @property
+    def timeout(self) -> httpx.Timeout:
+        return self._timeout
 
     def complete_structured(
         self,
@@ -123,7 +142,9 @@ class LiveLlm:
                 completion_tokens=None,
                 secrets=(secret,),
             )
-            raise ProviderCallError(redact_text(str(exc), (secret,))) from None
+            raise ProviderCallError(
+                _format_call_error(exc, timeout=self._timeout, secret=secret)
+            ) from None
         usage = body.get("usage") if isinstance(body, dict) else None
         prompt_tokens, completion_tokens = _tokens(usage)
         log_provider_call(
@@ -141,7 +162,7 @@ class LiveLlm:
     def _post(self, payload: dict[str, object], secret: str, started: float) -> httpx.Response:
         headers = {"Authorization": f"Bearer {secret}"}
         try:
-            with httpx.Client(transport=self._transport, timeout=_TIMEOUT) as client:
+            with httpx.Client(transport=self._transport, timeout=self._timeout) as client:
                 response = client.post(_OPENAI_URL, headers=headers, json=payload)
                 response.raise_for_status()
         except httpx.HTTPStatusError as exc:
@@ -238,3 +259,60 @@ def _count(value: object) -> int | None:
 
 def _elapsed(started: float) -> int:
     return int((time.perf_counter() - started) * 1000)
+
+
+def _resolve_timeout(timeout: httpx.Timeout | float | None = None) -> httpx.Timeout:
+    if isinstance(timeout, httpx.Timeout):
+        return timeout
+    if isinstance(timeout, (int, float)) and not isinstance(timeout, bool):
+        value = float(timeout)
+        if math.isfinite(value) and value > 0:
+            return httpx.Timeout(value, connect=min(_CONNECT_TIMEOUT, value))
+    raw = os.environ.get(_TIMEOUT_ENV, "").strip()
+    if raw:
+        try:
+            value = float(raw)
+        except ValueError:
+            value = 0.0
+        if math.isfinite(value) and value > 0:
+            return httpx.Timeout(value, connect=min(_CONNECT_TIMEOUT, value))
+    return _TIMEOUT
+
+
+def _format_seconds(seconds: float) -> str:
+    return f"{seconds:g}s"
+
+
+def _format_call_error(
+    exc: httpx.HTTPError | json.JSONDecodeError,
+    *,
+    timeout: httpx.Timeout,
+    secret: str,
+) -> str:
+    detail = redact_text(str(exc).strip(), (secret,))
+    if isinstance(exc, httpx.TimeoutException):
+        if isinstance(exc, httpx.ConnectTimeout):
+            kind = "openai connection timed out"
+            limit = timeout.connect
+        elif isinstance(exc, httpx.WriteTimeout):
+            kind = "openai write timed out"
+            limit = timeout.write
+        elif isinstance(exc, httpx.PoolTimeout):
+            kind = "openai connection pool timed out"
+            limit = timeout.pool
+        else:
+            kind = "openai request timed out"
+            limit = timeout.read
+        base = f"{kind} after {_format_seconds(limit)}" if limit is not None else kind
+        if detail and detail.lower() not in _GENERIC_TIMEOUT_DETAILS:
+            return f"{base}: {detail[:200]}"
+        return base
+    if isinstance(exc, json.JSONDecodeError):
+        return (
+            f"openai returned invalid json: {detail[:200]}"
+            if detail
+            else "openai returned invalid json"
+        )
+    if detail:
+        return f"openai request failed: {detail[:200]}"
+    return f"openai request failed ({type(exc).__name__})"

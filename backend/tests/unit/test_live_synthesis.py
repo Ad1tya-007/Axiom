@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+import logging
 
 import httpx
 import pytest
 
-from app.agents.providers.live_llm import LiveLlm
+from app.agents.providers.live_llm import LiveLlm, ProviderCallError
 from app.agents.synthesizer import compose_draft
 from app.core.config import load_settings
 from app.domain.citations import ReportValidationError
@@ -264,3 +265,131 @@ def test_two_incomplete_live_reports_stop_without_the_raw_document() -> None:
     assert "input_value" not in message
     assert _KEY not in message
     assert "Trade-offs" not in message
+
+
+def test_live_llm_default_and_env_timeouts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("LLM_TIMEOUT_SECONDS", raising=False)
+    seen: list[object] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.extensions.get("timeout"))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
+
+    default_llm = LiveLlm(_settings(), transport=httpx.MockTransport(handler))
+    assert default_llm.timeout.read == 120.0
+    assert default_llm.timeout.connect == 15.0
+    default_llm.complete_structured(dict, [{"role": "user", "content": "hi"}])
+    assert seen[-1] == {"connect": 15.0, "read": 120.0, "write": 120.0, "pool": 120.0}
+
+    monkeypatch.setenv("LLM_TIMEOUT_SECONDS", "180")
+    custom_llm = LiveLlm(_settings(), transport=httpx.MockTransport(handler))
+    assert custom_llm.timeout.read == 180.0
+    assert custom_llm.timeout.connect == 15.0
+
+    monkeypatch.setenv("LLM_TIMEOUT_SECONDS", "10")
+    short_llm = LiveLlm(_settings(), transport=httpx.MockTransport(handler))
+    assert short_llm.timeout.read == 10.0
+    assert short_llm.timeout.connect == 10.0
+
+    for bad in ("not-a-number", "0", "-5", "nan", "inf"):
+        monkeypatch.setenv("LLM_TIMEOUT_SECONDS", bad)
+        fallback_llm = LiveLlm(_settings(), transport=httpx.MockTransport(handler))
+        assert fallback_llm.timeout.read == 120.0
+        assert fallback_llm.timeout.connect == 15.0
+
+
+def test_live_llm_empty_read_timeout_raises_clear_redacted_error(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.delenv("LLM_TIMEOUT_SECONDS", raising=False)
+
+    def timeout_empty(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("", request=request)
+
+    llm = LiveLlm(_settings(), transport=httpx.MockTransport(timeout_empty))
+    with caplog.at_level(logging.INFO, logger="axiom.providers"):
+        with pytest.raises(ProviderCallError) as caught:
+            llm.complete_structured(dict, [{"role": "user", "content": "hi"}])
+    assert str(caught.value) == "openai request timed out after 120s"
+    assert _KEY not in str(caught.value)
+    assert _KEY not in caplog.text
+    assert '"status": "error"' in caplog.text
+
+    def timeout_with_secret(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout(
+            f"proxy error {_KEY} Authorization: Bearer {_KEY}",
+            request=request,
+        )
+
+    secret_llm = LiveLlm(_settings(), transport=httpx.MockTransport(timeout_with_secret))
+    with pytest.raises(ProviderCallError) as caught_secret:
+        secret_llm.complete_structured(dict, [{"role": "user", "content": "hi"}])
+    message = str(caught_secret.value)
+    assert message.startswith("openai request timed out after 120s:")
+    assert "[redacted]" in message
+    assert _KEY not in message
+    assert "Bearer" not in message
+
+    def connect_timeout(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectTimeout("", request=request)
+
+    connect_llm = LiveLlm(_settings(), transport=httpx.MockTransport(connect_timeout))
+    with pytest.raises(ProviderCallError) as caught_connect:
+        connect_llm.complete_structured(dict, [{"role": "user", "content": "hi"}])
+    assert str(caught_connect.value) == "openai connection timed out after 15s"
+
+
+def test_compose_draft_surfaces_provider_timeout_without_validation_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("LLM_TIMEOUT_SECONDS", raising=False)
+    prompts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        prompts.append(request.content.decode("utf-8"))
+        raise httpx.ReadTimeout("", request=request)
+
+    provider = LiveLlm(_settings(), transport=httpx.MockTransport(handler))
+    with pytest.raises(ProviderCallError) as raised:
+        compose_draft(
+            provider,
+            evidence=[_Evidence()],
+            sources=[_Source()],
+            issues=[],
+            simulated=False,
+        )
+    assert not isinstance(raised.value, ReportValidationError)
+    assert str(raised.value) == "openai request timed out after 120s"
+    assert len(prompts) == 2
+    assert "Validation errors:" not in prompts[1]
+
+
+def test_compose_draft_recovers_after_transient_provider_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("LLM_TIMEOUT_SECONDS", raising=False)
+    state = {"calls": 0}
+    prompts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        state["calls"] += 1
+        prompts.append(request.content.decode("utf-8"))
+        if state["calls"] == 1:
+            raise httpx.ReadTimeout("", request=request)
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": json.dumps(_valid_report())}}]},
+        )
+
+    provider = LiveLlm(_settings(), transport=httpx.MockTransport(handler))
+    draft = compose_draft(
+        provider,
+        evidence=[_Evidence()],
+        sources=[_Source()],
+        issues=[],
+        simulated=False,
+    )
+    assert state["calls"] == 2
+    assert "Validation errors:" not in prompts[1]
+    assert _SOURCE in draft.markdown

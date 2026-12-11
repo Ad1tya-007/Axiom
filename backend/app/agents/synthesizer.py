@@ -7,10 +7,12 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+import httpx
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.providers import get_provider
+from app.agents.providers.live_llm import ProviderCallError, UnsupportedProvider
 from app.core.config import get_settings
 from app.domain.citations import ReportValidationError, validate_report
 from app.domain.state_machine import RunStatus
@@ -31,6 +33,14 @@ _OUTLINE_IDS = tuple(item["id"] for item in _OUTLINE)
 _OUTLINE_LABELS = {item["id"]: item["label"] for item in _OUTLINE}
 _BLOCK_TYPES = {"paragraph", "heading", "list", "callout", "table"}
 _SECRET = re.compile(r"(?i)(?:bearer\s+\S+|sk-[A-Za-z0-9_\-]+)")
+_AUTH_HEADER = re.compile(r"(?i)(authorization['\"]?\s*[:=]\s*)([^,\s}'\"]+)")
+_PROVIDER_ERRORS = (
+    ProviderCallError,
+    UnsupportedProvider,
+    httpx.HTTPError,
+    TimeoutError,
+    ConnectionError,
+)
 _CITE = re.compile(r"\{\{([^{}]+)\}\}")
 _META_KEYS = {
     "title",
@@ -168,7 +178,7 @@ def compose_draft(
 
     citable = _citable_sources(sources, evidence)
     error: str | None = None
-    last: ReportValidationError | None = None
+    last: ReportValidationError | ProviderCallError | None = None
     for _ in range(2):
         try:
             raw = provider.complete_structured(
@@ -201,6 +211,11 @@ def compose_draft(
         except ReportValidationError as exc:
             error = _safe_report_error(exc)
             last = ReportValidationError(error)
+            continue
+        except UnsupportedProvider:
+            raise
+        except _PROVIDER_ERRORS as exc:
+            last = ProviderCallError(_safe_provider_error(exc))
             continue
         except Exception as exc:
             error = _safe_report_error(exc)
@@ -268,6 +283,14 @@ async def write_report(session: AsyncSession, run_id, *, provider: object | None
             RunStatus.SYNTHESIZING,
             version,
             f"citation validation failed: {exc}",
+        )
+        return False
+    except _PROVIDER_ERRORS as exc:
+        await repo.fail_run(
+            run_id,
+            RunStatus.SYNTHESIZING,
+            version,
+            f"synthesis failed: {_safe_provider_error(exc)}",
         )
         return False
     await repo.complete_with_report(
@@ -1218,6 +1241,22 @@ def _safe_report_error(exc: BaseException) -> str:
     if "input_value" in text or text.startswith("{") or len(text) > 240:
         return "report did not match the required shape"
     return text or "report did not match the required shape"
+
+
+def _safe_provider_error(exc: BaseException) -> str:
+    """A redacted provider error message with no key material."""
+
+    text = str(exc).strip()
+    if not text:
+        if isinstance(exc, (httpx.TimeoutException, TimeoutError)):
+            text = "provider request timed out"
+        else:
+            text = "provider request failed"
+    text = _SECRET.sub("[redacted]", text)
+    text = _AUTH_HEADER.sub(r"\1[redacted]", text)
+    if len(text) > 240:
+        text = text[:237].rstrip() + "..."
+    return text or "provider request failed"
 
 
 def _coverage(draft: Draft) -> dict[str, int]:
