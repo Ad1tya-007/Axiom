@@ -14,8 +14,16 @@ from decimal import Decimal
 from sqlalchemy import func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domain.budgets import WALL_CLOCK
 from app.domain.schemas import Task as PlannedTask
-from app.domain.state_machine import InvalidTransition, RunEvent, RunStatus, frontend_status, transition
+from app.domain.state_machine import (
+    InvalidTransition,
+    RunEvent,
+    RunStatus,
+    frontend_status,
+    transition,
+    transition_failed_resume,
+)
 from app.persistence.models import (
     Approval,
     Evidence,
@@ -66,6 +74,26 @@ class NewEvidence:
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _deps_completed(task: ResearchTask, by_id: dict[str, ResearchTask]) -> bool:
+    return all(by_id[dep].status == "completed" for dep in task.dependencies if dep in by_id)
+
+
+def _ready_or_queued(task: ResearchTask, by_id: dict[str, ResearchTask]) -> str:
+    return "ready" if _deps_completed(task, by_id) else "queued"
+
+
+def _reset_task(task: ResearchTask, *, status: str, clear_output: bool = False) -> None:
+    task.status = status
+    task.attempt_count = 0
+    task.error_json = None
+    if clear_output:
+        task.output_json = None
+    task.started_at = None
+    task.completed_at = None
+    task.lease_expires_at = None
+    task.version += 1
 
 
 def _ready_for_gate(tasks: list[ResearchTask]) -> bool:
@@ -819,10 +847,130 @@ class ResearchRepository:
         return run
 
     async def resume_run(self, run_id: uuid.UUID) -> ResearchRun:
-        """Continue scheduling. Completed tasks are not restarted."""
+        """Continue scheduling. Completed tasks and stored evidence are preserved."""
 
         async with self.session.begin():
-            return await self._apply_control(run_id, RunEvent.RESUME, "run.resumed")
+            run = await self._lock_run(run_id)
+            if run.status == RunStatus.FAILED.value:
+                return await self._resume_failed(run)
+            return await self._apply_control_locked(run, RunEvent.RESUME, "run.resumed")
+
+    async def _resume_failed(self, run: ResearchRun) -> ResearchRun:
+        run_id = run.id
+        now = _now()
+        tasks = list(
+            (
+                await self.session.scalars(
+                    select(ResearchTask)
+                    .where(ResearchTask.run_id == run_id)
+                    .order_by(ResearchTask.created_at.asc(), ResearchTask.id.asc())
+                    .with_for_update()
+                )
+            ).all()
+        )
+        approvals = list(
+            (
+                await self.session.scalars(
+                    select(Approval)
+                    .where(Approval.run_id == run_id)
+                    .order_by(Approval.created_at.asc())
+                    .with_for_update()
+                )
+            ).all()
+        )
+        latest_approval = approvals[-1] if approvals else None
+        pending_approval = next((item for item in approvals if item.status == "pending"), None)
+        research_tasks = [task for task in tasks if task.task_type == "research"]
+        critic_task = next((task for task in tasks if task.task_type == "critic"), None)
+        synthesis_task = next((task for task in tasks if task.task_type == "synthesis"), None)
+        reset_task_ids: list[str] = []
+
+        if not tasks:
+            target = RunStatus.CREATED
+        elif latest_approval is not None and latest_approval.status == "approved":
+            target = RunStatus.SYNTHESIZING
+            if synthesis_task is not None and synthesis_task.status != "completed":
+                _reset_task(synthesis_task, status="queued")
+                reset_task_ids.append(synthesis_task.id)
+        elif pending_approval is not None and _ready_for_gate(tasks):
+            target = RunStatus.WAITING_APPROVAL
+        else:
+            target = RunStatus.RUNNING
+            by_id = {task.id: task for task in tasks}
+            retried_research = False
+            for task in research_tasks:
+                if task.status == "running":
+                    if task.output_json:
+                        task.status = "completed"
+                        task.completed_at = task.completed_at or now
+                        task.lease_expires_at = None
+                        task.version += 1
+                    else:
+                        task.status = _ready_or_queued(task, by_id)
+                        task.lease_expires_at = None
+                        task.version += 1
+                        reset_task_ids.append(task.id)
+            for task in research_tasks:
+                if task.status == "failed":
+                    _reset_task(task, status=_ready_or_queued(task, by_id))
+                    reset_task_ids.append(task.id)
+                    retried_research = True
+            for task in research_tasks:
+                if task.status == "queued" and _deps_completed(task, by_id):
+                    task.status = "ready"
+            if reset_task_ids:
+                stale_calls = list(
+                    (
+                        await self.session.scalars(
+                            select(ToolCall)
+                            .where(
+                                ToolCall.run_id == run_id,
+                                ToolCall.task_id.in_(reset_task_ids),
+                                ToolCall.status == "started",
+                            )
+                            .with_for_update()
+                        )
+                    ).all()
+                )
+                expired_at = now - timedelta(seconds=61)
+                for call in stale_calls:
+                    call.created_at = expired_at
+            if critic_task is not None and (
+                critic_task.status in {"failed", "running"} or retried_research
+            ):
+                _reset_task(critic_task, status="queued", clear_output=True)
+                reset_task_ids.append(critic_task.id)
+            if synthesis_task is not None and synthesis_task.status in {"failed", "running"}:
+                _reset_task(synthesis_task, status="queued")
+                reset_task_ids.append(synthesis_task.id)
+
+        try:
+            new_status = transition_failed_resume(run.status, target)
+        except InvalidTransition as exc:
+            raise TransitionConflict(run_id, str(exc)) from exc
+
+        previous = run.status
+        run.status = new_status.value
+        run.current_phase = frontend_status(new_status).phase
+        run.error_summary = None
+        run.completed_at = None
+        if run.started_at is not None and (now - run.started_at) >= WALL_CLOCK:
+            run.started_at = now
+        run.version += 1
+        run.updated_at = now
+        await self._append_event(
+            run_id=run_id,
+            event_type="run.resumed",
+            payload={
+                "from": previous,
+                "to": new_status.value,
+                "event": RunEvent.RESUME.value,
+                "resumed_from_failure": True,
+                "reset_tasks": reset_task_ids,
+            },
+            timestamp=now,
+        )
+        return run
 
     async def cancel_run(self, run_id: uuid.UUID) -> ResearchRun:
         async with self.session.begin():
@@ -832,10 +980,15 @@ class ResearchRepository:
 
     async def _apply_control(self, run_id: uuid.UUID, event: RunEvent, event_type: str) -> ResearchRun:
         run = await self._lock_run(run_id)
+        return await self._apply_control_locked(run, event, event_type)
+
+    async def _apply_control_locked(
+        self, run: ResearchRun, event: RunEvent, event_type: str
+    ) -> ResearchRun:
         try:
             new_status = transition(run.status, event)
         except InvalidTransition as exc:
-            raise TransitionConflict(run_id, str(exc)) from exc
+            raise TransitionConflict(run.id, str(exc)) from exc
         now = _now()
         previous = run.status
         run.status = new_status.value
@@ -843,7 +996,7 @@ class ResearchRepository:
         run.version += 1
         run.updated_at = now
         await self._append_event(
-            run_id=run_id,
+            run_id=run.id,
             event_type=event_type,
             payload={"from": previous, "to": new_status.value, "event": event.value},
             timestamp=now,

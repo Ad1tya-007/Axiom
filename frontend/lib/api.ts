@@ -106,6 +106,19 @@ export async function downloadRunReport(id: string) {
   URL.revokeObjectURL(url);
 }
 
+export async function downloadCollectedEvidence(id: string, format: "md" | "json" = "md") {
+  const query = format === "json" ? "?format=json" : "";
+  const response = await fetch(`${API_BASE}/api/runs/${id}/collected/download${query}`);
+  if (!response.ok) throw new ApiError(response.status, "Collected evidence could not be downloaded.");
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `axiom-${id}-collected.${format}`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 export function eventsUrl(id: string, after?: number) {
   const query = after ? `?after=${after}` : "";
   return `${API_BASE}/api/runs/${id}/events${query}`;

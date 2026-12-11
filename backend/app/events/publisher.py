@@ -29,6 +29,8 @@ def message(event: ExecutionEvent, task_label: str | None) -> str:
     if kind == "run.paused":
         return "The run was paused."
     if kind == "run.resumed":
+        if event.payload.get("from") == "FAILED" or event.payload.get("resumed_from_failure"):
+            return "Run resumed after failure."
         return "The run was resumed."
     if kind == "run.cancelled":
         return "The run was cancelled."

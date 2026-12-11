@@ -27,9 +27,11 @@ const supportCopy: Record<string, { label: string; icon: LucideIcon; tone: strin
 export function CollectedEvidence({
   collected,
   outline,
+  defaultOpen = true,
 }: {
   collected: CollectedDossier;
   outline: { id: string; label: string }[];
+  defaultOpen?: boolean;
 }) {
   const critic = collected.critic;
   const issueCount = critic ? critic.issues.length + critic.gaps.length : 0;
@@ -38,7 +40,7 @@ export function CollectedEvidence({
   const counts = `${collected.findings.length} findings · ${collected.sources.length} sources · ${collected.evidence.length} passages`;
 
   return (
-    <Collapsible defaultOpen className="approval-collected">
+    <Collapsible defaultOpen={defaultOpen} className="approval-collected">
       <CollapsibleTrigger>
         <span>
           Collected evidence

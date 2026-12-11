@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import base64
+import json
 import uuid
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -16,12 +17,15 @@ from app.api.errors import ApiError
 from app.core.config import get_settings
 from app.domain.schemas import CreateRunRequest
 from app.events.sse import HEARTBEAT_SECONDS, frames
-from app.persistence.models import Report
+from app.persistence.models import Report, ResearchRun
 from app.persistence.repositories import ResearchRepository, RunNotFound, TransitionConflict
 from app.persistence.session import get_sessionmaker
 from app.presenters.frontend import (
     approval_payload,
     collected_evidence,
+    collected_export_payload,
+    collected_markdown,
+    has_collected_data,
     present_graph,
     present_report,
     present_run,
@@ -118,13 +122,7 @@ async def read_run(
         run = await repo.get_run(_parse_run_id(run_id))
     except RunNotFound as exc:
         raise ApiError(404, "not_found", "Run not found.") from exc
-    return present_run(
-        run,
-        source_count=await repo.count_sources(run.id),
-        demo_mode=get_settings().demo_mode,
-        approval=await _approval_view(repo, run.id),
-        retries=await repo.count_retries(run.id),
-    )
+    return await _present_run_detail(repo, run)
 
 
 async def _control(session: AsyncSession, run_id: str, action) -> dict[str, object]:
@@ -139,13 +137,7 @@ async def _control(session: AsyncSession, run_id: str, action) -> dict[str, obje
         if message.startswith("Run "):
             message = "That control is not allowed from the current status."
         raise ApiError(409, "invalid_transition", message) from exc
-    return present_run(
-        run,
-        source_count=await repo.count_sources(run.id),
-        demo_mode=get_settings().demo_mode,
-        approval=await _approval_view(repo, run.id),
-        retries=await repo.count_retries(run.id),
-    )
+    return await _present_run_detail(repo, run)
 
 
 @router.post("/runs/{run_id}/pause")
@@ -207,34 +199,76 @@ async def _decide(session: AsyncSession, run_id: str, *, note: str, revise: bool
             message = f"{action} is only allowed while the run is waiting for approval."
         raise ApiError(409, "invalid_transition", message) from exc
     run = await repo.get_run(parsed)
+    return await _present_run_detail(repo, run)
+
+
+async def _present_run_detail(repo: ResearchRepository, run: ResearchRun) -> dict[str, object]:
+    approval, collected = await _run_views(repo, run)
     return present_run(
         run,
         source_count=await repo.count_sources(run.id),
         demo_mode=get_settings().demo_mode,
-        approval=await _approval_view(repo, run.id),
+        approval=approval,
+        collected=collected,
         retries=await repo.count_retries(run.id),
     )
 
 
-async def _approval_view(repo: ResearchRepository, run_id: uuid.UUID) -> dict[str, object] | None:
-    approvals = await repo.list_approvals(run_id)
-    if not approvals:
-        return None
-    pending = next((item for item in approvals if item.status == "pending"), None)
-    chosen = pending or approvals[-1]
-    critic = await repo.get_task(run_id, "critic")
+async def _collected_view(repo: ResearchRepository, run_id: uuid.UUID) -> tuple[dict[str, object], list[str]]:
+    tasks = await repo.list_tasks(run_id)
+    sources = await repo.list_sources(run_id)
+    evidence = await repo.list_evidence(run_id)
+    critic = next((task for task in tasks if task.id == "critic"), None)
+    if critic is None:
+        critic = next((task for task in tasks if task.task_type == "critic"), None)
     unresolved: list[str] = []
     if critic is not None and isinstance(critic.output_json, dict):
         raw = critic.output_json.get("unresolved")
         if isinstance(raw, list):
             unresolved = [str(item) for item in raw]
-    tasks = await repo.list_tasks(run_id)
-    sources = await repo.list_sources(run_id)
-    evidence = await repo.list_evidence(run_id)
-    return approval_payload(
-        chosen,
-        unresolved,
-        collected=collected_evidence(tasks, sources, evidence, unresolved=unresolved),
+    return collected_evidence(tasks, sources, evidence, unresolved=unresolved), unresolved
+
+
+async def _run_views(
+    repo: ResearchRepository, run: ResearchRun
+) -> tuple[dict[str, object] | None, dict[str, object] | None]:
+    approvals = await repo.list_approvals(run.id)
+    collected, unresolved = await _collected_view(repo, run.id)
+    approval: dict[str, object] | None = None
+    if approvals:
+        pending = next((item for item in approvals if item.status == "pending"), None)
+        chosen = pending or approvals[-1]
+        approval = approval_payload(chosen, unresolved, collected=collected)
+    expose_collected = collected if (run.status == "FAILED" or has_collected_data(collected)) else None
+    return approval, expose_collected
+
+
+@router.get("/runs/{run_id}/collected/download")
+async def download_collected(
+    run_id: str,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    format: Annotated[Literal["md", "markdown", "json"], Query()] = "md",
+) -> Response:
+    repo = ResearchRepository(session)
+    parsed = _parse_run_id(run_id)
+    try:
+        run = await repo.get_run(parsed)
+    except RunNotFound as exc:
+        raise ApiError(404, "not_found", "Run not found.") from exc
+    collected, _unresolved = await _collected_view(repo, run.id)
+    if format == "json":
+        filename = f"axiom-{run.id}-collected.json"
+        body = json.dumps(collected_export_payload(run, collected), indent=2)
+        return Response(
+            content=body,
+            media_type="application/json; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    filename = f"axiom-{run.id}-collected.md"
+    return Response(
+        content=collected_markdown(run, collected),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
 

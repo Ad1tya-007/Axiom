@@ -6,6 +6,7 @@ from app.domain.state_machine import (
     RunStatus,
     frontend_status,
     transition,
+    transition_failed_resume,
 )
 
 LEGAL = [
@@ -26,6 +27,7 @@ LEGAL = [
     (RunStatus.SYNTHESIZING, RunEvent.COMPLETE, RunStatus.COMPLETED),
     (RunStatus.SYNTHESIZING, RunEvent.FAIL, RunStatus.FAILED),
     (RunStatus.SYNTHESIZING, RunEvent.CANCEL, RunStatus.CANCELLED),
+    (RunStatus.FAILED, RunEvent.RESUME, RunStatus.RUNNING),
 ]
 
 ILLEGAL = [
@@ -52,10 +54,50 @@ def test_illegal_edges(current: RunStatus, event: RunEvent) -> None:
 
 
 def test_terminal_statuses_reject_every_event() -> None:
-    for current in (RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED):
+    for current in (RunStatus.COMPLETED, RunStatus.CANCELLED):
         for event in RunEvent:
             with pytest.raises(InvalidTransition):
                 transition(current, event)
+
+
+def test_failed_rejects_every_event_except_resume() -> None:
+    for event in RunEvent:
+        if event is RunEvent.RESUME:
+            assert transition(RunStatus.FAILED, event) is RunStatus.RUNNING
+            continue
+        with pytest.raises(InvalidTransition):
+            transition(RunStatus.FAILED, event)
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        RunStatus.CREATED,
+        RunStatus.PLANNING,
+        RunStatus.RUNNING,
+        RunStatus.WAITING_APPROVAL,
+        RunStatus.SYNTHESIZING,
+    ],
+)
+def test_transition_failed_resume_legal_targets(target: RunStatus) -> None:
+    assert transition_failed_resume(RunStatus.FAILED, target) is target
+
+
+@pytest.mark.parametrize(
+    ("current", "target"),
+    [
+        (RunStatus.FAILED, RunStatus.COMPLETED),
+        (RunStatus.FAILED, RunStatus.CANCELLED),
+        (RunStatus.FAILED, RunStatus.FAILED),
+        (RunStatus.FAILED, RunStatus.PAUSED),
+        (RunStatus.COMPLETED, RunStatus.RUNNING),
+        (RunStatus.CANCELLED, RunStatus.RUNNING),
+        (RunStatus.PAUSED, RunStatus.SYNTHESIZING),
+    ],
+)
+def test_transition_failed_resume_rejects_illegal(current: RunStatus, target: RunStatus) -> None:
+    with pytest.raises(InvalidTransition):
+        transition_failed_resume(current, target)
 
 
 def test_frontend_labels() -> None:

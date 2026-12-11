@@ -22,7 +22,7 @@ _ACTIVE = ("CREATED", "PLANNING", "RUNNING", "SYNTHESIZING")
 _FAILABLE = {"PLANNING", "RUNNING", "SYNTHESIZING"}
 _SECRET = re.compile(r"(?i)(?:bearer\s+\S+|sk-[A-Za-z0-9_\-]+)")
 _JSON_BLOB = re.compile(r"\{.*\}", re.DOTALL)
-_tick_failures: dict[str, int] = {}
+_tick_failures: dict[str, tuple[int, int]] = {}
 
 
 async def serve(only_run_id: str | None = None) -> None:
@@ -97,7 +97,7 @@ async def _drive(saver, graph, only_run_id: str | None) -> bool:
         except Exception as exc:
             if is_database_outage(exc):
                 raise
-            count = _note_tick_failure(run.id)
+            count = _note_tick_failure(run.id, run.version)
             reason = _redacted_tick_reason(exc)
             logger.error("worker tick failed: %s", reason)
             if count >= _TICK_FAILURE_CAP:
@@ -118,10 +118,11 @@ def _redacted_tick_reason(exc: BaseException) -> str:
     return text
 
 
-def _note_tick_failure(run_id: uuid.UUID) -> int:
+def _note_tick_failure(run_id: uuid.UUID, version: int) -> int:
     key = str(run_id)
-    count = _tick_failures.get(key, 0) + 1
-    _tick_failures[key] = count
+    previous = _tick_failures.get(key)
+    count = (previous[1] + 1) if previous is not None and previous[0] == version else 1
+    _tick_failures[key] = (version, count)
     return count
 
 
@@ -167,12 +168,43 @@ async def _continue_from_database(run_id: uuid.UUID) -> bool:
     """Keep going from task rows when a checkpoint resume does not finish the run."""
 
     from app.agents.critic import critique
+    from app.evaluation.runner import auto_approve_enabled
+    from app.orchestration.coordinator import plan_claimed
+    from app.orchestration.graph import _run_configuration
     from app.orchestration.scheduler import research_pass
 
     maker = get_sessionmaker()
     async with maker() as session:
         repo = ResearchRepository(session)
         run = await repo.get_run(run_id)
+        if run.status == "CREATED":
+            if session.in_transaction():
+                await session.commit()
+            claimed = await repo.claim_created(run_id)
+            if claimed is None:
+                return False
+            await plan_claimed(
+                session,
+                claimed.id,
+                claimed.version,
+                claimed.question,
+                _run_configuration(claimed),
+            )
+            return True
+        if run.status == "PLANNING":
+            tasks = await repo.list_tasks(run_id)
+            if tasks:
+                return False
+            if session.in_transaction():
+                await session.commit()
+            await plan_claimed(
+                session,
+                run.id,
+                run.version,
+                run.question,
+                _run_configuration(run),
+            )
+            return True
         if run.status == "SYNTHESIZING":
             from app.agents.synthesizer import write_report
 
@@ -191,6 +223,8 @@ async def _continue_from_database(run_id: uuid.UUID) -> bool:
             await critique(session, run_id)
             return True
         opened = await repo.submit_for_approval(run_id)
+        if opened is not None and auto_approve_enabled(dict(opened.configuration)):
+            await repo.approve_run(run_id, "Evaluation harness auto-approved this run.")
         return opened is not None
 
 

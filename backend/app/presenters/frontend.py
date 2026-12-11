@@ -28,6 +28,7 @@ def present_run(
     source_count: int,
     demo_mode: bool,
     approval: dict[str, object] | None = None,
+    collected: dict[str, object] | None = None,
     retries: int = 0,
 ) -> dict[str, object]:
     labels = frontend_status(run.status)
@@ -53,6 +54,8 @@ def present_run(
     }
     if approval is not None:
         payload["approval"] = approval
+    if collected is not None:
+        payload["collected"] = collected
     return payload
 
 
@@ -404,6 +407,242 @@ def _string_list(value: object) -> list[str]:
     if not isinstance(value, list):
         return []
     return [item for item in value if isinstance(item, str)]
+
+
+def has_collected_data(collected: dict[str, object]) -> bool:
+    findings = collected.get("findings")
+    sources = collected.get("sources")
+    evidence = collected.get("evidence")
+    critic = collected.get("critic")
+    return bool(findings or sources or evidence or critic is not None)
+
+
+def _safe_run_config(run: ResearchRun) -> dict[str, object]:
+    raw = run.configuration if isinstance(run.configuration, dict) else {}
+    config = {
+        key: raw[key]
+        for key in ("depth", "sources", "budget", "model")
+        if key in raw and raw[key] is not None
+    }
+    if run.llm_model and "model" not in config:
+        config["model"] = run.llm_model
+    return config
+
+
+def collected_export_payload(
+    run: ResearchRun, collected: dict[str, object]
+) -> dict[str, object]:
+    """Serializable export of run metadata and collected dossier with no secrets."""
+
+    labels = frontend_status(run.status)
+    return {
+        "run": {
+            "id": str(run.id),
+            "question": run.question,
+            "status": labels.status,
+            "backendStatus": run.status,
+            "phase": run.current_phase or labels.phase,
+            "errorSummary": run.error_summary,
+            "config": _safe_run_config(run),
+            "startedAt": _iso(run.started_at),
+            "updatedAt": _iso(run.updated_at),
+            "completedAt": _iso(run.completed_at),
+        },
+        "collected": collected,
+    }
+
+
+def collected_markdown(run: ResearchRun, collected: dict[str, object]) -> str:
+    """Format the persisted collected dossier as a clean Markdown document."""
+
+    labels = frontend_status(run.status)
+    config = _safe_run_config(run)
+    findings = collected.get("findings") if isinstance(collected.get("findings"), list) else []
+    sources = collected.get("sources") if isinstance(collected.get("sources"), list) else []
+    evidence = collected.get("evidence") if isinstance(collected.get("evidence"), list) else []
+    critic = collected.get("critic") if isinstance(collected.get("critic"), dict) else None
+
+    lines: list[str] = [
+        f"# Collected Research Data: {run.question}",
+        "",
+        "## Run Metadata",
+        "",
+        f"- **Run ID:** `{run.id}`",
+        f"- **Status:** {labels.phase} (`{run.status}`)",
+        f"- **Phase:** {run.current_phase or labels.phase}",
+    ]
+    if config:
+        parts = [f"{key}={value}" for key, value in config.items()]
+        lines.append(f"- **Configuration:** {', '.join(parts)}")
+    if run.started_at is not None:
+        lines.append(f"- **Started:** {_iso(run.started_at)}")
+    if run.updated_at is not None:
+        lines.append(f"- **Updated:** {_iso(run.updated_at)}")
+    if run.completed_at is not None:
+        lines.append(f"- **Stopped / Completed:** {_iso(run.completed_at)}")
+    if run.error_summary:
+        lines.append(f"- **Failure Reason:** {run.error_summary}")
+
+    accepted = sum(1 for item in evidence if isinstance(item, dict) and item.get("supportStatus") == "supported")
+    snippet_only = sum(
+        1 for item in evidence if isinstance(item, dict) and item.get("supportStatus") == "snippet_only"
+    )
+    rejected = sum(1 for item in evidence if isinstance(item, dict) and item.get("supportStatus") == "unsupported")
+    lines.extend(
+        [
+            f"- **Collected Totals:** {len(findings)} research tasks · {len(sources)} sources · "
+            f"{len(evidence)} evidence passages "
+            f"({accepted} accepted, {snippet_only} snippet-only, {rejected} rejected)",
+            "",
+            "## Research Findings",
+            "",
+        ]
+    )
+
+    if not findings:
+        lines.extend(["No research findings were stored for this run.", ""])
+    else:
+        for finding in findings:
+            if not isinstance(finding, dict):
+                continue
+            title = str(finding.get("title") or finding.get("taskId") or "Research task")
+            task_id = str(finding.get("taskId") or "")
+            status = str(finding.get("status") or "")
+            question = str(finding.get("question") or "")
+            summary = str(finding.get("summary") or "")
+            heading = f"### {title} (`{task_id}`)" if task_id else f"### {title}"
+            lines.extend([heading, ""])
+            if status:
+                lines.append(f"- **Status:** `{status}`")
+            if question:
+                lines.append(f"- **Question:** {question}")
+            lines.append(f"- **Summary:** {summary or 'No summary was stored.'}")
+            lines.append("")
+
+    lines.extend(["## Collected Sources", ""])
+    if not sources:
+        lines.extend(["No sources were stored for this run.", ""])
+    else:
+        for index, source in enumerate(sources, start=1):
+            if not isinstance(source, dict):
+                continue
+            title = str(source.get("title") or source.get("url") or f"Source {index}")
+            url = str(source.get("url") or "")
+            publisher = str(source.get("publisher") or "")
+            domain = str(source.get("domain") or "")
+            retrieved = str(source.get("retrievedAt") or "")
+            fetch_status = str(source.get("fetchStatus") or "")
+            excerpt = str(source.get("excerpt") or "")
+            lines.extend([f"### {index}. {title}", ""])
+            if url:
+                lines.append(f"- **URL:** {url}")
+            attribution = publisher if publisher == domain else " · ".join(p for p in (publisher, domain) if p)
+            if attribution:
+                lines.append(f"- **Publisher / Domain:** {attribution}")
+            if retrieved:
+                lines.append(f"- **Retrieved:** {retrieved}")
+            if fetch_status:
+                lines.append(f"- **Fetch Status:** `{fetch_status}`")
+            if excerpt:
+                lines.extend(["", "> " + excerpt.replace("\n", "\n> ")])
+            lines.append("")
+
+    lines.extend(["## Evidence Passages", ""])
+    if not evidence:
+        lines.extend(["No evidence passages were stored for this run.", ""])
+    else:
+        for index, item in enumerate(evidence, start=1):
+            if not isinstance(item, dict):
+                continue
+            title = str(item.get("title") or "Untitled source")
+            task_id = str(item.get("taskId") or "")
+            support = str(item.get("supportStatus") or "")
+            semantic = str(item.get("semanticSupport") or "")
+            url = str(item.get("url") or "")
+            publisher = str(item.get("publisher") or "")
+            domain = str(item.get("domain") or "")
+            claim = str(item.get("claim") or "")
+            passage = str(item.get("passage") or "")
+            excerpt = str(item.get("excerpt") or "")
+            lines.extend([f"### {index}. {title}", ""])
+            meta_parts = []
+            if task_id:
+                meta_parts.append(f"Task: `{task_id}`")
+            if support:
+                meta_parts.append(f"Support: `{support}`")
+            if semantic:
+                meta_parts.append(f"Semantic: `{semantic}`")
+            if meta_parts:
+                lines.append("- " + " · ".join(meta_parts))
+            if url:
+                lines.append(f"- **Source URL:** {url}")
+            attribution = publisher if publisher == domain else " · ".join(p for p in (publisher, domain) if p)
+            if attribution:
+                lines.append(f"- **Publisher / Domain:** {attribution}")
+            if claim:
+                lines.append(f"- **Claim:** {claim}")
+            if passage:
+                lines.extend(["", "**Passage:**", "", passage])
+            if excerpt and excerpt != passage:
+                lines.extend(["", "**Source Excerpt:**", "", excerpt])
+            lines.append("")
+
+    lines.extend(["## Critic Review", ""])
+    if critic is None:
+        lines.extend(["The critic has not stored a review for this run.", ""])
+    else:
+        summary = str(critic.get("summary") or "The critic stored no summary.")
+        lines.extend([summary, ""])
+        issues = _string_list(critic.get("issues"))
+        failed_tasks = _string_list(critic.get("failedTasks"))
+        ignored = _string_list(critic.get("revisionsIgnored"))
+        gaps = critic.get("gaps") if isinstance(critic.get("gaps"), list) else []
+
+        lines.append("### Unresolved Issues")
+        lines.append("")
+        if issues:
+            lines.extend(f"- {issue}" for issue in issues)
+        else:
+            lines.append("No unresolved issues were stored.")
+        lines.append("")
+
+        if failed_tasks:
+            lines.append("### Failed Tasks")
+            lines.append("")
+            lines.extend(f"- `{task_id}`" for task_id in failed_tasks)
+            lines.append("")
+
+        if ignored:
+            lines.append("### Ignored Revisions")
+            lines.append("")
+            lines.extend(f"- {item}" for item in ignored)
+            lines.append("")
+
+        lines.append("### Critic Gaps")
+        lines.append("")
+        if gaps:
+            by_id = {
+                str(item.get("id")): item
+                for item in evidence
+                if isinstance(item, dict) and item.get("id")
+            }
+            for gap in gaps:
+                if not isinstance(gap, dict):
+                    continue
+                ev_id = str(gap.get("evidenceId") or "")
+                semantic = str(gap.get("semanticSupport") or "")
+                passage_row = by_id.get(ev_id)
+                label = (
+                    str(passage_row.get("title") or passage_row.get("claim") or ev_id)
+                    if isinstance(passage_row, dict)
+                    else ev_id
+                )
+                lines.append(f"- `{semantic}`: {label}")
+        else:
+            lines.append("No critic gaps were stored.")
+        lines.append("")
+
+    return "\n".join(lines).strip() + "\n"
 
 
 def present_report(run: ResearchRun, report: object, sources: list[Source]) -> dict[str, object]:
