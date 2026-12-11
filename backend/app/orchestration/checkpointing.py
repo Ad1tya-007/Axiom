@@ -12,14 +12,13 @@ from contextlib import asynccontextmanager
 
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
-from app.core.config import get_settings
+from app.core.config import get_settings, normalize_psycopg_url
 
 
 def psycopg_url(database_url: str | None = None) -> str:
-    url = database_url if database_url is not None else get_settings().database_url
-    return url.replace("postgresql+asyncpg://", "postgresql://", 1).replace(
-        "postgres+asyncpg://", "postgresql://", 1
-    )
+    if database_url is None:
+        return get_settings().psycopg_database_url
+    return normalize_psycopg_url(database_url)
 
 
 @asynccontextmanager

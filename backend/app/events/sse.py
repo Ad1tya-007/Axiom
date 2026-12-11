@@ -12,9 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.events.publisher import activity
 from app.persistence.models import ExecutionEvent
-from app.persistence.repositories import ResearchRepository
+from app.persistence.repositories import ResearchRepository, RunNotFound
 
 HEARTBEAT_SECONDS = 15.0
+ACTIVE_POLL_SECONDS = 0.25
+TERMINAL_POLL_SECONDS = 2.0
+_TERMINAL_STATUSES = frozenset({"COMPLETED", "FAILED", "CANCELLED"})
 
 
 def format_frame(event: ExecutionEvent, task_label: str | None) -> str:
@@ -30,16 +33,30 @@ async def frames(
     heartbeat: float = HEARTBEAT_SECONDS,
     stop: asyncio.Event | None = None,
     once: bool = False,
+    poll_interval: float = ACTIVE_POLL_SECONDS,
+    terminal_poll_interval: float = TERMINAL_POLL_SECONDS,
 ) -> AsyncIterator[str]:
-    """Replay events after ``after``, then follow new ones. `: ping` is a comment."""
+    """Replay events after ``after``, then follow new ones. `: ping` is a comment.
+
+    Terminal runs keep the stream open with a slower poll interval rather than
+    closing with EOF, because browser ``EventSource`` treats EOF as an error and
+    reconnects in a loop (and failed runs can be resumed from the same view).
+    """
 
     last = after
     pinged = time.monotonic()
     while stop is None or not stop.is_set():
+        terminal = False
         async with maker() as session:
             repo = ResearchRepository(session)
             rows = await repo.events_after(run_id, last)
             labels = await _labels(repo, run_id, rows)
+            if not rows and not once:
+                try:
+                    run = await repo.get_run(run_id)
+                except RunNotFound:
+                    return
+                terminal = run.status in _TERMINAL_STATUSES
         for event in rows:
             yield format_frame(event, labels.get(event.task_id or ""))
             last = event.sequence
@@ -49,7 +66,8 @@ async def frames(
         if time.monotonic() - pinged >= heartbeat:
             yield ": ping\n\n"
             pinged = time.monotonic()
-        await asyncio.sleep(0.05)
+        interval = terminal_poll_interval if terminal else poll_interval
+        await asyncio.sleep(max(0.01, min(interval, heartbeat)))
 
 
 async def _labels(repo: ResearchRepository, run_id: uuid.UUID, rows: list[ExecutionEvent]) -> dict[str, str]:

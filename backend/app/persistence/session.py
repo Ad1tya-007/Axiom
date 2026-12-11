@@ -18,7 +18,12 @@ from app.core.config import get_settings
 
 
 def create_engine() -> AsyncEngine:
-    return create_async_engine(get_settings().database_url, pool_pre_ping=True)
+    settings = get_settings()
+    return create_async_engine(
+        settings.database_url,
+        pool_pre_ping=True,
+        connect_args=dict(settings.database_connect_args),
+    )
 
 
 def create_sessionmaker(
@@ -42,10 +47,13 @@ def get_sessionmaker() -> async_sessionmaker[AsyncSession]:
 async def database_is_up() -> bool:
     """Return whether ``SELECT 1`` succeeds. Connection failures stay internal."""
 
+    settings = get_settings()
+    connect_args = dict(settings.database_connect_args)
+    connect_args["timeout"] = 2
     engine = create_async_engine(
-        get_settings().database_url,
+        settings.database_url,
         pool_pre_ping=True,
-        connect_args={"timeout": 2},
+        connect_args=connect_args,
     )
     try:
         async with engine.connect() as connection:
