@@ -1,14 +1,16 @@
-"""Browser calls from the local Next app."""
+"""Browser calls from the local or deployed Next app."""
 
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.core.config import Settings
+from app.core.config import Settings, load_settings
 
 
-def install_cors(app: object) -> None:
+def install_cors(app: object, settings: Settings | None = None) -> None:
+    resolved = settings if settings is not None else load_settings()
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+        allow_origins=list(resolved.cors_origins),
+        allow_origin_regex=resolved.cors_origin_regex,
         allow_methods=["*"],
         allow_headers=["*"],
     )

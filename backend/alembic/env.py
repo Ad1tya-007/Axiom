@@ -60,12 +60,14 @@ def _run_migrations(connection: Connection) -> None:
 
 
 async def _run_async_migrations() -> None:
+    settings = get_settings()
     section = config.get_section(config.config_ini_section, {})
-    section["sqlalchemy.url"] = _database_url()
+    section["sqlalchemy.url"] = settings.database_url
     connectable = async_engine_from_config(
         section,
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        connect_args=dict(settings.database_connect_args),
     )
     async with connectable.connect() as connection:
         await connection.run_sync(_run_migrations)

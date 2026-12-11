@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import time
 import uuid
 from collections.abc import Iterator
@@ -82,13 +83,20 @@ def _finish(
 
 def _append(run_id: str, record: dict[str, Any]) -> None:
     path = _path(run_id, None)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(record, sort_keys=True, default=str) + "\n")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, sort_keys=True, default=str) + "\n")
+    except OSError as exc:
+        _LOGGER.warning("Unable to write trace file %s: %s", path, exc)
 
 
 def _path(run_id: str, directory: Path | None) -> Path:
-    root = directory if directory is not None else Path.cwd() / "traces"
+    if directory is not None:
+        root = directory
+    else:
+        configured = os.environ.get("AXIOM_TRACES_DIR", "").strip()
+        root = Path(configured) if configured else Path.cwd() / "traces"
     return root / f"{run_id}.jsonl"
 
 

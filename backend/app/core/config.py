@@ -10,13 +10,22 @@ import json
 import logging
 import os
 from collections.abc import Mapping
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from pydantic import BaseModel, ConfigDict, SecretStr
 
 DEFAULT_DATABASE_URL = "postgresql+asyncpg://axiom:axiom@localhost:5432/axiom"
+DEFAULT_CORS_ORIGINS: tuple[str, ...] = (
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+)
 
 _API_KEY_NAMES = ("LLM_API_KEY", "SEARCH_API_KEY")
 _LOGGER_NAME = "axiom.config"
+_VALID_SSLMODES = frozenset(
+    {"disable", "allow", "prefer", "require", "verify-ca", "verify-full"}
+)
+_ASYNCPG_DROPPED_PARAMS = frozenset({"sslmode", "channel_binding"})
 _absence_logged = False
 
 
@@ -26,6 +35,10 @@ class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     database_url: str
+    database_connect_args: dict[str, object]
+    psycopg_database_url: str
+    cors_origins: tuple[str, ...]
+    cors_origin_regex: str | None
     llm_provider: str
     llm_api_key: SecretStr
     llm_model: str
@@ -38,6 +51,120 @@ class Settings(BaseModel):
 
 def _clean(environ: Mapping[str, str], name: str) -> str:
     return environ.get(name, "").strip()
+
+
+def _normalize_scheme(url: str, target_scheme: str) -> str:
+    for prefix in (
+        "postgresql+asyncpg://",
+        "postgres+asyncpg://",
+        "postgresql://",
+        "postgres://",
+    ):
+        if url.startswith(prefix):
+            return target_scheme + url[len(prefix) :]
+    return url
+
+
+def normalize_asyncpg_url(raw_url: str) -> tuple[str, dict[str, object]]:
+    """Normalize a Postgres URL for SQLAlchemy's asyncpg engine.
+
+    Converts ``postgres://``, ``postgresql://``, and ``postgres+asyncpg://`` to
+    ``postgresql+asyncpg://`` and translates ``sslmode`` into asyncpg's ``ssl``
+    connect argument while stripping libpq-only parameters (``sslmode``,
+    ``channel_binding``) that asyncpg rejects.
+    """
+
+    normalized = _normalize_scheme(raw_url.strip(), "postgresql+asyncpg://")
+    parsed = urlsplit(normalized)
+    if not parsed.query:
+        return normalized, {}
+
+    sslmode: str | None = None
+    has_ssl = False
+    kept: list[tuple[str, str]] = []
+    for key, value in parse_qsl(parsed.query, keep_blank_values=True):
+        lower = key.lower()
+        if lower == "sslmode":
+            candidate = value.strip().lower()
+            if candidate in _VALID_SSLMODES:
+                sslmode = candidate
+            continue
+        if lower in _ASYNCPG_DROPPED_PARAMS:
+            continue
+        if lower == "ssl":
+            has_ssl = True
+        kept.append((key, value))
+
+    rebuilt = urlunsplit(
+        (
+            parsed.scheme,
+            parsed.netloc,
+            parsed.path,
+            urlencode(kept, doseq=True),
+            parsed.fragment,
+        )
+    )
+    connect_args: dict[str, object] = {}
+    if sslmode is not None and not has_ssl:
+        connect_args["ssl"] = sslmode
+    return rebuilt, connect_args
+
+
+def normalize_psycopg_url(raw_url: str) -> str:
+    """Normalize a Postgres URL for psycopg / LangGraph checkpointing.
+
+    Converts ``postgresql+asyncpg://``, ``postgres+asyncpg://``, and
+    ``postgres://`` to ``postgresql://`` while preserving ``sslmode`` and
+    other libpq parameters.
+    """
+
+    normalized = _normalize_scheme(raw_url.strip(), "postgresql://")
+    parsed = urlsplit(normalized)
+    if not parsed.query:
+        return normalized
+
+    pairs = parse_qsl(parsed.query, keep_blank_values=True)
+    if any(key.lower() == "sslmode" for key, _ in pairs):
+        return normalized
+
+    converted: list[tuple[str, str]] = []
+    changed = False
+    for key, value in pairs:
+        if key.lower() == "ssl":
+            changed = True
+            candidate = value.strip().lower()
+            if candidate in _VALID_SSLMODES:
+                converted.append(("sslmode", candidate))
+            elif candidate in {"true", "1", "yes"}:
+                converted.append(("sslmode", "require"))
+            elif candidate in {"false", "0", "no"}:
+                converted.append(("sslmode", "disable"))
+            continue
+        converted.append((key, value))
+    if not changed:
+        return normalized
+    return urlunsplit(
+        (
+            parsed.scheme,
+            parsed.netloc,
+            parsed.path,
+            urlencode(converted, doseq=True),
+            parsed.fragment,
+        )
+    )
+
+
+def parse_cors_origins(raw: str) -> tuple[str, ...]:
+    """Parse comma-separated origins, stripping whitespace and trailing slashes."""
+
+    origins = tuple(
+        dict.fromkeys(
+            origin
+            for item in raw.split(",")
+            if (origin := item.strip().rstrip("/"))
+        )
+    )
+    return origins or DEFAULT_CORS_ORIGINS
 
 
 def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
@@ -56,8 +183,18 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
     # omitted flag all stay in demo mode.
     demo_mode = flag != "false" or bool(absent_api_keys)
 
+    raw_database_url = _clean(env, "DATABASE_URL") or DEFAULT_DATABASE_URL
+    database_url, database_connect_args = normalize_asyncpg_url(raw_database_url)
+    psycopg_database_url = normalize_psycopg_url(raw_database_url)
+    cors_origins = parse_cors_origins(_clean(env, "CORS_ORIGINS"))
+    cors_origin_regex = _clean(env, "CORS_ORIGIN_REGEX") or None
+
     return Settings(
-        database_url=_clean(env, "DATABASE_URL") or DEFAULT_DATABASE_URL,
+        database_url=database_url,
+        database_connect_args=database_connect_args,
+        psycopg_database_url=psycopg_database_url,
+        cors_origins=cors_origins,
+        cors_origin_regex=cors_origin_regex,
         llm_provider=_clean(env, "LLM_PROVIDER"),
         llm_api_key=SecretStr(key_values["LLM_API_KEY"]),
         llm_model=_clean(env, "LLM_MODEL"),
