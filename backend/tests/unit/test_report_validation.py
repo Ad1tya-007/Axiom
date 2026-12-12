@@ -26,6 +26,32 @@ def test_unknown_citation_token_fails() -> None:
         )
 
 
+def test_multiple_unknown_citation_tokens_are_all_listed() -> None:
+    with pytest.raises(ReportValidationError) as raised:
+        validate_report(
+            markdown="Claims {{bad-one}} and {{bad-two}} and {{bad-one}}.",
+            blocks=[{"type": "paragraph", "text": "Claims {{bad-one}} and {{bad-two}}."}],
+            limitations=[],
+            sources=[_Source("real-source")],
+            evidence=[_Evidence("real-source")],
+        )
+    message = str(raised.value)
+    assert "unknown citation" in message
+    assert "bad-one" in message
+    assert "bad-two" in message
+
+
+def test_unknown_citation_in_table_column_fails() -> None:
+    with pytest.raises(ReportValidationError, match="bad-col"):
+        validate_report(
+            markdown="No inline cite.",
+            blocks=[{"type": "table", "columns": ["Metric {{bad-col}}"], "rows": [["1"]]}],
+            limitations=[],
+            sources=[_Source("real-source")],
+            evidence=[_Evidence("real-source")],
+        )
+
+
 def test_real_source_id_passes() -> None:
     validate_report(
         markdown="A claim. {{real-source}}",

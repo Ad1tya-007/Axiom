@@ -73,18 +73,28 @@ def validate_report(
     sources: list[object],
     evidence: list[object],
 ) -> None:
-    """Reject unknown {{sourceId}} tokens and citations the evidence does not support."""
+    """Reject unknown citation tokens and citations the evidence does not support."""
 
     tokens = _citation_tokens(markdown, limitations, blocks)
     known = {_source_id(source) for source in sources}
+    unknown: list[str] = []
     for token in tokens:
-        if token not in known:
-            raise ReportValidationError(f"unknown citation {token}")
+        if token not in known and token not in unknown:
+            unknown.append(token)
+    if unknown:
+        if len(unknown) == 1:
+            raise ReportValidationError(f"unknown citation {unknown[0]}")
+        raise ReportValidationError(f"unknown citations: {', '.join(unknown)}")
     limitations_text = " ".join(limitations).lower()
+    unsupported: list[str] = []
     for token in tokens:
         rows = [item for item in evidence if _source_id(item, "source_id") == token]
-        if not _evidence_allows(rows, limitations_text):
-            raise ReportValidationError(f"citation {token} is not supported")
+        if not _evidence_allows(rows, limitations_text) and token not in unsupported:
+            unsupported.append(token)
+    if unsupported:
+        if len(unsupported) == 1:
+            raise ReportValidationError(f"citation {unsupported[0]} is not supported")
+        raise ReportValidationError(f"citations not supported: {', '.join(unsupported)}")
 
 
 def _citation_tokens(markdown: str, limitations: list[str], blocks: list[dict[str, object]]) -> list[str]:
@@ -106,6 +116,9 @@ def _block_text(block: dict[str, object]) -> str:
     items = block.get("items")
     if isinstance(items, list):
         parts.extend(str(item) for item in items)
+    columns = block.get("columns")
+    if isinstance(columns, list):
+        parts.extend(str(col) for col in columns)
     rows = block.get("rows")
     if isinstance(rows, list):
         for row in rows:

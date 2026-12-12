@@ -346,3 +346,105 @@ async def _explode(monkeypatch, caplog) -> None:
     assert "RuntimeError" in logged
     assert _KEY not in logged
     assert "secret payload" not in logged
+
+
+def test_worker_repairs_placeholder_and_canonicalizes_aliases_end_to_end(monkeypatch) -> None:
+    _upgrade()
+    try:
+        asyncio.run(_repair_and_canonicalize(monkeypatch))
+    finally:
+        asyncio.run(_close_pool())
+
+
+async def _repair_and_canonicalize(monkeypatch) -> None:
+    run_id, source_id = await _approved_after_critic()
+    _live_env(monkeypatch)
+    maker = get_sessionmaker()
+    async with maker() as session:
+        repo = ResearchRepository(session)
+        sources = await repo.list_sources(run_id)
+        evidence = await repo.list_evidence(run_id)
+        if session.in_transaction():
+            await session.commit()
+    source = next(item for item in sources if str(item.id) == source_id)
+    ev = next(item for item in evidence if str(item.source_id) == source_id)
+    prompts: list[str] = []
+    payloads = [
+        {
+            "title": "Self-Evaluation in LLM Agents",
+            "summary": "Agents systematically overestimate task completion {{sourceId}}.",
+            "sections": [
+                {
+                    "id": "findings",
+                    "heading": "Findings",
+                    "content": "External verifiers improve accuracy {{sourceId}}.",
+                },
+                {
+                    "id": "sources",
+                    "heading": "Sources",
+                    "items": [f"{source.title} {{{{sourceId}}}}"],
+                },
+            ],
+            "limitations": [],
+        },
+        {
+            "title": "Self-Evaluation in LLM Agents",
+            "summary": f"Agents systematically overestimate task completion {{{{{source_id[:8]}}}}}.",
+            "sections": [
+                {
+                    "id": "findings",
+                    "heading": "Findings",
+                    "blocks": [
+                        {
+                            "type": "paragraph",
+                            "text": f"Evidence ID and URL aliases resolve {{{{{ev.id}}}}} and {{{{{source.url}}}}}.",
+                            "citations": [{"sourceId": source_id.upper()}],
+                        }
+                    ],
+                },
+                {
+                    "id": "sources",
+                    "heading": "Sources",
+                    "items": [{"title": source.title, "sourceId": source_id}],
+                },
+            ],
+            "limitations": [],
+        },
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        prompts.append(request.content.decode("utf-8"))
+        index = min(len(prompts) - 1, len(payloads) - 1)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": json.dumps(payloads[index])}}],
+                "usage": {"prompt_tokens": 5000, "completion_tokens": 300},
+            },
+        )
+
+    provider = LiveLlm(_settings(), transport=httpx.MockTransport(handler))
+    monkeypatch.setattr("app.agents.synthesizer.get_provider", lambda: provider)
+    await _tick(run_id)
+    assert len(prompts) == 2
+    assert "{{sourceId}}" not in prompts[0]
+    assert "unknown citation sourceId" in prompts[1]
+    assert _cite(source_id) in prompts[1]
+
+    async with maker() as session:
+        stored = await ResearchRepository(session).get_run(run_id)
+        if session.in_transaction():
+            await session.commit()
+    assert stored.status == "COMPLETED"
+    assert stored.error_summary is None
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        report = (await client.get(f"/api/runs/{run_id}/report")).json()
+        download = await client.get(f"/api/runs/{run_id}/report/download")
+    assert download.status_code == 200
+    assert _cite(source_id) in download.text
+    assert "{{sourceId}}" not in download.text
+    assert str(ev.id) not in download.text
+    assert f"{{{{{source.url}}}}}" not in download.text
+    assert any(item["id"] == source_id for item in report["sources"])
