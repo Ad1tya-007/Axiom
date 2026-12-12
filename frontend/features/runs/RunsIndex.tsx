@@ -9,7 +9,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@ui-sdk/react/select";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Search } from "lucide-react";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { RunTable } from "@/features/research/RunTable";
@@ -36,7 +36,10 @@ export function RunsIndex() {
     const needle = query.trim().toLowerCase();
     return runs.filter((run) => {
       const statusOk = status === "all" || run.status === (status as RunStatus);
-      const textOk = !needle || run.question.toLowerCase().includes(needle) || run.id.toLowerCase().includes(needle);
+      const textOk =
+        !needle ||
+        run.question.toLowerCase().includes(needle) ||
+        run.id.toLowerCase().includes(needle);
       return statusOk && textOk;
     });
   }, [query, runs, status]);
@@ -46,21 +49,28 @@ export function RunsIndex() {
       <div className="page-narrow stack-lg">
         <PageHeader
           title="Runs"
-          subtitle="Runs returned by the API."
+          subtitle="Browse every research run, inspect execution graphs, and open synthesized reports."
         />
         <div className="filters">
-          <div className="field" style={{ flex: 1, minWidth: 200 }}>
-            <label className="meta-label" htmlFor="run-search">Search</label>
-            <Input
-              id="run-search"
-              className="search-input"
-              placeholder="Filter by question or run id"
-              value={query}
-              onValueChange={setQuery}
-            />
+          <div className="field" style={{ flex: 1, minWidth: 220 }}>
+            <label className="meta-label" htmlFor="run-search">
+              Search
+            </label>
+            <div className="search-field-wrap">
+              <Search aria-hidden="true" className="search-field-icon" />
+              <Input
+                id="run-search"
+                className="search-input search-input-with-icon"
+                placeholder="Filter by question or run id"
+                value={query}
+                onValueChange={setQuery}
+              />
+            </div>
           </div>
           <div className="field">
-            <span className="meta-label" id="status-filter-label">Status</span>
+            <span className="meta-label" id="status-filter-label">
+              Status
+            </span>
             <Select value={status} onValueChange={(value) => value && setStatus(value as typeof status)}>
               <SelectTrigger aria-labelledby="status-filter-label">
                 <SelectValue />

@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@ui-sdk/react/tooltip';
-import { Download } from 'lucide-react';
+import { BookOpen, Download, FileText, Waypoints } from 'lucide-react';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { StatusBadge } from '@/components/ui/StatusBadge';
@@ -67,6 +67,10 @@ export function ReportLayout({ runId }: { runId: string }) {
 
   const source = report.sources.find((item) => item.id === sourceId) ?? null;
   const coverage = report.citationCoverage;
+  const coverageRatio =
+    coverage.claims > 0
+      ? Math.min(100, Math.round((coverage.cited / coverage.claims) * 100))
+      : 0;
   const summaryInBody =
     Boolean(report.summary.trim()) &&
     report.blocks.some(
@@ -78,32 +82,35 @@ export function ReportLayout({ runId }: { runId: string }) {
   return (
     <div className="page">
       <article className="report-shell">
-        <div>
-          <header>
-            <p className="sample-pill">Report</p>
-            <h1 className="report-title">{report.title}</h1>
-            <div className="run-meta">
+        <div className="report-main">
+          <header className="report-header">
+            <div className="report-kicker-row">
               <StatusBadge status={run.status} />
               <span className="meta">{formatDate(report.generatedAt)}</span>
               {run.config.model ? (
-                <span className="meta">{run.config.model}</span>
+                <span className="report-pill">{run.config.model}</span>
               ) : null}
-              <span className="meta">{report.sources.length} sources</span>
-              <span className="meta">
-                Citation coverage{' '}
-                {formatPercent(coverage.cited, coverage.claims)} (
-                {coverage.cited}/{coverage.claims})
+              <span className="report-pill">
+                {report.sources.length}{' '}
+                {report.sources.length === 1 ? 'source' : 'sources'}
               </span>
+            </div>
+            <h1 className="report-title">{report.title}</h1>
+            <div className="report-actions">
+              <Link className="btn btn-sm" href={`/runs/${run.id}`}>
+                <Waypoints aria-hidden="true" />
+                Execution graph
+              </Link>
               <Tooltip>
                 <TooltipTrigger
-                  className="btn"
+                  className="btn btn-sm"
                   onClick={() => {
                     void downloadRunReport(run.id).then(
                       () => announce('Downloaded the report.'),
                       () => announce('The report could not be downloaded.'),
                     );
                   }}>
-                  <Download aria-hidden="true" width={14} height={14} />
+                  <Download aria-hidden="true" />
                   Download Markdown
                 </TooltipTrigger>
                 <TooltipContent>
@@ -112,34 +119,74 @@ export function ReportLayout({ runId }: { runId: string }) {
               </Tooltip>
             </div>
           </header>
-          {!summaryInBody && report.summary.trim() ? (
-            <div className="report-summary">
-              <RichText
-                text={report.summary}
-                sources={report.sources}
-                onOpen={setSourceId}
-              />
-            </div>
+
+          {report.sources.length > 0 ? (
+            <section className="sources-strip" aria-labelledby="sources-strip-heading">
+              <div className="report-section-label">
+                <BookOpen aria-hidden="true" width={15} height={15} />
+                <h2 id="sources-strip-heading">Sources</h2>
+                <span className="count-pill">{report.sources.length}</span>
+              </div>
+              <div className="source-cards-grid">
+                {report.sources.map((item, index) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="source-card"
+                    onClick={() => setSourceId(item.id)}>
+                    <span className="source-card-title">{item.title}</span>
+                    <span className="source-card-foot">
+                      <span className="source-card-domain">
+                        <span className="source-monogram" aria-hidden="true">
+                          {(item.domain || item.publisher || '?').slice(0, 1).toUpperCase()}
+                        </span>
+                        <span className="source-domain-text">{item.domain}</span>
+                      </span>
+                      <span className="source-index">{index + 1}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </section>
           ) : null}
-          <div className="report-body">
-            {report.blocks.map((block, index) => (
-              <ReportSection
-                key={
-                  block.type === 'heading'
-                    ? block.id || `heading-${index}`
-                    : `${block.type}-${index}`
-                }
-                block={block}
-                sources={report.sources}
-                onOpen={setSourceId}
-              />
-            ))}
-          </div>
+
+          <section className="answer-section" aria-labelledby="answer-heading">
+            <div className="report-section-label">
+              <FileText aria-hidden="true" width={15} height={15} />
+              <h2 id="answer-heading">Answer</h2>
+            </div>
+
+            {!summaryInBody && report.summary.trim() ? (
+              <div className="report-summary">
+                <RichText
+                  text={report.summary}
+                  sources={report.sources}
+                  onOpen={setSourceId}
+                />
+              </div>
+            ) : null}
+
+            <div className="report-body">
+              {report.blocks.map((block, index) => (
+                <ReportSection
+                  key={
+                    block.type === 'heading'
+                      ? block.id || `heading-${index}`
+                      : `${block.type}-${index}`
+                  }
+                  block={block}
+                  sources={report.sources}
+                  onOpen={setSourceId}
+                />
+              ))}
+            </div>
+          </section>
         </div>
+
         <aside className="rail-card" aria-label="Report notes">
           <div className="panel panel-pad">
-            <p className="meta-label">Outline</p>
-            <nav className="outline" aria-label="Outline">
+            <p className="meta-label">On this page</p>
+            <nav className="report-outline" aria-label="Outline">
               {report.outline.map((item) => (
                 <a key={item.id} href={`#${item.id}`}>
                   {item.label}
@@ -147,48 +194,41 @@ export function ReportLayout({ runId }: { runId: string }) {
               ))}
             </nav>
           </div>
+
           <div className="panel panel-pad">
             <p className="meta-label">Citation coverage</p>
             <p
               className="metric-value"
-              style={{ textAlign: 'left', marginTop: 6 }}>
+              style={{ textAlign: 'left', marginTop: 8 }}>
               {formatPercent(coverage.cited, coverage.claims)}
             </p>
-            <p className="metric-hint" style={{ textAlign: 'left' }}>
+            <div className="coverage-track" aria-hidden="true">
+              <div
+                className="coverage-fill"
+                style={{ width: `${coverageRatio}%` }}
+              />
+            </div>
+            <p className="metric-hint" style={{ textAlign: 'left', marginTop: 6 }}>
               {coverage.cited} cited claims / {coverage.claims} claims in the
               report
             </p>
           </div>
+
           <div className="panel panel-pad">
-            <p className="meta-label">Sources</p>
-            <ul style={{ listStyle: 'none', margin: '8px 0 0', padding: 0 }}>
+            <p className="meta-label">All sources ({report.sources.length})</p>
+            <ul className="rail-sources-list">
               {report.sources.map((item, index) => (
                 <li key={item.id}>
                   <button
                     type="button"
                     onClick={() => setSourceId(item.id)}
                     id={`source-${item.id}`}
-                    style={{
-                      display: 'block',
-                      width: '100%',
-                      textAlign: 'left',
-                      background: 'none',
-                      border: 0,
-                      color: 'inherit',
-                      padding: '8px 0',
-                      borderTop:
-                        index === 0 ? 'none' : '1px solid var(--border-subtle)',
-                    }}>
-                    <span className="meta">{index + 1}</span>
-                    <span
-                      style={{
-                        display: 'block',
-                        fontSize: 13,
-                        lineHeight: 1.35,
-                      }}>
-                      {item.title}
+                    className="rail-source-btn">
+                    <span className="source-index">{index + 1}</span>
+                    <span className="rail-source-copy">
+                      <span className="rail-source-title">{item.title}</span>
+                      <span className="meta">{item.domain}</span>
                     </span>
-                    <span className="meta">{item.domain}</span>
                   </button>
                 </li>
               ))}
@@ -196,6 +236,7 @@ export function ReportLayout({ runId }: { runId: string }) {
           </div>
         </aside>
       </article>
+
       <SourceDrawer
         source={source}
         onOpenChange={(open) => !open && setSourceId(null)}

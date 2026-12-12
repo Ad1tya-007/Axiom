@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Background,
   BackgroundVariant,
@@ -48,8 +48,8 @@ function toFlow(
       pathOptions: { borderRadius: 16 },
       style: {
         stroke: toneColor[edge.tone],
-        strokeWidth: edge.tone === "active" ? 2 : 1.35,
-        opacity: edge.tone === "done" ? 0.7 : 1,
+        strokeWidth: edge.tone === "active" ? 2 : 1.4,
+        opacity: edge.tone === "done" ? 0.78 : 1,
         strokeDasharray: edge.tone === "failed" ? "5 4" : undefined,
       },
       markerEnd: {
@@ -71,39 +71,40 @@ export function GraphCanvas({
   selectedId: string | null;
   onSelect: (id: string | null) => void;
 }) {
-  const [positions, setPositions] = useState<Record<string, { x: number; y: number }>>({});
+  const [dragState, setDragState] = useState<{
+    runId: string;
+    positions: Record<string, { x: number; y: number }>;
+  }>({ runId: graph.runId, positions: {} });
   const [layoutEpoch, setLayoutEpoch] = useState(0);
 
-  useEffect(() => {
-    setPositions({});
-    setLayoutEpoch((value) => value + 1);
-  }, [graph.runId]);
-
-  const flow = useMemo(
-    () => toFlow(graph, positions),
-    [graph, positions, layoutEpoch],
+  const positions = useMemo(
+    () => (dragState.runId === graph.runId ? dragState.positions : {}),
+    [dragState, graph.runId],
   );
+
+  const flow = useMemo(() => toFlow(graph, positions), [graph, positions]);
   const nodes = flow.nodes.map((node) => ({
     ...node,
     selected: node.id === selectedId,
   }));
 
   const onNodesChange: OnNodesChange = (changes) => {
-    setPositions((current) => {
+    setDragState((current) => {
+      const base = current.runId === graph.runId ? current.positions : {};
       let touched = false;
-      const next = { ...current };
+      const next = { ...base };
       for (const change of changes) {
         if (change.type === "position" && change.position) {
           next[change.id] = change.position;
           touched = true;
         }
       }
-      return touched ? next : current;
+      return touched ? { runId: graph.runId, positions: next } : current;
     });
   };
 
   function resetLayout() {
-    setPositions({});
+    setDragState({ runId: graph.runId, positions: {} });
     setLayoutEpoch((value) => value + 1);
   }
 
@@ -113,56 +114,58 @@ export function GraphCanvas({
         <p className="graph-label">Run graph</p>
         <p className="graph-hint">Drag nodes · Scroll to zoom · Drag canvas to pan</p>
       </div>
-      <ReactFlow
-        key={`${graph.runId}-${layoutEpoch}`}
-        className="axiom-flow dark"
-        nodes={nodes}
-        edges={flow.edges}
-        nodeTypes={axiomNodeTypes}
-        fitView
-        fitViewOptions={{ padding: 0.22, maxZoom: 1.05 }}
-        onInit={(instance) => {
-          const fit = () => instance.fitView({ padding: 0.22, maxZoom: 1.05 });
-          fit();
-          requestAnimationFrame(fit);
-        }}
-        minZoom={0.35}
-        maxZoom={1.75}
-        nodesDraggable
-        nodesConnectable={false}
-        elementsSelectable
-        nodesFocusable
-        edgesFocusable={false}
-        panOnScroll
-        zoomOnScroll
-        zoomOnPinch
-        panOnDrag
-        selectionOnDrag={false}
-        proOptions={{ hideAttribution: true }}
-        deleteKeyCode={null}
-        onNodeClick={(_, node) => onSelect(node.id)}
-        onPaneClick={() => onSelect(null)}
-        onNodesChange={onNodesChange}
-      >
-        <Background
-          variant={BackgroundVariant.Dots}
-          gap={22}
-          size={1.15}
-          color="color-mix(in srgb, var(--border-strong) 55%, transparent)"
-        />
-        <MiniMap
-          pannable
-          zoomable
-          ariaLabel="Graph overview"
-          nodeStrokeWidth={2}
-          nodeColor={() => "#3a433c"}
-          maskColor="rgba(13, 15, 14, 0.78)"
-          style={{ width: 140, height: 92 }}
-        />
-        <Panel position="top-right">
-          <GraphTools onReset={resetLayout} />
-        </Panel>
-      </ReactFlow>
+      <div className="graph-stage">
+        <ReactFlow
+          key={`${graph.runId}-${layoutEpoch}`}
+          className="axiom-flow"
+          nodes={nodes}
+          edges={flow.edges}
+          nodeTypes={axiomNodeTypes}
+          fitView
+          fitViewOptions={{ padding: 0.18, maxZoom: 0.96 }}
+          onInit={(instance) => {
+            const fit = () => instance.fitView({ padding: 0.18, maxZoom: 0.96 });
+            fit();
+            requestAnimationFrame(fit);
+          }}
+          minZoom={0.35}
+          maxZoom={1.75}
+          nodesDraggable
+          nodesConnectable={false}
+          elementsSelectable
+          nodesFocusable
+          edgesFocusable={false}
+          panOnScroll
+          zoomOnScroll
+          zoomOnPinch
+          panOnDrag
+          selectionOnDrag={false}
+          proOptions={{ hideAttribution: true }}
+          deleteKeyCode={null}
+          onNodeClick={(_, node) => onSelect(node.id)}
+          onPaneClick={() => onSelect(null)}
+          onNodesChange={onNodesChange}
+        >
+          <Background
+            variant={BackgroundVariant.Dots}
+            gap={22}
+            size={1.2}
+            color="var(--graph-dots)"
+          />
+          <MiniMap
+            pannable
+            zoomable
+            ariaLabel="Graph overview"
+            nodeStrokeWidth={2}
+            nodeColor={() => "var(--minimap-node)"}
+            maskColor="var(--minimap-mask)"
+            style={{ width: 140, height: 92 }}
+          />
+          <Panel position="top-right">
+            <GraphTools onReset={resetLayout} />
+          </Panel>
+        </ReactFlow>
+      </div>
     </div>
   );
 }
@@ -180,7 +183,7 @@ function GraphTools({ onReset }: { onReset: () => void }) {
         </ToolbarButton>
         <ToolbarButton
           aria-label="Fit graph"
-          onClick={() => fitView({ padding: 0.22, duration: 220, maxZoom: 1.05 })}
+          onClick={() => fitView({ padding: 0.28, duration: 220, maxZoom: 0.96 })}
         >
           <Maximize2 aria-hidden="true" />
         </ToolbarButton>

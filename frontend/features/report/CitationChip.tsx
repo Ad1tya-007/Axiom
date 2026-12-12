@@ -30,14 +30,22 @@ export function CitationChip({
         {index}
       </HoverCardTrigger>
       <HoverCardContent>
-        <p className="meta-label">{source.domain}</p>
-        <p style={{ margin: '6px 0 0', fontSize: 13, lineHeight: 1.4 }}>
-          {source.title}
-        </p>
-        <p className="meta" style={{ marginTop: 6 }}>
+        <div className="cite-preview-head">
+          <span className="source-monogram" aria-hidden="true">
+            {(source.domain || source.publisher || '?').slice(0, 1).toUpperCase()}
+          </span>
+          <span className="meta-label" style={{ textTransform: 'none', letterSpacing: 0 }}>
+            {source.domain}
+          </span>
+          <span className="source-index" style={{ marginLeft: 'auto' }}>
+            {index}
+          </span>
+        </div>
+        <p className="cite-preview-title">{source.title}</p>
+        <p className="meta" style={{ marginTop: 4 }}>
           {source.publisher} · {formatDate(source.retrievedAt)}
         </p>
-        <p className="body-copy" style={{ margin: '8px 0 0', fontSize: 12 }}>
+        <p className="body-copy" style={{ margin: '8px 0 0', fontSize: 12.5, lineHeight: 1.5 }}>
           {source.excerpt}
         </p>
       </HoverCardContent>
