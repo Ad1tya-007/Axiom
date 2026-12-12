@@ -1,46 +1,99 @@
-/* Axiom instrument palette. Components use these variables, not raw colors. */
-:root {
-  color-scheme: dark;
+/* Axiom editorial palette — Perplexity-inspired neutral surfaces with signature teal accent. */
+:root,
+html[data-theme="light"] {
+  color-scheme: light;
 
-  --canvas: #101211;
-  --surface-1: #171a18;
-  --surface-2: #1d211e;
-  --surface-3: #242925;
-  --surface-raised: #292f2b;
-  --graph-canvas: #0d0f0e;
+  --canvas: #fcfcf9;
+  --surface-1: #f3f3ee;
+  --surface-2: #eaeae3;
+  --surface-3: #e1e1d8;
+  --surface-raised: #ffffff;
+  --graph-canvas: #f7f7f2;
 
-  --border-subtle: #282e2a;
-  --border-default: #343b36;
-  --border-strong: #48514a;
+  --border-subtle: #e8e8e0;
+  --border-default: #d9d9cf;
+  --border-strong: #bfbfb3;
 
-  --text-primary: #f1f2e9;
-  --text-secondary: #a4ada5;
-  --text-muted: #737d75;
+  --text-primary: #13343b;
+  --text-secondary: #49565a;
+  --text-muted: #5a666a;
 
-  --signal: #c7f36b;
-  --signal-foreground: #17200c;
-  --signal-soft: rgba(199, 243, 107, 0.12);
+  --signal: #20808d;
+  --signal-hover: #196b76;
+  --signal-foreground: #ffffff;
+  --signal-soft: rgba(32, 128, 141, 0.1);
+  --signal-ring: rgba(32, 128, 141, 0.18);
 
-  --status-running: #c7f36b;
-  --status-success: #83d5aa;
-  --status-warning: #e9b96e;
-  --status-error: #ef8585;
-  --status-info: #91b9d7;
-  --status-idle: #818a83;
+  --status-running: #20808d;
+  --status-success: #1b8a5a;
+  --status-warning: #bd7814;
+  --status-error: #c73c3c;
+  --status-info: #2d6da8;
+  --status-idle: #768286;
 
-  --shadow-overlay: 0 16px 48px rgba(0, 0, 0, 0.42);
+  --shadow-card: 0 1px 2px rgba(19, 52, 59, 0.04), 0 1px 3px rgba(19, 52, 59, 0.02);
+  --shadow-composer: 0 2px 14px rgba(19, 52, 59, 0.06), 0 1px 2px rgba(19, 52, 59, 0.04);
+  --shadow-overlay: 0 14px 38px rgba(19, 52, 59, 0.12), 0 2px 8px rgba(19, 52, 59, 0.06);
+  --backdrop-scrim: rgba(19, 52, 59, 0.34);
 
-  --radius-shell: 12px;
-  --radius-panel: 8px;
-  --radius-control: 8px;
+  --graph-dots: rgba(19, 52, 59, 0.14);
+  --minimap-node: #cfd3cc;
+  --minimap-mask: rgba(243, 243, 238, 0.78);
+
+  --radius-shell: 16px;
+  --radius-panel: 12px;
+  --radius-control: 9px;
+  --radius-pill: 999px;
 
   --sidebar-width: 224px;
   --rail-width: 64px;
-  --topbar-height: 48px;
+  --topbar-height: 50px;
 
+  --font-serif: var(--font-newsreader), Georgia, "Times New Roman", serif;
   --font-sans: var(--font-geist-sans), "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-geist-mono), "IBM Plex Mono", ui-monospace, monospace;
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, monospace;
 
-  --duration-fast: 140ms;
-  --duration-panel: 200ms;
+  --duration-fast: 150ms;
+  --duration-panel: 220ms;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+
+  --canvas: #191a1a;
+  --surface-1: #202222;
+  --surface-2: #282b2b;
+  --surface-3: #323636;
+  --surface-raised: #232626;
+  --graph-canvas: #141515;
+
+  --border-subtle: #2b2f2f;
+  --border-default: #373c3c;
+  --border-strong: #4d5353;
+
+  --text-primary: #ecece8;
+  --text-secondary: #b5bdbf;
+  --text-muted: #939b9e;
+
+  --signal: #20b8cd;
+  --signal-hover: #32cae0;
+  --signal-foreground: #091d21;
+  --signal-soft: rgba(32, 184, 205, 0.14);
+  --signal-ring: rgba(32, 184, 205, 0.24);
+
+  --status-running: #20b8cd;
+  --status-success: #42c98c;
+  --status-warning: #e5ab4d;
+  --status-error: #e86c6c;
+  --status-info: #68ace8;
+  --status-idle: #838c8f;
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24);
+  --shadow-composer: 0 6px 24px rgba(0, 0, 0, 0.34), 0 1px 2px rgba(0, 0, 0, 0.22);
+  --shadow-overlay: 0 18px 48px rgba(0, 0, 0, 0.56);
+  --backdrop-scrim: rgba(8, 10, 10, 0.68);
+
+  --graph-dots: rgba(236, 236, 232, 0.12);
+  --minimap-node: #3c4242;
+  --minimap-mask: rgba(20, 21, 21, 0.8);
 }

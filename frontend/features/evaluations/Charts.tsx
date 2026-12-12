@@ -19,11 +19,11 @@ export function RecoveryChart({ bars }: { bars: RecoveryBar[] }) {
 }
 
 export function HistoryChart({ points, label }: { points: HistoryPoint[]; label?: string }) {
-  const width = 640;
-  const height = 150;
-  const padLeft = 36;
-  const padRight = 24;
-  const padY = 20;
+  const width = 960;
+  const height = 185;
+  const padLeft = 42;
+  const padRight = 28;
+  const padY = 24;
   const innerWidth = width - padLeft - padRight;
   const innerHeight = height - padY * 2;
   const coords = points.map((point, index) => {
@@ -46,12 +46,12 @@ export function HistoryChart({ points, label }: { points: HistoryPoint[]; label?
         const y = height - padY - tick * innerHeight;
         return (
           <g key={tick}>
-            <line x1={padLeft} x2={width - padRight} y1={y} y2={y} stroke="#282d2a" strokeWidth="1" />
+            <line x1={padLeft} x2={width - padRight} y1={y} y2={y} stroke="var(--border-subtle)" strokeWidth="1" />
             <text
               x={padLeft - 6}
               y={y + 3}
               textAnchor="end"
-              fill="#737d75"
+              fill="var(--text-muted)"
               fontSize="10"
               fontFamily="var(--font-mono)"
             >
@@ -60,10 +60,10 @@ export function HistoryChart({ points, label }: { points: HistoryPoint[]; label?
           </g>
         );
       })}
-      {coords.length > 1 ? <path d={d} fill="none" stroke="#c7f36b" strokeWidth="1.75" /> : null}
+      {coords.length > 1 ? <path d={d} fill="none" stroke="var(--signal)" strokeWidth="2" /> : null}
       {coords.map((point) => (
         <g key={point.label}>
-          <circle cx={point.x} cy={point.y} r="3.5" fill="#c7f36b">
+          <circle cx={point.x} cy={point.y} r="3.75" fill="var(--signal)">
             <title>{`${point.label}: ${Math.round(point.completion * 100)}% completion`}</title>
           </circle>
           {coords.length === 1 ? (
@@ -71,7 +71,7 @@ export function HistoryChart({ points, label }: { points: HistoryPoint[]; label?
               x={point.x}
               y={point.y - 8}
               textAnchor="middle"
-              fill="#c7f36b"
+              fill="var(--signal)"
               fontSize="10"
               fontFamily="var(--font-mono)"
             >
@@ -82,7 +82,7 @@ export function HistoryChart({ points, label }: { points: HistoryPoint[]; label?
             x={point.x}
             y={height - 3}
             textAnchor="middle"
-            fill="#737d75"
+            fill="var(--text-muted)"
             fontSize="10"
             fontFamily="var(--font-mono)"
           >
@@ -121,12 +121,12 @@ export function EfficiencyChart({ points }: { points: EfficiencyPoint[] }) {
         const y = yOf(tick);
         return (
           <g key={tick}>
-            <line x1={padLeft} x2={width - padRight} y1={y} y2={y} stroke="#282d2a" strokeWidth="1" />
+            <line x1={padLeft} x2={width - padRight} y1={y} y2={y} stroke="var(--border-subtle)" strokeWidth="1" />
             <text
               x={padLeft - 6}
               y={y + 3}
               textAnchor="end"
-              fill="#737d75"
+              fill="var(--text-muted)"
               fontSize="9"
               fontFamily="var(--font-mono)"
             >
@@ -135,15 +135,15 @@ export function EfficiencyChart({ points }: { points: EfficiencyPoint[] }) {
           </g>
         );
       })}
-      <line x1={padLeft} y1={height - padBottom} x2={width - padRight} y2={height - padBottom} stroke="#343b36" />
-      <line x1={padLeft} y1={padTop} x2={padLeft} y2={height - padBottom} stroke="#343b36" />
+      <line x1={padLeft} y1={height - padBottom} x2={width - padRight} y2={height - padBottom} stroke="var(--border-default)" />
+      <line x1={padLeft} y1={padTop} x2={padLeft} y2={height - padBottom} stroke="var(--border-default)" />
       {points.map((point) => {
         const title = point.label ?? point.id;
         const precisionPct = Math.round(point.citationPrecision * 100);
         const coveragePct = Math.round(point.coverage * 100);
         return (
           <g key={point.id}>
-            <circle cx={xOf(point.toolCalls)} cy={yOf(point.citationPrecision)} r="3.75" fill="#c7f36b">
+            <circle cx={xOf(point.toolCalls)} cy={yOf(point.citationPrecision)} r="3.75" fill="var(--signal)">
               <title>{`${title} — ${point.toolCalls} tool calls · Citation precision ${precisionPct}%`}</title>
             </circle>
             <circle
@@ -151,21 +151,21 @@ export function EfficiencyChart({ points }: { points: EfficiencyPoint[] }) {
               cy={yOf(point.coverage)}
               r="3.25"
               fill="none"
-              stroke="#91b9d7"
-              strokeWidth="1.4"
+              stroke="var(--status-info)"
+              strokeWidth="1.5"
             >
               <title>{`${title} — ${point.toolCalls} tool calls · Evidence coverage ${coveragePct}%`}</title>
             </circle>
           </g>
         );
       })}
-      <text x={padLeft} y={height - 6} textAnchor="start" fill="#737d75" fontSize="9" fontFamily="var(--font-mono)">
+      <text x={padLeft} y={height - 6} textAnchor="start" fill="var(--text-muted)" fontSize="9" fontFamily="var(--font-mono)">
         0
       </text>
-      <text x={padLeft + innerWidth / 2} y={height - 6} textAnchor="middle" fill="#737d75" fontSize="10">
+      <text x={padLeft + innerWidth / 2} y={height - 6} textAnchor="middle" fill="var(--text-muted)" fontSize="10">
         Tool calls
       </text>
-      <text x={width - padRight} y={height - 6} textAnchor="end" fill="#737d75" fontSize="9" fontFamily="var(--font-mono)">
+      <text x={width - padRight} y={height - 6} textAnchor="end" fill="var(--text-muted)" fontSize="9" fontFamily="var(--font-mono)">
         {maxCalls}
       </text>
     </svg>

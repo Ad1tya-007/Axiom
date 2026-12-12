@@ -1,7 +1,7 @@
 "use client";
 
 import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerTitle } from "@ui-sdk/react/drawer";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, X } from "lucide-react";
 import { formatTimestamp } from "@/lib/formatters";
 import type { Source } from "@/lib/types";
 
@@ -16,26 +16,56 @@ export function SourceDrawer({
     <Drawer open={source != null} onOpenChange={onOpenChange} side="right">
       <DrawerBackdrop />
       <DrawerContent>
-        <p className="meta-label">Source</p>
-        <DrawerTitle className="section-heading" style={{ marginTop: 8, fontSize: 18, lineHeight: 1.35 }}>
+        <div className="drawer-header-row">
+          <span className="meta-label">Source</span>
+          <DrawerClose className="icon-button" aria-label="Close source drawer">
+            <X aria-hidden="true" />
+          </DrawerClose>
+        </div>
+
+        <DrawerTitle className="source-drawer-title">
           {source?.title ?? "Source"}
         </DrawerTitle>
+
         {source ? (
-          <div style={{ marginTop: 12 }}>
-            <p className="meta">
-              {source.publisher} · {source.domain}
-            </p>
-            <p className="meta" style={{ marginTop: 4 }}>Retrieved {formatTimestamp(source.retrievedAt)}</p>
-            <p className="body-copy" style={{ marginTop: 14 }}>{source.excerpt}</p>
-            <a className="btn" style={{ marginTop: 12 }} href={source.url} target="_blank" rel="noreferrer">
-              Open link
-              <ExternalLink aria-hidden="true" width={14} height={14} />
-            </a>
+          <div className="source-drawer-body">
+            <div className="source-drawer-meta">
+              <span className="source-monogram" aria-hidden="true">
+                {(source.domain || source.publisher || "?").slice(0, 1).toUpperCase()}
+              </span>
+              <div>
+                <p className="source-drawer-domain">
+                  {source.publisher} · {source.domain}
+                </p>
+                <p className="meta" style={{ margin: "2px 0 0" }}>
+                  Retrieved {formatTimestamp(source.retrievedAt)}
+                </p>
+              </div>
+            </div>
+
+            <div className="source-excerpt-card">
+              <p className="meta-label" style={{ marginBottom: 6 }}>
+                Excerpt
+              </p>
+              <p className="body-copy" style={{ margin: 0 }}>
+                {source.excerpt}
+              </p>
+            </div>
+
+            <div className="source-drawer-actions">
+              <a
+                className="btn btn-primary"
+                href={source.url}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Open source
+                <ExternalLink aria-hidden="true" width={14} height={14} />
+              </a>
+              <DrawerClose className="btn">Close</DrawerClose>
+            </div>
           </div>
         ) : null}
-        <DrawerClose className="btn" style={{ marginTop: 16 }}>
-          Close
-        </DrawerClose>
       </DrawerContent>
     </Drawer>
   );

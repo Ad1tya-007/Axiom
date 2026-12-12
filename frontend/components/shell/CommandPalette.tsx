@@ -13,19 +13,25 @@ import {
 } from "@ui-sdk/react/command";
 import {
   Dialog,
+  DialogBackdrop,
   DialogContent,
   DialogShortcut,
   DialogTitle,
   DialogTrigger,
 } from "@ui-sdk/react/dialog";
-import { Search } from "lucide-react";
+import { usePreference } from "@ui-sdk/react/preferences";
+import { Moon, Search, Sun } from "lucide-react";
 import { useState } from "react";
+import { themePreference } from "@/lib/preferences";
 import { useWorkspace } from "@/lib/workspace";
 
 export function CommandPalette() {
   const router = useRouter();
   const { runs } = useWorkspace();
+  const { value: theme } = usePreference(themePreference);
   const [open, setOpen] = useState(false);
+
+  const isDark = theme === "dark";
 
   function go(href: string) {
     setOpen(false);
@@ -39,6 +45,7 @@ export function CommandPalette() {
         <span className="palette-label">Search</span>
         <DialogShortcut />
       </DialogTrigger>
+      <DialogBackdrop />
       <DialogContent>
         <DialogTitle className="sr-only">Command palette</DialogTitle>
         <Command
@@ -50,13 +57,21 @@ export function CommandPalette() {
               evaluations: "/evaluations",
               settings: "/settings",
             };
+            if (action === "toggle-theme") {
+              themePreference.set(isDark ? "light" : "dark");
+              setOpen(false);
+              return;
+            }
             if (routes[action]) go(routes[action]);
-            else if (action.startsWith("run_")) go(`/runs/${action.split(" ")[0]}`);
+            else {
+              const targetId = action.split(" ")[0];
+              if (runs.some((run) => run.id === targetId)) go(`/runs/${targetId}`);
+            }
           }}
         >
-          <div style={{ display: "flex", gap: 8, alignItems: "center", padding: "12px 12px 8px", borderBottom: "1px solid var(--border-subtle)" }}>
-            <Search aria-hidden="true" width={14} height={14} />
-            <CommandInput aria-label="Search commands" placeholder="Go somewhere or find a run" />
+          <div className="command-search-row">
+            <Search aria-hidden="true" width={15} height={15} />
+            <CommandInput aria-label="Search commands" placeholder="Jump to a screen, theme, or research run…" />
           </div>
           <CommandEmpty>No matching commands or runs.</CommandEmpty>
           <CommandList>
@@ -66,22 +81,27 @@ export function CommandPalette() {
               <CommandItem value="runs">Runs</CommandItem>
               <CommandItem value="evaluations">Evaluations</CommandItem>
               <CommandItem value="settings">Settings</CommandItem>
-              <CommandItem value="theme" disabled>
-                Graphite palette — theme is fixed
+              <CommandItem value="toggle-theme">
+                {isDark ? <Sun aria-hidden="true" width={14} height={14} /> : <Moon aria-hidden="true" width={14} height={14} />}
+                <span>{isDark ? "Switch to light mode" : "Switch to dark mode"}</span>
               </CommandItem>
             </CommandGroup>
-            <CommandSeparator />
-            <CommandGroup>
-              <CommandGroupLabel>Runs</CommandGroupLabel>
-              {runs.slice(0, 8).map((run) => (
-                <CommandItem key={run.id} value={`${run.id} ${run.question}`}>
-                  <span style={{ minWidth: 0 }}>
-                    <span style={{ display: "block" }}>{run.question}</span>
-                    <span className="meta">{run.id}</span>
-                  </span>
-                </CommandItem>
-              ))}
-            </CommandGroup>
+            {runs.length > 0 ? (
+              <>
+                <CommandSeparator />
+                <CommandGroup>
+                  <CommandGroupLabel>Recent runs</CommandGroupLabel>
+                  {runs.slice(0, 8).map((run) => (
+                    <CommandItem key={run.id} value={`${run.id} ${run.question}`}>
+                      <span style={{ minWidth: 0 }}>
+                        <span style={{ display: "block" }}>{run.question}</span>
+                        <span className="meta">{run.id}</span>
+                      </span>
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              </>
+            ) : null}
           </CommandList>
         </Command>
       </DialogContent>

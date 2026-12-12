@@ -2,39 +2,48 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Menu } from "lucide-react";
-import { Drawer, DrawerBackdrop, DrawerContent, DrawerTitle, DrawerTrigger } from "@ui-sdk/react/drawer";
+import { Menu, Moon, Sun, X } from "lucide-react";
+import { Drawer, DrawerBackdrop, DrawerClose, DrawerContent, DrawerTitle, DrawerTrigger } from "@ui-sdk/react/drawer";
+import { usePreference } from "@ui-sdk/react/preferences";
 import { useState } from "react";
 import { CommandPalette } from "@/components/shell/CommandPalette";
 import { Mark } from "@/components/shell/Mark";
 import { primaryNav, settingsNav } from "@/components/shell/nav";
+import { themePreference } from "@/lib/preferences";
 import { useWorkspace } from "@/lib/workspace";
 
 export function TopBar() {
   const pathname = usePathname();
   const { getRun, notice, health } = useWorkspace();
+  const { value: theme } = usePreference(themePreference);
   const showDemo = health?.demoMode !== false;
   const [navOpen, setNavOpen] = useState(false);
   const runMatch = pathname.match(/^\/runs\/([^/]+)/);
   const run = runMatch ? getRun(decodeURIComponent(runMatch[1])) : undefined;
   const crumbs = breadcrumb(pathname, run?.id);
+  const isHome = pathname === "/";
+  const isDark = theme === "dark";
 
   return (
-    <header className="topbar">
+    <header className={`topbar${isHome ? " topbar-quiet" : ""}`}>
       <Drawer open={navOpen} onOpenChange={setNavOpen} side="left">
         <DrawerTrigger className="icon-button mobile-only" aria-label="Open navigation">
           <Menu aria-hidden="true" />
         </DrawerTrigger>
         <DrawerBackdrop />
-        <DrawerContent>
+        <DrawerContent className="mobile-nav-drawer">
           <DrawerTitle className="sr-only">Navigation</DrawerTitle>
-          <Link href="/" className="brand" onClick={() => setNavOpen(false)}>
-            <Mark className="brand-mark" />
-            <span>
-              <span className="brand-name">axiom</span>
-              <span className="brand-kicker">Research engine</span>
-            </span>
-          </Link>
+          <div className="drawer-header-row" style={{ marginBottom: 12 }}>
+            <Link href="/" className="brand" onClick={() => setNavOpen(false)}>
+              <Mark className="brand-mark" />
+              <span className="brand-copy">
+                <span className="brand-name">axiom</span>
+              </span>
+            </Link>
+            <DrawerClose className="icon-button" aria-label="Close navigation">
+              <X aria-hidden="true" />
+            </DrawerClose>
+          </div>
           <nav className="nav-list" aria-label="Mobile">
             {[...primaryNav, settingsNav].map((item) => (
               <Link
@@ -45,22 +54,36 @@ export function TopBar() {
                 onClick={() => setNavOpen(false)}
               >
                 <item.icon aria-hidden="true" />
-                {item.label}
+                <span>{item.label}</span>
               </Link>
             ))}
           </nav>
-          {showDemo ? (
-            <p className="demo-chip" style={{ marginTop: 16 }}>
-              <span className="demo-dot" aria-hidden="true" />
-              Demo mode — simulated providers
-            </p>
-          ) : null}
+          <div className="sidebar-foot" style={{ marginTop: "auto", paddingTop: 16 }}>
+            <button
+              type="button"
+              className="nav-link sidebar-action-btn"
+              onClick={() => themePreference.set(isDark ? "light" : "dark")}
+            >
+              {isDark ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}
+              <span>{isDark ? "Light mode" : "Dark mode"}</span>
+            </button>
+            {showDemo ? (
+              <p className="demo-chip" style={{ marginTop: 4 }}>
+                <span className="demo-dot" aria-hidden="true" />
+                <span className="demo-chip-copy">
+                  <span className="demo-chip-title">Demo mode</span>
+                  <span className="demo-chip-sub">Simulated providers</span>
+                </span>
+              </p>
+            ) : null}
+          </div>
         </DrawerContent>
       </Drawer>
+
       <nav className="crumbs" aria-label="Breadcrumb">
         {crumbs.map((crumb, index) => (
           <span key={crumb.href} style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-            {index > 0 ? <span aria-hidden="true">/</span> : null}
+            {index > 0 ? <span className="crumb-sep" aria-hidden="true">/</span> : null}
             {index === crumbs.length - 1 ? (
               <span aria-current="page" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {crumb.label}
@@ -72,15 +95,17 @@ export function TopBar() {
         ))}
         {run ? <span className="crumb-id">{run.id}</span> : null}
       </nav>
+
       <div className="topbar-spacer" />
+
       {showDemo ? (
-        <span className="sample-pill" title="DEMO MODE — simulated providers">
+        <span className="sample-pill" title="Demo mode — simulated providers">
           <span className="demo-dot" aria-hidden="true" />
           Demo
         </span>
       ) : null}
       <CommandPalette />
-      {notice ? <div className="notice-toast">{notice}</div> : null}
+      {notice ? <div className="notice-toast" role="status">{notice}</div> : null}
     </header>
   );
 }

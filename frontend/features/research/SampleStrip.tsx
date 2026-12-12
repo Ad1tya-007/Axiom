@@ -1,48 +1,46 @@
 import Link from "next/link";
+import { ArrowUpRight } from "lucide-react";
 import { formatDuration, formatPercent } from "@/lib/formatters";
 import type { Report, Run } from "@/lib/types";
 
 export function SampleStrip({ runs, reports }: { runs: Run[]; reports: Report[] }) {
-  const durations = runs.map((run) => run.durationMs ?? run.liveElapsedMs ?? null).filter((value): value is number => value != null);
+  const durations = runs
+    .map((run) => run.durationMs ?? run.liveElapsedMs ?? null)
+    .filter((value): value is number => value != null);
   const sorted = [...durations].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
-  const median = sorted.length === 0 ? 0 : sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  const median =
+    sorted.length === 0 ? 0 : sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
   const cited = reports.reduce((sum, report) => sum + report.citationCoverage.cited, 0);
   const claims = reports.reduce((sum, report) => sum + report.citationCoverage.claims, 0);
 
   return (
-    <aside className="panel panel-pad" aria-label="Recent summary">
-      <div className="metric-list">
-        <div className="metric-row">
-          <div>
-            <div className="section-heading" style={{ fontSize: 13 }}>Runs this week</div>
-            <p className="metric-hint" style={{ textAlign: "left" }}>Returned by the API</p>
-          </div>
-          <div className="metric-value">{runs.length}</div>
-        </div>
-        <div className="metric-row">
-          <div>
-            <div className="section-heading" style={{ fontSize: 13 }}>Median duration</div>
-            <p className="metric-hint" style={{ textAlign: "left" }}>Across the runs in view</p>
-          </div>
-          <div className="metric-value">{formatDuration(median)}</div>
-        </div>
-        <div className="metric-row">
-          <div>
-            <div className="section-heading" style={{ fontSize: 13 }}>Citation coverage</div>
-            <p className="metric-hint" style={{ textAlign: "left" }}>
-              {cited} / {claims} claims
-            </p>
-          </div>
-          <div className="metric-value">{formatPercent(cited, claims)}</div>
-        </div>
+    <aside className="summary-strip" aria-label="Recent summary">
+      <div className="summary-stat panel">
+        <span className="meta-label">Runs in view</span>
+        <strong className="summary-value">{runs.length}</strong>
+        <span className="summary-hint">Returned by the API</span>
       </div>
-      <div style={{ marginTop: 8, paddingTop: 12, borderTop: "1px solid var(--border-subtle)" }}>
-        <p className="meta-label">Evaluations</p>
-        <Link href="/evaluations" className="meta" style={{ display: "inline-block", marginTop: 6, color: "var(--text-secondary)" }}>
-          Open evaluations
-        </Link>
+      <div className="summary-stat panel">
+        <span className="meta-label">Median duration</span>
+        <strong className="summary-value">{formatDuration(median)}</strong>
+        <span className="summary-hint">Across recent runs</span>
       </div>
+      <div className="summary-stat panel">
+        <span className="meta-label">Citation coverage</span>
+        <strong className="summary-value">{formatPercent(cited, claims)}</strong>
+        <span className="summary-hint">
+          {cited} / {claims} claims
+        </span>
+      </div>
+      <Link href="/evaluations" className="summary-stat summary-stat-link panel">
+        <span className="meta-label">Evaluations</span>
+        <span className="summary-link-row">
+          <span>Benchmark suite</span>
+          <ArrowUpRight aria-hidden="true" width={15} height={15} />
+        </span>
+        <span className="summary-hint">Precision & fault recovery</span>
+      </Link>
     </aside>
   );
 }
