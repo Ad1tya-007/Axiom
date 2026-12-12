@@ -6,6 +6,7 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
@@ -43,6 +44,21 @@ _PROVIDER_ERRORS = (
     ConnectionError,
 )
 _CITE = re.compile(r"\{\{([^{}]+)\}\}")
+_WRAPPER_ASSIGN = re.compile(
+    r"^(?:source[_\s-]*id|source|src|ref|citation|cite|id)\s*[:=]\s*(.+)$",
+    re.IGNORECASE,
+)
+_WRAPPER_SPACE = re.compile(
+    r"^(?:source[_\s-]*id|source|src|ref|citation|cite)\s+(.+)$",
+    re.IGNORECASE,
+)
+_PREFIX_CANDIDATE = re.compile(r"^[0-9a-zA-Z_-]+$")
+_INDEX_ALIAS = re.compile(
+    r"^(?:((?:s|src|source|ref|citation|cite)[_\s#-]*|#))?(\d+)$",
+    re.IGNORECASE,
+)
+_CITATION_ARRAY_KEYS = ("citations", "sourceIds", "source_ids", "sourceId", "source_id")
+_CITATION_REF_KEYS = ("sourceId", "source_id", "id", "url")
 _META_KEYS = {
     "title",
     "summary",
@@ -488,26 +504,31 @@ def _messages(
         url = _attr(source, "url")
         parts = [p for p in (title, domain, url) if p]
         desc = " — ".join(parts) if parts else sid
-        source_lines.append(f"- {sid}: {desc}")
+        source_lines.append(f"- {_cite(sid)}: {desc}")
     passages: list[str] = []
     for item in evidence:
         status = _attr(item, "support_status")
         if status == "unsupported":
             continue
         source_id = _attr(item, "source_id")
-        if citable_ids and source_id not in citable_ids:
+        if sources is not None and source_id not in citable_ids:
             continue
         passage = _attr(item, "passage")
         claim = _attr(item, "claim")
         tag = f" [{status}]" if status == "snippet_only" else ""
         prefix = f"Claim: {claim} | " if claim else ""
-        passages.append(f"- {prefix}{passage} (source {source_id}){tag}")
+        passages.append(f"- {prefix}{passage} {_cite(source_id)}{tag}")
     outline = "\n".join(f"{index}. {item['id']} — {item['label']}" for index, item in enumerate(_OUTLINE, 1))
     sections = []
     if question.strip():
         sections.extend(["Research question:", question.strip()])
     if source_lines:
-        sections.extend(["Stored sources (cite using {{sourceId}}):", "\n".join(source_lines)])
+        sections.extend(
+            [
+                "Stored sources (copy the exact {{...}} citation token verbatim; do not invent IDs or use placeholders):",
+                "\n".join(source_lines),
+            ]
+        )
     sections.extend(
         [
             "Accepted evidence:",
@@ -521,7 +542,14 @@ def _messages(
     if simulated:
         sections.append("Demo mode is enabled: state in limitations that this run was simulated.")
     if error:
-        sections.extend(["Validation errors:", error])
+        repair_lines = [error]
+        if citable_sources:
+            allowed = ", ".join(_cite(_attr(source, "id")) for source in citable_sources)
+            repair_lines.append(
+                f"Fix the report using ONLY these exact allowed citation tokens: {allowed}. "
+                "Do not write placeholder words, invented IDs, URLs, or titles inside {{...}}."
+            )
+        sections.extend(["Validation errors:", "\n".join(repair_lines)])
     return [
         {"role": "system", "content": system_prompt()},
         {"role": "user", "content": "\n".join(sections)},
@@ -548,14 +576,21 @@ def _as_draft(
     blocks = _all_blocks(payload, supplied_markdown=supplied, title=title)
     if not _has_prose(blocks):
         raise ReportValidationError("report is missing the body")
+    resolver = _CitationResolver(sources or [], evidence or [])
+    title = resolver.canonicalize_text(title)
+    summary = resolver.canonicalize_text(summary)
+    limitations = [resolver.canonicalize_text(line) for line in limitations]
+    blocks = resolver.canonicalize_blocks(blocks)
     if require_model_citation:
-        model_tokens = set(_CITE.findall(_plain(blocks)))
+        model_tokens = set(_all_block_tokens(blocks))
         if summary:
             model_tokens.update(_CITE.findall(summary))
+        if title:
+            model_tokens.update(_CITE.findall(title))
         if not model_tokens:
             raise ReportValidationError(
-                "report must cite at least one stored source using {{sourceId}} "
-                "and cover all 6 outline sections"
+                "report must cite at least one stored source using its exact double-braced "
+                "citation token from Stored sources and cover all 6 outline sections"
             )
     if not title:
         title = question.strip()[:120] or "Research findings"
@@ -807,6 +842,12 @@ def _all_blocks(
             extra.extend(_blocks_from_value(value, ""))
     for key, value in payload.items():
         if key in _META_KEYS:
+            continue
+        if key == "citations" and isinstance(value, list):
+            rendered_citations = _top_level_citation_items(value)
+            if rendered_citations:
+                extra.append({"type": "heading", "id": "sources", "text": _OUTLINE_LABELS["sources"]})
+                extra.append({"type": "list", "items": rendered_citations})
             continue
         mapped = _canonical_section_id(str(key), "")
         label = _OUTLINE_LABELS[mapped] if mapped else ""
@@ -1073,13 +1114,16 @@ def _section_dict_to_blocks(
                 if isinstance(entry, str) and entry.strip():
                     rendered.append(entry.strip())
                 elif isinstance(entry, dict):
-                    nested = _prose_from_section(entry)
+                    nested = _list_item_text(entry)
                     if nested:
                         rendered.append(nested)
             if rendered:
                 inner.append({"type": "list", "items": rendered})
 
     inner = _dedupe_blocks(inner)
+    marks = _citation_marks(item)
+    if marks and inner:
+        _attach_marks_to_blocks(inner, marks)
     blocks: list[dict[str, object]] = []
     if (label or mapped) and inner:
         blocks.append(
@@ -1206,13 +1250,16 @@ def _blocks(value: object) -> list[dict[str, object]]:
                     if isinstance(entry, str) and entry.strip():
                         rendered.append(entry.strip())
                     elif isinstance(entry, dict):
-                        nested = _prose_from_section(entry)
+                        nested = _list_item_text(entry)
                         if nested:
                             rendered.append(nested)
                 if rendered:
                     block["items"] = rendered
         elif prose:
             block["text"] = prose
+        marks = _citation_marks(item)
+        if marks:
+            _attach_marks_to_block(block, marks)
         identifier = item.get("id")
         if isinstance(identifier, str) and identifier.strip():
             block["id"] = identifier.strip()
@@ -1247,7 +1294,11 @@ def _safe_report_error(exc: BaseException) -> str:
     else:
         text = type(exc).__name__
     text = _SECRET.sub("[redacted]", text)
-    if "input_value" in text or text.startswith("{") or len(text) > 240:
+    if "input_value" in text or text.startswith("{"):
+        return "report did not match the required shape"
+    if len(text) > 240:
+        if isinstance(exc, ReportValidationError):
+            return text[:237].rstrip() + "..."
         return "report did not match the required shape"
     return text or "report did not match the required shape"
 
@@ -1342,3 +1393,345 @@ def _issues(output: object) -> list[str]:
     if isinstance(output, dict) and isinstance(output.get("unresolved"), list):
         return [str(item) for item in output["unresolved"]]
     return []
+
+
+def _all_block_tokens(blocks: list[dict[str, object]]) -> list[str]:
+    texts: list[str] = []
+    for block in blocks:
+        for key in ("text", "title", "body", "caption"):
+            value = block.get(key)
+            if isinstance(value, str):
+                texts.append(value)
+        for key in ("items", "columns"):
+            values = block.get(key)
+            if isinstance(values, list):
+                texts.extend(str(entry) for entry in values)
+        rows = block.get("rows")
+        if isinstance(rows, list):
+            for row in rows:
+                if isinstance(row, list):
+                    texts.extend(str(cell) for cell in row)
+    found: list[str] = []
+    for text in texts:
+        found.extend(_CITE.findall(text))
+    return found
+
+
+def _citation_marks(item: dict[str, object]) -> list[str]:
+    refs: list[str] = []
+    for key in _CITATION_ARRAY_KEYS:
+        raw = item.get(key)
+        if raw is None:
+            continue
+        entries = raw if isinstance(raw, list) else [raw]
+        for entry in entries:
+            ref = _extract_citation_ref(entry)
+            if ref:
+                mark = ref if _CITE.fullmatch(ref) else _cite(ref)
+                if mark not in refs:
+                    refs.append(mark)
+    return refs
+
+
+def _extract_citation_ref(entry: object) -> str:
+    if isinstance(entry, str):
+        return entry.strip()
+    if isinstance(entry, int) and not isinstance(entry, bool):
+        return str(entry)
+    if isinstance(entry, dict):
+        for key in _CITATION_REF_KEYS:
+            value = entry.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+            if isinstance(value, int) and not isinstance(value, bool):
+                return str(value)
+    return ""
+
+
+def _append_marks(text: str, marks: list[str]) -> str:
+    missing = [mark for mark in marks if mark not in text]
+    if not missing:
+        return text
+    suffix = " ".join(missing)
+    return f"{text} {suffix}" if text else suffix
+
+
+def _attach_marks_to_block(block: dict[str, object], marks: list[str]) -> None:
+    kind = block.get("type")
+    if kind == "paragraph" and isinstance(block.get("text"), str) and block["text"].strip():
+        block["text"] = _append_marks(str(block["text"]), marks)
+    elif kind == "callout" and isinstance(block.get("body"), str) and block["body"].strip():
+        block["body"] = _append_marks(str(block["body"]), marks)
+    elif kind == "list" and isinstance(block.get("items"), list) and block["items"]:
+        existing = "\n".join(str(entry) for entry in block["items"])
+        missing = [mark for mark in marks if mark not in existing]
+        if missing:
+            items = [str(entry) for entry in block["items"]]
+            items[-1] = _append_marks(items[-1], missing)
+            block["items"] = items
+
+
+def _attach_marks_to_blocks(blocks: list[dict[str, object]], marks: list[str]) -> None:
+    existing = _plain(blocks)
+    missing = [mark for mark in marks if mark not in existing]
+    if not missing:
+        return
+    for block in reversed(blocks):
+        if block.get("type") in {"paragraph", "callout", "list"}:
+            _attach_marks_to_block(block, missing)
+            return
+
+
+def _list_item_text(entry: dict[str, object]) -> str:
+    prose = _prose_from_section(entry)
+    if not prose:
+        for key in ("title", "label", "name"):
+            value = entry.get(key)
+            if isinstance(value, str) and value.strip():
+                prose = value.strip()
+                break
+    marks = _citation_marks(entry)
+    if prose and marks:
+        return _append_marks(prose, marks)
+    if marks:
+        return " ".join(marks)
+    return prose
+
+
+def _top_level_citation_items(entries: list[object]) -> list[str]:
+    rendered: list[str] = []
+    for entry in entries:
+        if isinstance(entry, str):
+            cleaned = entry.strip()
+            if not cleaned:
+                continue
+            rendered.append(cleaned if _is_prose(cleaned) else _cite(cleaned))
+        elif isinstance(entry, dict):
+            text = _list_item_text(entry)
+            if text:
+                rendered.append(text)
+    return rendered
+
+
+def _register_unique(table: dict[str, str | None], key: str, source_id: str) -> None:
+    if not key:
+        return
+    if key not in table:
+        table[key] = source_id
+    elif table[key] != source_id:
+        table[key] = None
+
+
+def _normalize_url(value: str) -> str:
+    text = value.strip()
+    if "://" not in text:
+        return ""
+    parsed = urlsplit(text)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        return ""
+    path = parsed.path.rstrip("/")
+    query = f"?{parsed.query}" if parsed.query else ""
+    return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}{path}{query}"
+
+
+def _normalize_title(value: str) -> str:
+    return " ".join(value.split()).casefold()
+
+
+def _strip_outer_delimiters(text: str) -> str:
+    cleaned = text.strip()
+    while len(cleaned) >= 2 and (
+        (cleaned[0] == cleaned[-1] and cleaned[0] in {'"', "'", "`"})
+        or (cleaned[0] == "<" and cleaned[-1] == ">")
+    ):
+        cleaned = cleaned[1:-1].strip()
+    return cleaned
+
+
+class _CitationResolver:
+    """Deterministically resolve unambiguous citation aliases to exact stored source IDs."""
+
+    def __init__(self, sources: list[object], evidence: list[object]) -> None:
+        self._known_exact: set[str] = set()
+        self._known_lower: dict[str, str | None] = {}
+        self._evidence_to_source: dict[str, str | None] = {}
+        self._url_to_source: dict[str, str | None] = {}
+        self._title_to_source: dict[str, str | None] = {}
+        self._all_source_ids: list[str] = []
+
+        for source in sources:
+            sid = _attr(source, "id").strip()
+            if not sid:
+                continue
+            if sid not in self._known_exact:
+                self._known_exact.add(sid)
+                self._all_source_ids.append(sid)
+            _register_unique(self._known_lower, sid.lower(), sid)
+            compact = sid.replace("-", "").lower()
+            if len(compact) == 32 and compact != sid.lower() and all(c in "0123456789abcdef" for c in compact):
+                _register_unique(self._known_lower, compact, sid)
+            for field in ("url", "canonical_url"):
+                norm_url = _normalize_url(_attr(source, field))
+                if norm_url:
+                    _register_unique(self._url_to_source, norm_url, sid)
+            norm_title = _normalize_title(_attr(source, "title"))
+            if len(norm_title) >= 3:
+                _register_unique(self._title_to_source, norm_title, sid)
+
+        for item in evidence:
+            ev_id = _attr(item, "id").strip()
+            sid = _attr(item, "source_id").strip()
+            if ev_id and sid in self._known_exact and ev_id.lower() not in self._known_lower:
+                _register_unique(self._evidence_to_source, ev_id.lower(), sid)
+
+        citable = _citable_sources(sources, evidence)
+        self._indexed_citable: list[str] = [
+            _attr(source, "id").strip() for source in citable if _attr(source, "id").strip()
+        ]
+        self._non_brace_patterns = self._compile_non_brace_patterns()
+
+    def _compile_non_brace_patterns(self) -> tuple[re.Pattern[str], ...]:
+        candidates = sorted(
+            (sid for sid in self._all_source_ids if len(sid) >= 4),
+            key=len,
+            reverse=True,
+        )
+        if not candidates:
+            return ()
+        id_alt = "|".join(re.escape(sid) for sid in candidates)
+        return (
+            re.compile(rf"(?<!\{{)\{{\s*({id_alt})\s*\}}(?!\}})", re.IGNORECASE),
+            re.compile(
+                rf"\[\s*(?:(?:source[_\s-]*id|source|src|ref|id)\s*[:=]?\s*)?({id_alt})\s*\](?!\()",
+                re.IGNORECASE,
+            ),
+            re.compile(
+                rf"\(\s*(?:source[_\s-]*id|source|src|cite|ref)\s*[:=]?\s*({id_alt})\s*\)",
+                re.IGNORECASE,
+            ),
+        )
+
+    def canonicalize_text(self, text: str) -> str:
+        if not text or not self._all_source_ids:
+            return text
+        parts = re.split(r"(\{\{[^{}]+\}\})", text)
+        for index, part in enumerate(parts):
+            if not part:
+                continue
+            if index % 2 == 1:
+                match = _CITE.fullmatch(part)
+                if match is not None:
+                    resolved = self._resolve_token(match.group(1))
+                    if resolved is not None:
+                        parts[index] = " ".join(_cite(sid) for sid in resolved)
+            else:
+                updated = part
+                for pattern in self._non_brace_patterns:
+                    updated = pattern.sub(self._replace_exact_match, updated)
+                parts[index] = updated
+        return "".join(parts)
+
+    def canonicalize_blocks(self, blocks: list[dict[str, object]]) -> list[dict[str, object]]:
+        canonical: list[dict[str, object]] = []
+        for block in blocks:
+            copied = dict(block)
+            for key in ("text", "title", "body", "caption"):
+                value = copied.get(key)
+                if isinstance(value, str):
+                    copied[key] = self.canonicalize_text(value)
+            for key in ("items", "columns"):
+                values = copied.get(key)
+                if isinstance(values, list):
+                    copied[key] = [
+                        self.canonicalize_text(entry) if isinstance(entry, str) else entry
+                        for entry in values
+                    ]
+            rows = copied.get("rows")
+            if isinstance(rows, list):
+                copied["rows"] = [
+                    [
+                        self.canonicalize_text(cell) if isinstance(cell, str) else cell
+                        for cell in row
+                    ]
+                    if isinstance(row, list)
+                    else row
+                    for row in rows
+                ]
+            canonical.append(copied)
+        return canonical
+
+    def _replace_exact_match(self, match: re.Match[str]) -> str:
+        matched = match.group(1)
+        resolved = self._known_lower.get(matched.lower())
+        if resolved is None:
+            return match.group(0)
+        return _cite(resolved)
+
+    def _resolve_token(self, raw: str) -> list[str] | None:
+        single = self._resolve_single(raw)
+        if single is not None:
+            return [single]
+        if "," in raw or ";" in raw:
+            parts = [part.strip() for part in re.split(r"[,;]", raw)]
+            if len(parts) >= 2 and all(parts):
+                resolved: list[str] = []
+                for part in parts:
+                    sid = self._resolve_single(part)
+                    if sid is None:
+                        return None
+                    if sid not in resolved:
+                        resolved.append(sid)
+                return resolved
+        return None
+
+    def _resolve_single(self, raw: str, *, _depth: int = 0) -> str | None:
+        candidate = _strip_outer_delimiters(raw)
+        if not candidate:
+            return None
+        if candidate in self._known_exact:
+            return candidate
+        lower = candidate.lower()
+        exact_ci = self._known_lower.get(lower)
+        if exact_ci is not None:
+            return exact_ci
+        if _depth < 2:
+            if candidate.startswith("[") and candidate.endswith("]"):
+                inner = self._resolve_single(candidate[1:-1], _depth=_depth + 1)
+                if inner is not None:
+                    return inner
+            assign_match = _WRAPPER_ASSIGN.match(candidate)
+            if assign_match is not None:
+                inner = self._resolve_single(assign_match.group(1), _depth=_depth + 1)
+                if inner is not None:
+                    return inner
+            space_match = _WRAPPER_SPACE.match(candidate)
+            if space_match is not None and not space_match.group(1).strip().isdigit():
+                inner = self._resolve_single(space_match.group(1), _depth=_depth + 1)
+                if inner is not None:
+                    return inner
+        ev_match = self._evidence_to_source.get(lower)
+        if ev_match is not None:
+            return ev_match
+        norm_url = _normalize_url(candidate)
+        if norm_url:
+            url_match = self._url_to_source.get(norm_url)
+            if url_match is not None:
+                return url_match
+        norm_title = _normalize_title(candidate)
+        if len(norm_title) >= 3:
+            title_match = self._title_to_source.get(norm_title)
+            if title_match is not None:
+                return title_match
+        if len(candidate) >= 6 and _PREFIX_CANDIDATE.fullmatch(candidate):
+            matches = [sid for sid in self._all_source_ids if sid.lower().startswith(lower)]
+            if len(matches) == 1:
+                return matches[0]
+        index_match = _INDEX_ALIAS.match(candidate)
+        if index_match is not None and self._indexed_citable:
+            prefix = (index_match.group(1) or "").lower()
+            index = int(index_match.group(2))
+            namespace_pattern = re.compile(rf"^{re.escape(prefix)}\d+$", re.IGNORECASE)
+            if not any(namespace_pattern.fullmatch(sid) for sid in self._all_source_ids):
+                if 1 <= index <= len(self._indexed_citable):
+                    return self._indexed_citable[index - 1]
+        return None
