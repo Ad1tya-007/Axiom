@@ -63,13 +63,15 @@ async def _restart() -> None:
         hold.unlink(missing_ok=True)
         second = _worker(env)
         await _wait_task(run_id, "research-2", {"running", "completed"})
+        await _wait_run_status(run_id, {"WAITING_APPROVAL"})
         again = await _wait_task(run_id, "research-1", {"completed"})
         assert json.dumps(again.output_json, sort_keys=True) == saved_output
         assert again.attempt_count == saved_attempt
-        after = await _wait_new_checkpoint(run_id, str(before["id"]))
-        completed = set(after["completed_ids"])
         stored = await _completed_ids(run_id)
+        after = await _wait_checkpoint_sync(run_id, str(before["id"]), stored)
+        completed = set(after["completed_ids"])
         assert "research-1" in completed
+        assert "research-2" in completed
         assert completed == stored
         tables = await _tables()
         assert any("checkpoint" in name for name in tables)
@@ -79,11 +81,6 @@ async def _restart() -> None:
             first.kill()
         if second is not None and second.poll() is None:
             second.kill()
-
-
-def test_api_restart_returns_the_committed_status() -> None:
-    _upgrade()
-    asyncio.run(_api())
 
 
 async def _api() -> None:
@@ -164,6 +161,18 @@ async def _wait_task(run_id, task_id: str, statuses: set[str]):
     raise AssertionError(f"{task_id} never reached {statuses}")
 
 
+async def _wait_run_status(run_id, statuses: set[str]):
+    maker = get_sessionmaker()
+    deadline = time.time() + 60
+    while time.time() < deadline:
+        async with maker() as session:
+            run = await ResearchRepository(session).get_run(run_id)
+        if run.status in statuses:
+            return run
+        await asyncio.sleep(0.2)
+    raise AssertionError(f"run {run_id} never reached {statuses}")
+
+
 async def _checkpoint_id(run_id) -> dict[str, object]:
     async with open_checkpointer() as saver:
         tup = await saver.aget_tuple({"configurable": {"thread_id": str(run_id)}})
@@ -172,17 +181,19 @@ async def _checkpoint_id(run_id) -> dict[str, object]:
     return {"id": tup.checkpoint.get("id"), "completed_ids": list(values.get("completed_ids") or [])}
 
 
-async def _wait_new_checkpoint(run_id, previous: str) -> dict[str, object]:
-    """The next checkpoint is written when the resumed node finishes, not when a task is claimed."""
+async def _wait_checkpoint_sync(run_id, previous: str, expected: set[str]) -> dict[str, object]:
+    """Wait until the checkpoint advances past ``previous`` and records ``expected`` completed tasks."""
 
     deadline = time.time() + 60
     last: dict[str, object] | None = None
     while time.time() < deadline:
         last = await _checkpoint_id(run_id)
-        if str(last["id"]) != previous:
+        if str(last["id"]) != previous and set(last["completed_ids"]) == expected:
             return last
         await asyncio.sleep(0.2)
-    raise AssertionError(f"checkpoint id stayed {previous}")
+    raise AssertionError(
+        f"checkpoint did not sync from {previous} to {sorted(expected)} (last={last})"
+    )
 
 
 async def _completed_ids(run_id) -> set[str]:

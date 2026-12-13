@@ -2,6 +2,8 @@
 
 Durable research engine. Research that survives failure.
 
+Live deployment: [https://use-axiom.vercel.app/](https://use-axiom.vercel.app/)
+
 Axiom plans a question, gathers evidence, checks citations, and writes a report. A person approves the evidence before synthesis. The run is stored in Postgres, so a worker can restart without throwing away completed tasks.
 
 ## Architecture
@@ -109,7 +111,7 @@ AXIOM_LIVE_SMOKE=1 AXIOM_DEMO_MODE=false pytest tests/integration/test_live_smok
 
 The test skips when `AXIOM_LIVE_SMOKE` is unset. Do not put the keys in the command line of a committed file, and do not commit them.
 
-The frontend is a Next.js app and is already deployed on Vercel. Set `NEXT_PUBLIC_API_BASE` there to the public API origin.
+The frontend is a Next.js app deployed on Vercel at [https://use-axiom.vercel.app/](https://use-axiom.vercel.app/). Set `NEXT_PUBLIC_API_BASE` there to the public API origin.
 
 Run the API, the worker, and Postgres on a host that can keep all three up. `docker compose up -d` builds the API and worker images and starts Postgres. The host path in [docs/demo-script.md](docs/demo-script.md) is `make db`, `alembic upgrade head`, `make api`, and `make worker`. Copy the variables from `.env.example` onto that host: `DATABASE_URL`, `AXIOM_DEMO_MODE`, the provider names, both API keys, and `LLM_MODEL`. Leave `OTEL_EXPORTER_OTLP_ENDPOINT` empty unless a collector is configured.
 

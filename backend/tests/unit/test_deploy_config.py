@@ -100,15 +100,15 @@ def test_parse_cors_origins_defaults_and_cleaning() -> None:
     assert parse_cors_origins("") == DEFAULT_CORS_ORIGINS
     assert parse_cors_origins("  , , ") == DEFAULT_CORS_ORIGINS
     assert parse_cors_origins(
-        " https://axiom-three-drab.vercel.app/ , http://localhost:3000/ , https://axiom-three-drab.vercel.app "
-    ) == ("https://axiom-three-drab.vercel.app", "http://localhost:3000")
+        " https://use-axiom.vercel.app/ , http://localhost:3000/ , https://use-axiom.vercel.app "
+    ) == ("https://use-axiom.vercel.app", "http://localhost:3000")
 
 
 def test_install_cors_honors_configured_origins_and_regex() -> None:
     settings = load_settings(
         {
-            "CORS_ORIGINS": "https://axiom-three-drab.vercel.app/, http://localhost:3000",
-            "CORS_ORIGIN_REGEX": r"https://axiom-[a-z0-9-]+\.vercel\.app",
+            "CORS_ORIGINS": "https://use-axiom.vercel.app/, http://localhost:3000",
+            "CORS_ORIGIN_REGEX": r"https://use-axiom-[a-z0-9-]+\.vercel\.app",
         }
     )
     test_app = FastAPI()
@@ -120,11 +120,11 @@ def test_install_cors_honors_configured_origins_and_regex() -> None:
 
     client = TestClient(test_app)
 
-    prod = client.get("/ping", headers={"Origin": "https://axiom-three-drab.vercel.app"})
-    assert prod.headers.get("access-control-allow-origin") == "https://axiom-three-drab.vercel.app"
+    prod = client.get("/ping", headers={"Origin": "https://use-axiom.vercel.app"})
+    assert prod.headers.get("access-control-allow-origin") == "https://use-axiom.vercel.app"
 
-    preview = client.get("/ping", headers={"Origin": "https://axiom-pr-46.vercel.app"})
-    assert preview.headers.get("access-control-allow-origin") == "https://axiom-pr-46.vercel.app"
+    preview = client.get("/ping", headers={"Origin": "https://use-axiom-pr-46.vercel.app"})
+    assert preview.headers.get("access-control-allow-origin") == "https://use-axiom-pr-46.vercel.app"
 
     blocked = client.get("/ping", headers={"Origin": "https://evil.example.com"})
     assert "access-control-allow-origin" not in blocked.headers
