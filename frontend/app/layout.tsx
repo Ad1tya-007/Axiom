@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Suspense } from "react";
+import { Suspense, type ReactNode } from "react";
 import { Geist, Geist_Mono, Newsreader } from "next/font/google";
 import { AppPreferences } from "@/components/shell/AppPreferences";
 import { AppShell } from "@/components/shell/AppShell";
@@ -24,11 +24,12 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://use-axiom.vercel.app"),
   title: "Axiom",
   description: "Durable research engine. Research that survives failure.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (
     <html
       lang="en"
