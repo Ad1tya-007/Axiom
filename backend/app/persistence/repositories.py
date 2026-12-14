@@ -533,6 +533,7 @@ class ResearchRepository:
         rows = await self.session.scalars(
             select(Source)
             .where(Source.run_id == run_id, Source.id.in_(parsed))
+            .order_by(Source.retrieved_at.asc(), Source.id.asc())
             .execution_options(populate_existing=True)
         )
         return list(rows.all())
@@ -554,6 +555,7 @@ class ResearchRepository:
         rows = await self.session.scalars(
             select(Evidence)
             .where(Evidence.run_id == run_id, Evidence.id.in_(parsed))
+            .order_by(Evidence.created_at.asc(), Evidence.id.asc())
             .execution_options(populate_existing=True)
         )
         return list(rows.all())
@@ -565,7 +567,7 @@ class ResearchRepository:
         return await self.session.scalar(
             select(Approval)
             .where(Approval.run_id == run_id, Approval.status == "approved")
-            .order_by(Approval.resolved_at.desc(), Approval.created_at.desc())
+            .order_by(Approval.resolved_at.desc(), Approval.created_at.desc(), Approval.id.desc())
             .limit(1)
             .execution_options(populate_existing=True)
         )

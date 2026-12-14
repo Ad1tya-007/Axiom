@@ -13,6 +13,7 @@ import uuid
 from pathlib import Path
 
 import httpx
+import pytest
 from sqlalchemy import select
 
 from app.agents.critic import critique
@@ -20,7 +21,7 @@ from app.orchestration.coordinator import plan_claimed, run_research
 from app.orchestration.recovery import recover_run
 from app.persistence import session as session_module
 from app.persistence.models import ExecutionEvent
-from app.persistence.repositories import ResearchRepository
+from app.persistence.repositories import ResearchRepository, TransitionConflict
 from app.persistence.session import get_sessionmaker
 from app.presenters.frontend import present_graph
 from app.worker import _recover
@@ -122,6 +123,8 @@ async def _reconnect_scenario_body() -> None:
             assert before_detail["hasReport"] is False
             assert before_detail["approval"]["status"] == "pending"
             assert before_detail["approval"]["note"] == ""
+            assert isinstance(before_detail["approval"].get("snapshotHash"), str)
+            assert len(before_detail["approval"]["snapshotHash"]) == 64
             assert before_detail["approval"]["collected"] == before_detail["collected"]
             assert len(before_detail["collected"]["findings"]) == 3
             assert len(before_detail["collected"]["sources"]) >= 3
@@ -151,6 +154,10 @@ async def _reconnect_scenario_body() -> None:
         assert db_before["status"] == "WAITING_APPROVAL"
         assert len(db_before["approvals"]) == 1
         assert db_before["approvals"][0]["status"] == "pending"
+        assert (
+            db_before["approvals"][0]["evidence_snapshot_hash"]
+            == before_detail["approval"]["snapshotHash"]
+        )
 
         # Kill worker #1, run recovery explicitly (both global and scoped), then start worker #2
         # and let it complete startup recovery + multiple polling ticks.
@@ -217,17 +224,21 @@ async def _reconnect_scenario_body() -> None:
                 range(midpoint + 1, last_seq + 1)
             )
 
-            # Finally, confirm the pending decision is still actionable and the restarted
-            # worker picks up synthesis and completes the run cleanly.
+            # Finally, confirm the pending decision is still actionable with the
+            # re-hydrated snapshot hash and the restarted worker completes synthesis cleanly.
             approved = await tab2.post(
                 f"/api/runs/{run_id}/approve",
-                json={"note": "Approved after reconnect and worker restart."},
+                json={
+                    "note": "Approved after reconnect and worker restart.",
+                    "snapshotHash": after_detail["approval"]["snapshotHash"],
+                },
             )
             assert approved.status_code == 200
             approved_body = approved.json()
             assert approved_body["backendStatus"] == "SYNTHESIZING"
             assert approved_body["approval"]["status"] == "approved"
             assert approved_body["approval"]["note"] == "Approved after reconnect and worker restart."
+            assert approved_body["approval"]["snapshotHash"] == before_detail["approval"]["snapshotHash"]
 
             await _wait_run_status(tab2, run_id, "COMPLETED")
             completed_detail = (await tab2.get(f"/api/runs/{run_id}")).json()
@@ -279,7 +290,6 @@ async def _run_deterministic_ordering() -> None:
             )
             await run_research(session, run_id)
             await critique(session, run_id)
-            assert await repo.submit_for_approval(run_id) is not None
 
             before_sources = [s.id for s in await repo.list_sources(run_id)]
             before_evidence = [e.id for e in await repo.list_evidence(run_id)]
@@ -292,22 +302,52 @@ async def _run_deterministic_ordering() -> None:
             if session.in_transaction():
                 await session.commit()
 
-            # Force MVCC tuple movement by updating evidence rows in reverse order.
+            # Force MVCC tuple movement while RUNNING (before the approval gate fences mutations).
             for ev_id in reversed(before_evidence):
                 await repo.set_evidence_support(ev_id, "supported")
 
             after_sources = [s.id for s in await repo.list_sources(run_id)]
             after_evidence = [e.id for e in await repo.list_evidence(run_id)]
+            pinned_sources = [s.id for s in await repo.list_sources_by_ids(run_id, list(reversed(before_sources)))]
+            pinned_evidence = [e.id for e in await repo.list_evidence_by_ids(run_id, list(reversed(before_evidence)))]
             after_graph = present_graph(
                 await repo.get_run(run_id),
                 await repo.list_tasks(run_id),
                 await repo.list_sources(run_id),
                 await repo.list_evidence(run_id),
             )
+            if session.in_transaction():
+                await session.commit()
 
-        assert after_sources == before_sources
-        assert after_evidence == before_evidence
-        assert after_graph == before_graph
+            assert after_sources == before_sources
+            assert after_evidence == before_evidence
+            assert pinned_sources == before_sources
+            assert pinned_evidence == before_evidence
+            assert after_graph == before_graph
+
+            # Opening the approval gate preserves the same ordering and fences late evidence mutations.
+            assert await repo.submit_for_approval(run_id) is not None
+            with pytest.raises(TransitionConflict):
+                await repo.set_evidence_support(before_evidence[0], "unsupported")
+
+            gated_sources = [s.id for s in await repo.list_sources(run_id)]
+            gated_evidence = [e.id for e in await repo.list_evidence(run_id)]
+            gated_graph = present_graph(
+                await repo.get_run(run_id),
+                await repo.list_tasks(run_id),
+                await repo.list_sources(run_id),
+                await repo.list_evidence(run_id),
+            )
+
+        assert gated_sources == before_sources
+        assert gated_evidence == before_evidence
+        assert [
+            [src["id"] for src in node["sources"]]
+            for node in gated_graph["nodes"]
+        ] == [
+            [src["id"] for src in node["sources"]]
+            for node in before_graph["nodes"]
+        ]
     finally:
         await _close_pool()
 
@@ -363,6 +403,9 @@ async def _db_snapshot(run_id: uuid.UUID) -> dict[str, object]:
                 "id": str(item.id),
                 "status": item.status,
                 "reviewer_instruction": item.reviewer_instruction,
+                "evidence_snapshot_hash": item.evidence_snapshot_hash,
+                "snapshot_source_ids": item.snapshot_source_ids,
+                "snapshot_evidence_ids": item.snapshot_evidence_ids,
                 "resolved_at": item.resolved_at.isoformat() if item.resolved_at else None,
             }
             for item in approvals

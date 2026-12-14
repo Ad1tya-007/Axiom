@@ -5,6 +5,17 @@ function parsedTime(iso: string | null | undefined): number {
   return Date.parse(iso);
 }
 
+export function isStaleRunUpdate(cached: Run | undefined, incoming: Run): boolean {
+  if (!cached) return false;
+  const cachedUpdated = parsedTime(cached.updatedAt);
+  const incomingUpdated = parsedTime(incoming.updatedAt);
+  return (
+    Number.isFinite(cachedUpdated) &&
+    Number.isFinite(incomingUpdated) &&
+    cachedUpdated > incomingUpdated
+  );
+}
+
 /**
  * Merge summary rows from `GET /api/runs` into the client cache without
  * discarding detail-only fields (`approval`, `collected`) or evicting a run
@@ -22,23 +33,25 @@ export function mergeListedRuns(existing: Run[], listed: Run[]): Run[] {
       merged.push(item);
       continue;
     }
-    const cachedUpdated = parsedTime(cached.updatedAt);
-    const itemUpdated = parsedTime(item.updatedAt);
-    if (
-      Number.isFinite(cachedUpdated) &&
-      Number.isFinite(itemUpdated) &&
-      cachedUpdated > itemUpdated
-    ) {
+    if (isStaleRunUpdate(cached, item)) {
       merged.push(cached);
       continue;
     }
+    const cachedUpdated = parsedTime(cached.updatedAt);
+    const itemUpdated = parsedTime(item.updatedAt);
     const sameStage =
       cached.status === item.status && cached.backendStatus === item.backendStatus;
+    const isNewerSnapshot =
+      Number.isFinite(cachedUpdated) &&
+      Number.isFinite(itemUpdated) &&
+      itemUpdated > cachedUpdated;
+    const preserveDetails =
+      sameStage && !isNewerSnapshot && cached.sourceCount === item.sourceCount;
     merged.push({
       ...cached,
       ...item,
-      approval: item.approval ?? (sameStage ? cached.approval : undefined),
-      collected: item.collected ?? (sameStage ? cached.collected : undefined),
+      approval: item.approval ?? (preserveDetails ? cached.approval : undefined),
+      collected: item.collected ?? (preserveDetails ? cached.collected : undefined),
     });
   }
 
