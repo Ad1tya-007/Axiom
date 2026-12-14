@@ -351,12 +351,12 @@ async def read_events(
         except RunNotFound as exc:
             raise ApiError(404, "not_found", "Run not found.") from exc
     header = request.headers.get("last-event-id")
-    start = after or 0
+    start = max(0, after or 0)
     if header:
         try:
-            start = int(header)
+            start = max(0, int(header))
         except ValueError:
-            start = 0
+            pass
     return StreamingResponse(
         frames(maker, parsed, start, heartbeat=HEARTBEAT_SECONDS, once=once),
         media_type="text/event-stream",

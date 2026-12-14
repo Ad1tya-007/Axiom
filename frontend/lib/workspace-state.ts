@@ -1,0 +1,128 @@
+import type { ActivityEvent, Graph, GraphNode, Run } from "./types";
+
+function parsedTime(iso: string | null | undefined): number {
+  if (!iso) return Number.NaN;
+  return Date.parse(iso);
+}
+
+/**
+ * Merge summary rows from `GET /api/runs` into the client cache without
+ * discarding detail-only fields (`approval`, `collected`) or evicting a run
+ * that was loaded directly via `GET /api/runs/{id}`.
+ */
+export function mergeListedRuns(existing: Run[], listed: Run[]): Run[] {
+  const byId = new Map(existing.map((run) => [run.id, run]));
+  const seen = new Set<string>();
+  const merged: Run[] = [];
+
+  for (const item of listed) {
+    seen.add(item.id);
+    const cached = byId.get(item.id);
+    if (!cached) {
+      merged.push(item);
+      continue;
+    }
+    const cachedUpdated = parsedTime(cached.updatedAt);
+    const itemUpdated = parsedTime(item.updatedAt);
+    if (
+      Number.isFinite(cachedUpdated) &&
+      Number.isFinite(itemUpdated) &&
+      cachedUpdated > itemUpdated
+    ) {
+      merged.push(cached);
+      continue;
+    }
+    const sameStage =
+      cached.status === item.status && cached.backendStatus === item.backendStatus;
+    merged.push({
+      ...cached,
+      ...item,
+      approval: item.approval ?? (sameStage ? cached.approval : undefined),
+      collected: item.collected ?? (sameStage ? cached.collected : undefined),
+    });
+  }
+
+  for (const cached of existing) {
+    if (!seen.has(cached.id)) {
+      merged.push(cached);
+    }
+  }
+
+  return merged;
+}
+
+export function upsertRun(existing: Run[], run: Run): Run[] {
+  const index = existing.findIndex((item) => item.id === run.id);
+  if (index === -1) return [run, ...existing];
+  const next = existing.slice();
+  next[index] = run;
+  return next;
+}
+
+function sequenceOf(id: string): number | null {
+  if (!/^\d+$/.test(id)) return null;
+  const parsed = Number(id);
+  return Number.isSafeInteger(parsed) ? parsed : null;
+}
+
+export function lastActivitySequence(events: ActivityEvent[]): number {
+  let max = 0;
+  for (const event of events) {
+    const seq = sequenceOf(event.id);
+    if (seq !== null && seq > max) max = seq;
+  }
+  return max;
+}
+
+export function mergeActivityEvents(
+  current: ActivityEvent[],
+  incoming: ActivityEvent,
+): ActivityEvent[] {
+  if (current.some((item) => item.id === incoming.id)) return current;
+  const next = [...current, incoming];
+  const incomingSeq = sequenceOf(incoming.id);
+  if (incomingSeq === null) return next;
+  const prev = current[current.length - 1];
+  const prevSeq = prev ? sequenceOf(prev.id) : null;
+  if (prevSeq === null || incomingSeq > prevSeq) return next;
+  next.sort((a, b) => {
+    const aSeq = sequenceOf(a.id);
+    const bSeq = sequenceOf(b.id);
+    if (aSeq !== null && bSeq !== null) return aSeq - bSeq;
+    return 0;
+  });
+  return next;
+}
+
+export function applyActivityToGraph(
+  graph: Graph,
+  event: ActivityEvent,
+  run?: Run,
+): Graph {
+  if (!event.taskId) return graph;
+  const target = graph.nodes.find((node) => node.id === event.taskId);
+  if (!target) return graph;
+
+  const nextState: GraphNode["state"] = event.message.endsWith("finished.")
+    ? "completed"
+    : event.message.includes("tool error")
+      ? "failed"
+      : "running";
+
+  if (target.state === "waiting_approval" && run?.status === "awaiting_review") {
+    return graph;
+  }
+  if (target.state === "completed" && nextState !== "completed") {
+    return graph;
+  }
+  if (target.state === nextState) {
+    return graph;
+  }
+
+  return {
+    ...graph,
+    nodes: graph.nodes.map((node) =>
+      node.id === event.taskId ? { ...node, state: nextState } : node,
+    ),
+  };
+}

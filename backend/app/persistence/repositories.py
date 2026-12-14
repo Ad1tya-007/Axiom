@@ -470,11 +470,19 @@ class ResearchRepository:
         return list(rows.all())
 
     async def list_sources(self, run_id: uuid.UUID) -> list[Source]:
-        rows = await self.session.scalars(select(Source).where(Source.run_id == run_id))
+        rows = await self.session.scalars(
+            select(Source)
+            .where(Source.run_id == run_id)
+            .order_by(Source.retrieved_at.asc(), Source.id.asc())
+        )
         return list(rows.all())
 
     async def list_evidence(self, run_id: uuid.UUID) -> list[Evidence]:
-        rows = await self.session.scalars(select(Evidence).where(Evidence.run_id == run_id))
+        rows = await self.session.scalars(
+            select(Evidence)
+            .where(Evidence.run_id == run_id)
+            .order_by(Evidence.created_at.asc(), Evidence.id.asc())
+        )
         return list(rows.all())
 
     async def claim_created(self, run_id: uuid.UUID) -> ResearchRun | None:
@@ -697,7 +705,9 @@ class ResearchRepository:
 
     async def list_approvals(self, run_id: uuid.UUID) -> list[Approval]:
         rows = await self.session.scalars(
-            select(Approval).where(Approval.run_id == run_id).order_by(Approval.created_at.asc())
+            select(Approval)
+            .where(Approval.run_id == run_id)
+            .order_by(Approval.created_at.asc(), Approval.id.asc())
         )
         return list(rows.all())
 
@@ -888,7 +898,7 @@ class ResearchRepository:
                 await self.session.scalars(
                     select(Approval)
                     .where(Approval.run_id == run_id)
-                    .order_by(Approval.created_at.asc())
+                    .order_by(Approval.created_at.asc(), Approval.id.asc())
                     .with_for_update()
                 )
             ).all()

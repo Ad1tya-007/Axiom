@@ -17,6 +17,13 @@ import {
   runEvaluations,
 } from "@/lib/api";
 import { subscribeRunEvents } from "@/lib/sse";
+import {
+  applyActivityToGraph,
+  lastActivitySequence,
+  mergeActivityEvents,
+  mergeListedRuns,
+  upsertRun,
+} from "@/lib/workspace-state";
 import type {
   ActivityEvent,
   ApprovalDecision,
@@ -25,7 +32,6 @@ import type {
   EvaluationRunResponse,
   EvaluationScope,
   Graph,
-  GraphNode,
   HealthStatus,
   Report,
   Run,
@@ -109,6 +115,8 @@ let cache: Cache = {
   loadError: "",
 };
 const elapsedSeeds = new Map<string, number>();
+const refreshInFlight = new Map<string, Promise<void>>();
+const refreshQueued = new Set<string>();
 
 function emit() {
   listeners.forEach((listener) => listener());
@@ -138,35 +146,36 @@ function withClock(run: Run): Run {
 function rememberRun(run: Run) {
   const missing = { ...cache.missing };
   delete missing[run.id];
-  const runs = [withClock(run), ...cache.runs.filter((item) => item.id !== run.id)];
+  const runs = upsertRun(cache.runs, withClock(run));
   update({ runs, missing });
 }
 
 function patchNode(runId: string, event: ActivityEvent) {
-  if (!event.taskId) return;
   const graph = cache.graphs[runId];
   if (!graph) return;
-  const state: GraphNode["state"] = event.message.endsWith("finished.")
-    ? "completed"
-    : event.message.includes("tool error")
-      ? "failed"
-      : "running";
+  const run = cache.runs.find((item) => item.id === runId);
+  const next = applyActivityToGraph(graph, event, run);
+  if (next === graph) return;
   update({
     graphs: {
       ...cache.graphs,
-      [runId]: {
-        ...graph,
-        nodes: graph.nodes.map((node) => (node.id === event.taskId ? { ...node, state } : node)),
-      },
+      [runId]: next,
     },
   });
 }
 
-async function refreshRun(id: string) {
+async function runRefresh(id: string) {
   try {
     const [run, graph] = await Promise.all([getRun(id), getGraph(id)]);
-    rememberRun(run);
-    update({ graphs: { ...cache.graphs, [id]: graph } });
+    const missing = { ...cache.missing };
+    delete missing[run.id];
+    const runs = upsertRun(cache.runs, withClock(run));
+    update({
+      runs,
+      missing,
+      graphs: { ...cache.graphs, [id]: graph },
+      loadError: "",
+    });
     if (run.hasReport && !cache.reports[id]) {
       try {
         const report = await getReport(id);
@@ -184,28 +193,65 @@ async function refreshRun(id: string) {
   }
 }
 
+function refreshRun(id: string): Promise<void> {
+  const active = refreshInFlight.get(id);
+  if (active) {
+    refreshQueued.add(id);
+    return active;
+  }
+  const promise = runRefresh(id).finally(() => {
+    refreshInFlight.delete(id);
+    if (refreshQueued.delete(id)) {
+      void refreshRun(id);
+    }
+  });
+  refreshInFlight.set(id, promise);
+  return promise;
+}
+
 const actions = {
   watchRun(id: string) {
     void refreshRun(id);
+    let eventRefreshTimer: number | null = null;
+    const scheduleEventRefresh = () => {
+      if (eventRefreshTimer !== null) return;
+      eventRefreshTimer = window.setTimeout(() => {
+        eventRefreshTimer = null;
+        void refreshRun(id);
+      }, 50);
+    };
     const timer = window.setInterval(() => {
       void refreshRun(id);
     }, 1500);
-    const stopEvents = subscribeRunEvents(id, {
-      onEvent: (event) => {
-        const current = cache.activity[id] ?? [];
-        if (current.some((item) => item.id === event.id)) return;
-        update({ activity: { ...cache.activity, [id]: [...current, event] } });
-        patchNode(id, event);
-        void refreshRun(id);
+    const existingEvents = cache.activity[id] ?? [];
+    const stopEvents = subscribeRunEvents(
+      id,
+      {
+        onEvent: (event) => {
+          const current = cache.activity[id] ?? [];
+          const next = mergeActivityEvents(current, event);
+          if (next === current) return;
+          update({ activity: { ...cache.activity, [id]: next } });
+          patchNode(id, event);
+          scheduleEventRefresh();
+        },
+        onOpen: () => {
+          const disconnected = { ...cache.disconnected };
+          delete disconnected[id];
+          update({ disconnected });
+        },
+        onDisconnect: () => update({ disconnected: { ...cache.disconnected, [id]: true } }),
       },
-      onOpen: () => {
-        const disconnected = { ...cache.disconnected };
-        delete disconnected[id];
-        update({ disconnected });
+      {
+        after: lastActivitySequence(existingEvents),
+        seenIds: existingEvents.map((item) => item.id),
       },
-      onDisconnect: () => update({ disconnected: { ...cache.disconnected, [id]: true } }),
-    });
+    );
     return () => {
+      if (eventRefreshTimer !== null) {
+        window.clearTimeout(eventRefreshTimer);
+        eventRefreshTimer = null;
+      }
       window.clearInterval(timer);
       stopEvents();
     };
@@ -263,7 +309,11 @@ const actions = {
       listRuns(),
       getEvaluations(cache.evaluationScope),
     ]);
-    update({ runs: listed.runs.map(withClock), evaluations, loadError: "" });
+    update({
+      runs: mergeListedRuns(cache.runs, listed.runs).map(withClock),
+      evaluations,
+      loadError: "",
+    });
     return response;
   },
   async exportEvaluations(scope?: EvaluationScope) {
@@ -295,7 +345,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         if (stop) return;
         update({
           health,
-          runs: listed.runs.map(withClock),
+          runs: mergeListedRuns(cache.runs, listed.runs).map(withClock),
           evaluations,
           loadError: "",
         });
