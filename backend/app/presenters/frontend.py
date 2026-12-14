@@ -77,7 +77,7 @@ def present_graph(
     }
     sources_by_id = {source.id: source for source in sources}
     evidence_by_task: dict[str, list[Evidence]] = {}
-    for item in evidence:
+    for item in _ordered_evidence(evidence):
         evidence_by_task.setdefault(item.task_id, []).append(item)
 
     nodes = [_supervisor_node(run, tasks, positions["supervisor"])]
@@ -658,7 +658,7 @@ def present_report(run: ResearchRun, report: object, sources: list[Source]) -> d
         "citationCoverage": stored["citationCoverage"],
         "outline": stored["outline"],
         "blocks": stored["blocks"],
-        "sources": [_source_json(source) for source in sources],
+        "sources": [_source_json(source) for source in _ordered_sources(sources)],
         "limitations": stored["limitations"],
     }
 

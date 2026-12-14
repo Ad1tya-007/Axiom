@@ -8,8 +8,8 @@ from datetime import datetime, timezone
 from app.persistence.models import ExecutionEvent
 
 _ERROR = {"tool.failed", "run.failed"}
-_WARNING = {"task.retry", "run.paused"}
-_SUCCESS = {"task.completed", "run.completed", "complete"}
+_WARNING = {"task.retry", "run.paused", "submit_for_approval"}
+_SUCCESS = {"task.completed", "run.completed", "complete", "approve"}
 
 
 def severity(event: ExecutionEvent) -> str:
@@ -44,6 +44,12 @@ def message(event: ExecutionEvent, task_label: str | None) -> str:
         return "Planning started."
     if kind == "accept_plan":
         return "The plan was accepted."
+    if kind == "submit_for_approval":
+        return "Waiting for approval."
+    if kind == "approve":
+        return "Synthesis was approved."
+    if kind == "revise":
+        return "Revision was requested."
     if kind in {"fail", "run.failed"}:
         return "The run failed."
     if kind == "complete":
