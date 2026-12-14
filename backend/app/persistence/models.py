@@ -212,6 +212,9 @@ class Approval(Base):
     )
     status: Mapped[str] = mapped_column(String(32), nullable=False)
     reviewer_instruction: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence_snapshot_hash: Mapped[str | None] = mapped_column(String(64))
+    snapshot_source_ids: Mapped[list[str] | None] = mapped_column(JSONB)
+    snapshot_evidence_ids: Mapped[list[str] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

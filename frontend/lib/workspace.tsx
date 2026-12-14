@@ -217,16 +217,29 @@ const actions = {
     return run;
   },
   async recordApproval(id: string, decision: ApprovalDecision["decision"], note: string) {
-    const run = decision === "approved" ? await approveRun(id, note) : await reviseRun(id, note);
-    rememberRun(run);
-    update({
-      decisions: {
-        ...cache.decisions,
-        [id]: { decision, note, at: new Date().toISOString() },
-      },
-      notice: decision === "approved" ? "Approval sent." : "Revision sent.",
-    });
-    await refreshRun(id);
+    const current = cache.runs.find((item) => item.id === id);
+    const snapshotHash = current?.approval?.snapshotHash;
+    try {
+      const run =
+        decision === "approved"
+          ? await approveRun(id, note, snapshotHash)
+          : await reviseRun(id, note);
+      rememberRun(run);
+      update({
+        decisions: {
+          ...cache.decisions,
+          [id]: { decision, note, at: new Date().toISOString() },
+        },
+        notice: decision === "approved" ? "Approval sent." : "Revision sent.",
+      });
+      await refreshRun(id);
+    } catch (error) {
+      update({
+        notice:
+          error instanceof Error ? error.message : "That approval decision was rejected.",
+      });
+      await refreshRun(id);
+    }
   },
   async previewControl(id: string, status: RunStatus, note?: string) {
     void note;

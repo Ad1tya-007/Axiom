@@ -61,6 +61,14 @@ async def _calculator_and_search() -> None:
                 dependencies=[],
                 assigned_worker="researcher",
             )
+            async with session.begin():
+                stored_run = await repo.get_run(run_id)
+                stored_run.status = "RUNNING"
+                stored_run.current_phase = "Research"
+                task = await repo.get_task(run_id, "research-1")
+                assert task is not None
+                task.status = "running"
+                task.attempt_count = 1
             gateway = ToolGateway(
                 session,
                 Budget.from_config(

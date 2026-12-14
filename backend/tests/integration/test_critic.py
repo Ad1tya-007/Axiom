@@ -90,6 +90,10 @@ async def _revised_body() -> None:
 
     async with maker() as session:
         repo = ResearchRepository(session)
+        async with session.begin():
+            third = await repo.get_task(run_id, "research-3")
+            assert third is not None
+            third.status = "running"
         await repo.fail_task(
             run_id,
             "research-3",

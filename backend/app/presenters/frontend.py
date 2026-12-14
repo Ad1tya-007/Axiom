@@ -277,6 +277,9 @@ def approval_payload(
         "unresolved": unresolved,
         "outline": _OUTLINE,
     }
+    snapshot_hash = getattr(approval, "evidence_snapshot_hash", None)
+    if snapshot_hash:
+        payload["snapshotHash"] = snapshot_hash
     if collected is not None:
         payload["collected"] = collected
     return payload

@@ -62,15 +62,16 @@ async def requeue_expired(session: AsyncSession, run_id: uuid.UUID) -> list[str]
         )
         requeued: list[str] = []
         for task in tasks:
-            if task.status == "completed" or task.task_type != "research":
+            if task.status == "completed" or task.task_type not in {"research", "critic"}:
                 continue
             never_started = task.started_at is None and task.status == "running"
             lease_expired = task.status == "running" and (
                 task.lease_expires_at is None or task.lease_expires_at <= now
             )
             if never_started or lease_expired:
-                task.status = "ready"
+                task.status = "ready" if task.task_type == "research" else "queued"
                 task.lease_expires_at = None
+                task.version += 1
                 requeued.append(task.id)
         return requeued
 

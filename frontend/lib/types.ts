@@ -358,6 +358,7 @@ export type RunApproval = {
   note: string;
   unresolved: string[];
   outline: { id: string; label: string }[];
+  snapshotHash?: string;
   collected?: CollectedDossier;
 };
 

@@ -51,6 +51,14 @@ async def _gateway(level: str, tools: dict):
         dependencies=[],
         assigned_worker="researcher",
     )
+    async with session.begin():
+        stored_run = await repo.get_run(run.id)
+        stored_run.status = "RUNNING"
+        stored_run.current_phase = "Research"
+        task = await repo.get_task(run.id, "research-1")
+        assert task is not None
+        task.status = "running"
+        task.attempt_count = 1
     gateway = ToolGateway(session, _budget(level), tools=tools, sleeper=lambda _seconds: None)
     return engine, session_cm, session, gateway, run.id
 

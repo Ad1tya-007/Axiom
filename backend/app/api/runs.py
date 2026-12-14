@@ -36,9 +36,15 @@ router = APIRouter(prefix="/api")
 
 
 class ApproveBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     note: str = Field(default="", max_length=2000)
+    snapshot_hash: str | None = Field(
+        default=None,
+        alias="snapshotHash",
+        min_length=1,
+        max_length=128,
+    )
 
 
 class ReviseBody(BaseModel):
@@ -175,7 +181,13 @@ async def approve_run(
     body: ApproveBody,
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> dict[str, object]:
-    return await _decide(session, run_id, note=body.note, revise=False)
+    return await _decide(
+        session,
+        run_id,
+        note=body.note,
+        revise=False,
+        snapshot_hash=body.snapshot_hash,
+    )
 
 
 @router.post("/runs/{run_id}/revise")
@@ -187,14 +199,21 @@ async def revise_run(
     return await _decide(session, run_id, note=body.note, revise=True)
 
 
-async def _decide(session: AsyncSession, run_id: str, *, note: str, revise: bool) -> dict[str, object]:
+async def _decide(
+    session: AsyncSession,
+    run_id: str,
+    *,
+    note: str,
+    revise: bool,
+    snapshot_hash: str | None = None,
+) -> dict[str, object]:
     repo = ResearchRepository(session)
     parsed = _parse_run_id(run_id)
     try:
         if revise:
             await repo.revise_run(parsed, note)
         else:
-            await repo.approve_run(parsed, note)
+            await repo.approve_run(parsed, note, expected_snapshot_hash=snapshot_hash)
     except RunNotFound as exc:
         raise ApiError(404, "not_found", "Run not found.") from exc
     except TransitionConflict as exc:
@@ -314,7 +333,12 @@ async def _stored_report(session: AsyncSession, run_id: str):
     report = await session.get(Report, run.final_report_id)
     if report is None:
         raise ApiError(404, "not_found", "Report not found.")
-    return run, report, await repo.list_sources(parsed)
+    approved = await repo.get_approved_approval(parsed)
+    if approved is not None and approved.snapshot_source_ids is not None:
+        sources = await repo.list_sources_by_ids(parsed, approved.snapshot_source_ids)
+    else:
+        sources = await repo.list_sources(parsed)
+    return run, report, sources
 
 
 @router.get("/runs/{run_id}/graph")
