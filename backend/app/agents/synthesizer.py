@@ -15,12 +15,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents.providers import get_provider
 from app.agents.providers.live_llm import ProviderCallError, UnsupportedProvider
 from app.domain.citations import ReportValidationError, validate_report
+from app.domain.snapshots import compute_evidence_snapshot
 from app.domain.state_machine import RunStatus
 from app.evaluation.cost import capture_usage
 from app.evaluation.runner import is_simulated_run
 from app.observability.tracing import span
 from app.persistence.models import Evidence, Source
-from app.persistence.repositories import ResearchRepository
+from app.persistence.repositories import ResearchRepository, SnapshotMismatch
 
 _PROMPT_PATH = Path(__file__).with_name("prompts") / "synthesizer.md"
 _OUTLINE = [
@@ -264,12 +265,34 @@ async def write_report(session: AsyncSession, run_id, *, provider: object | None
     version = run.version
     question = run.question
     run_model = _run_model(run)
-    evidence = await repo.list_evidence(run_id)
-    sources = await repo.list_sources(run_id)
+    approved = await repo.get_approved_approval(run_id)
     critic = await repo.get_task(run_id, "critic")
+    if approved is not None and approved.evidence_snapshot_hash is not None:
+        expected_source_ids = approved.snapshot_source_ids or []
+        expected_evidence_ids = approved.snapshot_evidence_ids or []
+        sources = await repo.list_sources_by_ids(run_id, expected_source_ids)
+        evidence = await repo.list_evidence_by_ids(run_id, expected_evidence_ids)
+        if session.in_transaction():
+            await session.commit()
+        snapshot = compute_evidence_snapshot(sources, evidence, critic)
+        if (
+            len(sources) != len(expected_source_ids)
+            or len(evidence) != len(expected_evidence_ids)
+            or snapshot.digest != approved.evidence_snapshot_hash
+        ):
+            await repo.fail_run(
+                run_id,
+                RunStatus.SYNTHESIZING,
+                version,
+                "evidence snapshot mismatch: approved evidence changed before synthesis",
+            )
+            return False
+    else:
+        evidence = await repo.list_evidence(run_id)
+        sources = await repo.list_sources(run_id)
+        if session.in_transaction():
+            await session.commit()
     issues = _issues(critic.output_json if critic is not None else None)
-    if session.in_transaction():
-        await session.commit()
     simulated = is_simulated_run(dict(run.configuration))
     usage = None
     try:
@@ -318,20 +341,29 @@ async def write_report(session: AsyncSession, run_id, *, provider: object | None
         return False
     if usage is not None and usage.total_tokens > 0:
         await repo.add_usage(run_id, tokens=usage.total_tokens, cost_estimate=usage.cost_usd)
-    await repo.complete_with_report(
-        run_id,
-        version,
-        markdown=draft.markdown,
-        sections={
-            "title": draft.title,
-            "summary": draft.summary,
-            "outline": _OUTLINE,
-            "blocks": draft.blocks,
-            "limitations": draft.limitations,
-            "citationCoverage": _coverage(draft),
-        },
-        citation_map={str(source.id): source.url for source in sources},
-    )
+    try:
+        await repo.complete_with_report(
+            run_id,
+            version,
+            markdown=draft.markdown,
+            sections={
+                "title": draft.title,
+                "summary": draft.summary,
+                "outline": _OUTLINE,
+                "blocks": draft.blocks,
+                "limitations": draft.limitations,
+                "citationCoverage": _coverage(draft),
+            },
+            citation_map={str(source.id): source.url for source in sources},
+        )
+    except SnapshotMismatch as exc:
+        await repo.fail_run(
+            run_id,
+            RunStatus.SYNTHESIZING,
+            version,
+            f"evidence snapshot mismatch: {exc}",
+        )
+        return False
     return True
 
 

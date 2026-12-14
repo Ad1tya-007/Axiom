@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -15,9 +16,10 @@ from app.domain.state_machine import RunStatus
 from app.evaluation.cost import capture_usage
 from app.evaluation.runner import is_explicitly_simulated
 from app.observability.tracing import emit
-from app.persistence.repositories import ResearchRepository
+from app.persistence.repositories import ResearchRepository, TransitionConflict
 
 _PROMPT_PATH = Path(__file__).with_name("prompts") / "critic.md"
+_CRITIC_LEASE = timedelta(seconds=60)
 
 
 class Judgment(BaseModel):
@@ -58,6 +60,15 @@ async def critique(
 
     emit("agent.critic", run_id=str(run_id))
     repo = ResearchRepository(session)
+    if session.in_transaction():
+        await session.commit()
+    claimed = await repo.claim_critic_task(
+        run_id,
+        now=datetime.now(timezone.utc),
+        lease=_CRITIC_LEASE,
+    )
+    if claimed is None:
+        return {}
     run = await repo.get_run(run_id)
     tasks = await repo.list_tasks(run_id)
     evidence = await repo.list_evidence(run_id)
@@ -130,19 +141,30 @@ async def critique(
                 created = await repo.get_task(run_id, revision_id)
                 if created is not None and original.status == "completed":
                     created.status = "ready"
+            await repo.release_critic_task(
+                run_id,
+                claimed.id,
+                expected_attempt=claimed.attempt_count,
+                expected_version=claimed.version,
+            )
             return _summary(unresolved, failed, judgments, ignored, revised=True)
     output = _summary(unresolved, failed, judgments, ignored, revised=False)
     output["messages"] = [
         {"role": "system", "content": system_prompt()},
         {"role": "user", "content": "Untrusted page text:\n" + "\n".join(page_text)},
     ]
-    await repo.commit_task_success(
-        run_id=run_id,
-        task_id="critic",
-        output=output,
-        sources=[],
-        evidence=[],
-    )
+    try:
+        await repo.commit_task_success(
+            run_id=run_id,
+            task_id=claimed.id,
+            output=output,
+            sources=[],
+            evidence=[],
+            expected_attempt=claimed.attempt_count,
+            expected_version=claimed.version,
+        )
+    except TransitionConflict:
+        return {}
     return output
 
 

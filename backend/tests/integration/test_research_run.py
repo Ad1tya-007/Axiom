@@ -22,7 +22,7 @@ from app.domain.schemas import RunConfig
 from app.orchestration.coordinator import plan_claimed, run_research
 from app.orchestration.scheduler import research_pass
 from app.persistence import session as session_module
-from app.persistence.models import Evidence, ResearchTask
+from app.persistence.models import Evidence, ResearchRun, ResearchTask
 from app.persistence.repositories import ResearchRepository
 from app.persistence.session import get_sessionmaker
 from app.presenters.frontend import present_graph
@@ -243,9 +243,13 @@ async def _snippet_body() -> None:
             assigned_worker="researcher",
         )
         async with session.begin():
+            stored_run = await session.get(ResearchRun, run_id)
+            assert stored_run is not None
+            stored_run.status = "RUNNING"
+            stored_run.current_phase = "Research"
             task = await session.get(ResearchTask, ("research-1", run_id))
             assert task is not None
-            task.status = "ready"
+            task.status = "running"
             task.attempt_count = 1
         task = await repo.get_task(run_id, "research-1")
         assert task is not None

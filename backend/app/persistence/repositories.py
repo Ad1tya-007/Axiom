@@ -7,6 +7,7 @@ in the same transaction. Sequence numbers are taken while the run row is locked.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -16,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.budgets import WALL_CLOCK
 from app.domain.schemas import Task as PlannedTask
+from app.domain.snapshots import compute_evidence_snapshot
 from app.domain.state_machine import (
     InvalidTransition,
     RunEvent,
@@ -42,6 +44,10 @@ class TransitionConflict(Exception):
     def __init__(self, run_id: uuid.UUID, message: str | None = None) -> None:
         self.run_id = run_id
         super().__init__(message or f"Run {run_id} did not match the expected status and version.")
+
+
+class SnapshotMismatch(TransitionConflict):
+    """The persisted evidence no longer matches the approved evidence snapshot."""
 
 
 class RunNotFound(Exception):
@@ -236,18 +242,38 @@ class ResearchRepository:
         output: dict[str, object],
         sources: list[NewSource],
         evidence: list[NewEvidence],
+        expected_attempt: int | None = None,
+        expected_version: int | None = None,
     ) -> ResearchTask:
         """Store the task output, its sources, its evidence, and the completion event together."""
 
         async with self.session.begin():
             run = await self._lock_run(run_id)
-            if run.status == RunStatus.CANCELLED.value:
-                raise TransitionConflict(run_id, "Run was cancelled.")
+            if run.status != RunStatus.RUNNING.value:
+                raise TransitionConflict(
+                    run_id,
+                    f"Cannot commit task {task_id} while run is {run.status}.",
+                )
             task = await self.session.get(
                 ResearchTask, (task_id, run_id), with_for_update=True
             )
             if task is None:
                 raise RunNotFound(run_id)
+            if task.status != "running":
+                raise TransitionConflict(
+                    run_id,
+                    f"Task {task_id} is not running (status={task.status}).",
+                )
+            if expected_attempt is not None and task.attempt_count != expected_attempt:
+                raise TransitionConflict(
+                    run_id,
+                    f"Task {task_id} attempt mismatch (expected {expected_attempt}, current {task.attempt_count}).",
+                )
+            if expected_version is not None and task.version != expected_version:
+                raise TransitionConflict(
+                    run_id,
+                    f"Task {task_id} version mismatch (expected {expected_version}, current {task.version}).",
+                )
             now = _now()
             task.output_json = output
             task.status = "completed"
@@ -387,6 +413,27 @@ class ResearchRepository:
             run = await self._lock_run(run_id)
             if run.status != RunStatus.SYNTHESIZING.value or run.version != expected_version:
                 raise TransitionConflict(run_id)
+            approved = await self._approved_approval_in_tx(run_id)
+            if approved is not None and approved.evidence_snapshot_hash is not None:
+                pinned_sources, pinned_evidence, critic = await self._load_pinned_snapshot_rows(
+                    run_id, approved
+                )
+                expected_source_ids = approved.snapshot_source_ids or []
+                expected_evidence_ids = approved.snapshot_evidence_ids or []
+                if (
+                    len(pinned_sources) != len(expected_source_ids)
+                    or len(pinned_evidence) != len(expected_evidence_ids)
+                ):
+                    raise SnapshotMismatch(
+                        run_id,
+                        "Approved evidence snapshot rows are missing before report commit.",
+                    )
+                current = compute_evidence_snapshot(pinned_sources, pinned_evidence, critic)
+                if current.digest != approved.evidence_snapshot_hash:
+                    raise SnapshotMismatch(
+                        run_id,
+                        "Approved evidence snapshot changed before report commit.",
+                    )
             now = _now()
             report = Report(
                 id=uuid.uuid4(),
@@ -473,9 +520,73 @@ class ResearchRepository:
         rows = await self.session.scalars(select(Source).where(Source.run_id == run_id))
         return list(rows.all())
 
+    async def list_sources_by_ids(
+        self, run_id: uuid.UUID, source_ids: Sequence[str | uuid.UUID]
+    ) -> list[Source]:
+        parsed = [value if isinstance(value, uuid.UUID) else uuid.UUID(str(value)) for value in source_ids]
+        if not parsed:
+            return []
+        rows = await self.session.scalars(
+            select(Source)
+            .where(Source.run_id == run_id, Source.id.in_(parsed))
+            .execution_options(populate_existing=True)
+        )
+        return list(rows.all())
+
     async def list_evidence(self, run_id: uuid.UUID) -> list[Evidence]:
         rows = await self.session.scalars(select(Evidence).where(Evidence.run_id == run_id))
         return list(rows.all())
+
+    async def list_evidence_by_ids(
+        self, run_id: uuid.UUID, evidence_ids: Sequence[str | uuid.UUID]
+    ) -> list[Evidence]:
+        parsed = [value if isinstance(value, uuid.UUID) else uuid.UUID(str(value)) for value in evidence_ids]
+        if not parsed:
+            return []
+        rows = await self.session.scalars(
+            select(Evidence)
+            .where(Evidence.run_id == run_id, Evidence.id.in_(parsed))
+            .execution_options(populate_existing=True)
+        )
+        return list(rows.all())
+
+    async def get_approved_approval(self, run_id: uuid.UUID) -> Approval | None:
+        return await self._approved_approval_in_tx(run_id)
+
+    async def _approved_approval_in_tx(self, run_id: uuid.UUID) -> Approval | None:
+        return await self.session.scalar(
+            select(Approval)
+            .where(Approval.run_id == run_id, Approval.status == "approved")
+            .order_by(Approval.resolved_at.desc(), Approval.created_at.desc())
+            .limit(1)
+            .execution_options(populate_existing=True)
+        )
+
+    async def _critic_in_tx(
+        self, run_id: uuid.UUID, tasks: Sequence[ResearchTask] | None = None
+    ) -> ResearchTask | None:
+        if tasks is not None:
+            named = next((task for task in tasks if task.id == "critic"), None)
+            if named is not None:
+                return named
+            return next((task for task in tasks if task.task_type == "critic"), None)
+        named = await self.session.get(ResearchTask, ("critic", run_id), populate_existing=True)
+        if named is not None:
+            return named
+        return await self.session.scalar(
+            select(ResearchTask)
+            .where(ResearchTask.run_id == run_id, ResearchTask.task_type == "critic")
+            .limit(1)
+            .execution_options(populate_existing=True)
+        )
+
+    async def _load_pinned_snapshot_rows(
+        self, run_id: uuid.UUID, approval: Approval
+    ) -> tuple[list[Source], list[Evidence], ResearchTask | None]:
+        sources = await self.list_sources_by_ids(run_id, approval.snapshot_source_ids or [])
+        evidence = await self.list_evidence_by_ids(run_id, approval.snapshot_evidence_ids or [])
+        critic = await self._critic_in_tx(run_id)
+        return sources, evidence, critic
 
     async def claim_created(self, run_id: uuid.UUID) -> ResearchRun | None:
         """Compare-and-set one run from CREATED to PLANNING."""
@@ -630,6 +741,9 @@ class ResearchRepository:
         """Compare-and-set a ready task, or an expired running task, to running."""
 
         async with self.session.begin():
+            run = await self._lock_run(run_id)
+            if run.status != RunStatus.RUNNING.value:
+                return None
             task = await self.session.get(ResearchTask, (task_id, run_id), with_for_update=True)
             if task is None or task.task_type != "research":
                 return None
@@ -646,12 +760,87 @@ class ResearchRepository:
             task.version += 1
         return task
 
-    async def refresh_lease(
-        self, run_id: uuid.UUID, task_id: str, *, now: datetime, lease: timedelta
-    ) -> None:
+    async def claim_critic_task(
+        self,
+        run_id: uuid.UUID,
+        *,
+        now: datetime,
+        lease: timedelta,
+    ) -> ResearchTask | None:
+        """Compare-and-set the critic task to running while the run is RUNNING."""
+
         async with self.session.begin():
+            run = await self._lock_run(run_id)
+            if run.status != RunStatus.RUNNING.value:
+                return None
+            task = await self.session.get(ResearchTask, ("critic", run_id), with_for_update=True)
+            if task is None:
+                task = await self.session.scalar(
+                    select(ResearchTask)
+                    .where(ResearchTask.run_id == run_id, ResearchTask.task_type == "critic")
+                    .limit(1)
+                    .with_for_update()
+                )
+            if task is None or task.task_type != "critic":
+                return None
+            lease_open = task.lease_expires_at is not None and task.lease_expires_at > now
+            if task.status == "running" and lease_open:
+                return None
+            if task.status not in {"queued", "ready", "running"}:
+                return None
+            task.status = "running"
+            task.attempt_count += 1
+            task.lease_expires_at = now + lease
+            if task.started_at is None:
+                task.started_at = now
+            task.version += 1
+        return task
+
+    async def release_critic_task(
+        self,
+        run_id: uuid.UUID,
+        task_id: str = "critic",
+        *,
+        expected_attempt: int | None = None,
+        expected_version: int | None = None,
+    ) -> None:
+        """Return a claimed critic task to queued (e.g. when requesting a revision)."""
+
+        async with self.session.begin():
+            run = await self._lock_run(run_id)
+            if run.status != RunStatus.RUNNING.value:
+                return
             task = await self.session.get(ResearchTask, (task_id, run_id), with_for_update=True)
             if task is None or task.status != "running":
+                return
+            if expected_attempt is not None and task.attempt_count != expected_attempt:
+                return
+            if expected_version is not None and task.version != expected_version:
+                return
+            task.status = "queued"
+            task.lease_expires_at = None
+            task.version += 1
+
+    async def refresh_lease(
+        self,
+        run_id: uuid.UUID,
+        task_id: str,
+        *,
+        now: datetime,
+        lease: timedelta,
+        expected_attempt: int | None = None,
+        expected_version: int | None = None,
+    ) -> None:
+        async with self.session.begin():
+            run = await self._lock_run(run_id)
+            if run.status != RunStatus.RUNNING.value:
+                return
+            task = await self.session.get(ResearchTask, (task_id, run_id), with_for_update=True)
+            if task is None or task.status != "running":
+                return
+            if expected_attempt is not None and task.attempt_count != expected_attempt:
+                return
+            if expected_version is not None and task.version != expected_version:
                 return
             task.lease_expires_at = now + lease
 
@@ -677,11 +866,40 @@ class ResearchRepository:
             run.cost_estimate = (run.cost_estimate or Decimal("0")) + cost_estimate
             run.updated_at = _now()
 
-    async def fail_task(self, run_id: uuid.UUID, task_id: str, error: dict[str, object]) -> None:
+    async def fail_task(
+        self,
+        run_id: uuid.UUID,
+        task_id: str,
+        error: dict[str, object],
+        *,
+        expected_attempt: int | None = None,
+        expected_version: int | None = None,
+    ) -> None:
         async with self.session.begin():
+            run = await self._lock_run(run_id)
+            if run.status != RunStatus.RUNNING.value:
+                raise TransitionConflict(
+                    run_id,
+                    f"Cannot fail task {task_id} while run is {run.status}.",
+                )
             task = await self.session.get(ResearchTask, (task_id, run_id), with_for_update=True)
             if task is None:
                 return
+            if task.status != "running":
+                raise TransitionConflict(
+                    run_id,
+                    f"Task {task_id} is not running (status={task.status}).",
+                )
+            if expected_attempt is not None and task.attempt_count != expected_attempt:
+                raise TransitionConflict(
+                    run_id,
+                    f"Task {task_id} attempt mismatch (expected {expected_attempt}, current {task.attempt_count}).",
+                )
+            if expected_version is not None and task.version != expected_version:
+                raise TransitionConflict(
+                    run_id,
+                    f"Task {task_id} version mismatch (expected {expected_version}, current {task.version}).",
+                )
             now = _now()
             task.status = "failed"
             task.error_json = error
@@ -691,9 +909,16 @@ class ResearchRepository:
 
     async def set_evidence_support(self, evidence_id: uuid.UUID, support_status: str) -> None:
         async with self.session.begin():
-            row = await self.session.get(Evidence, evidence_id)
-            if row is not None:
-                row.support_status = support_status
+            row = await self.session.get(Evidence, evidence_id, with_for_update=True)
+            if row is None:
+                return
+            run = await self._lock_run(row.run_id)
+            if run.status != RunStatus.RUNNING.value:
+                raise TransitionConflict(
+                    row.run_id,
+                    f"Cannot update evidence support while run is {run.status}.",
+                )
+            row.support_status = support_status
 
     async def list_approvals(self, run_id: uuid.UUID) -> list[Approval]:
         rows = await self.session.scalars(
@@ -722,6 +947,26 @@ class ResearchRepository:
             )
             if pending is not None:
                 return None
+            sources = list(
+                (
+                    await self.session.scalars(
+                        select(Source)
+                        .where(Source.run_id == run_id)
+                        .execution_options(populate_existing=True)
+                    )
+                ).all()
+            )
+            evidence = list(
+                (
+                    await self.session.scalars(
+                        select(Evidence)
+                        .where(Evidence.run_id == run_id)
+                        .execution_options(populate_existing=True)
+                    )
+                ).all()
+            )
+            critic = await self._critic_in_tx(run_id, tasks)
+            snapshot = compute_evidence_snapshot(sources, evidence, critic)
             now = _now()
             new_status = transition(run.status, RunEvent.SUBMIT_FOR_APPROVAL)
             run.status = new_status.value
@@ -734,27 +979,81 @@ class ResearchRepository:
                     run_id=run_id,
                     status="pending",
                     reviewer_instruction="",
+                    evidence_snapshot_hash=snapshot.digest,
+                    snapshot_source_ids=snapshot.source_ids,
+                    snapshot_evidence_ids=snapshot.evidence_ids,
                     created_at=now,
                 )
             )
             await self._append_event(
                 run_id=run_id,
                 event_type=RunEvent.SUBMIT_FOR_APPROVAL.value,
-                payload={"from": RunStatus.RUNNING.value, "to": new_status.value},
+                payload={
+                    "from": RunStatus.RUNNING.value,
+                    "to": new_status.value,
+                    "snapshot_hash": snapshot.digest,
+                },
                 timestamp=now,
             )
         return run
 
-    async def approve_run(self, run_id: uuid.UUID, note: str) -> ResearchRun:
+    async def approve_run(
+        self,
+        run_id: uuid.UUID,
+        note: str,
+        *,
+        expected_snapshot_hash: str | None = None,
+    ) -> ResearchRun:
         async with self.session.begin():
             run = await self._lock_run(run_id)
             if run.status != RunStatus.WAITING_APPROVAL.value:
                 raise TransitionConflict(run_id)
             approval = await self.session.scalar(
-                select(Approval).where(Approval.run_id == run_id, Approval.status == "pending")
+                select(Approval)
+                .where(Approval.run_id == run_id, Approval.status == "pending")
+                .with_for_update()
             )
             if approval is None:
                 raise TransitionConflict(run_id)
+            if approval.evidence_snapshot_hash is not None:
+                if (
+                    expected_snapshot_hash is not None
+                    and expected_snapshot_hash != approval.evidence_snapshot_hash
+                ):
+                    raise SnapshotMismatch(
+                        run_id,
+                        "Approval snapshot hash does not match the current evidence snapshot.",
+                    )
+                sources = list(
+                    (
+                        await self.session.scalars(
+                            select(Source)
+                            .where(Source.run_id == run_id)
+                            .execution_options(populate_existing=True)
+                        )
+                    ).all()
+                )
+                evidence = list(
+                    (
+                        await self.session.scalars(
+                            select(Evidence)
+                            .where(Evidence.run_id == run_id)
+                            .execution_options(populate_existing=True)
+                        )
+                    ).all()
+                )
+                critic = await self._critic_in_tx(run_id)
+                current = compute_evidence_snapshot(sources, evidence, critic)
+                if current.digest != approval.evidence_snapshot_hash:
+                    raise SnapshotMismatch(
+                        run_id,
+                        "Evidence snapshot changed after the approval gate opened.",
+                    )
+            elif expected_snapshot_hash is not None:
+                raise SnapshotMismatch(
+                    run_id,
+                    "Pending approval is not bound to an evidence snapshot.",
+                )
             now = _now()
             approval.status = "approved"
             approval.reviewer_instruction = note
@@ -764,10 +1063,16 @@ class ResearchRepository:
             run.current_phase = frontend_status(new_status).phase
             run.version += 1
             run.updated_at = now
+            payload: dict[str, object] = {
+                "from": RunStatus.WAITING_APPROVAL.value,
+                "to": new_status.value,
+            }
+            if approval.evidence_snapshot_hash is not None:
+                payload["snapshot_hash"] = approval.evidence_snapshot_hash
             await self._append_event(
                 run_id=run_id,
                 event_type=RunEvent.APPROVE.value,
-                payload={"from": RunStatus.WAITING_APPROVAL.value, "to": new_status.value},
+                payload=payload,
                 timestamp=now,
             )
         return run
@@ -785,14 +1090,18 @@ class ResearchRepository:
             if already is not None:
                 raise TransitionConflict(run_id, "This run was already revised.")
             approval = await self.session.scalar(
-                select(Approval).where(Approval.run_id == run_id, Approval.status == "pending")
+                select(Approval)
+                .where(Approval.run_id == run_id, Approval.status == "pending")
+                .with_for_update()
             )
             if approval is None:
                 raise TransitionConflict(run_id)
             tasks = list(
                 (
                     await self.session.scalars(
-                        select(ResearchTask).where(ResearchTask.run_id == run_id)
+                        select(ResearchTask)
+                        .where(ResearchTask.run_id == run_id)
+                        .with_for_update()
                     )
                 ).all()
             )
@@ -815,6 +1124,9 @@ class ResearchRepository:
                     version=1,
                 )
             )
+            critic = await self._critic_in_tx(run_id, tasks)
+            if critic is not None:
+                _reset_task(critic, status="queued", clear_output=True)
             approval.status = "revised"
             approval.reviewer_instruction = note
             approval.resolved_at = now
@@ -859,6 +1171,7 @@ class ResearchRepository:
                 else:
                     task.status = "ready"
                 task.lease_expires_at = None
+                task.version += 1
         return run
 
     async def resume_run(self, run_id: uuid.UUID) -> ResearchRun:

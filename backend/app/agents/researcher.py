@@ -30,6 +30,7 @@ async def research_task(
     *,
     run_id,
     attempt: int,
+    expected_version: int | None = None,
     refresh: Callable[[], Awaitable[None]] | None = None,
     demo_mode: bool | None = None,
 ) -> dict[str, object]:
@@ -49,6 +50,7 @@ async def research_task(
         run_id=run_id,
         task_id=task.id,
         attempt=attempt,
+        expected_version=expected_version,
     )
     tool_results: list[dict[str, object]] = [{"tool": "web_search", "result": hits}]
     sources: list[NewSource] = []
@@ -66,6 +68,7 @@ async def research_task(
                 run_id=run_id,
                 task_id=task.id,
                 attempt=attempt,
+                expected_version=expected_version,
             )
         except ToolError as exc:
             if exc.error_class is not ErrorClass.PERMANENT:
@@ -112,6 +115,8 @@ async def research_task(
         output=output,
         sources=sources,
         evidence=evidence,
+        expected_attempt=attempt,
+        expected_version=expected_version,
     )
     return output
 

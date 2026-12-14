@@ -120,11 +120,20 @@ async def _execute(
     if fresh_run.status != RunStatus.RUNNING.value:
         return
     started = clock()
+    claimed_attempt = task.attempt_count
+    claimed_version = task.version
 
     async def refresh() -> None:
         nonlocal started
         if clock() - started >= REFRESH_AFTER:
-            await repo.refresh_lease(run.id, task.id, now=clock(), lease=LEASE)
+            await repo.refresh_lease(
+                run.id,
+                task.id,
+                now=clock(),
+                lease=LEASE,
+                expected_attempt=claimed_attempt,
+                expected_version=claimed_version,
+            )
             started = clock()
 
     try:
@@ -132,30 +141,44 @@ async def _execute(
             "agent.research",
             run_id=str(run.id),
             task_id=task.id,
-            attempt_id=str(task.attempt_count),
+            attempt_id=str(claimed_attempt),
         ):
             await research_task(
                 gateway,
                 repo,
                 task,
                 run_id=run.id,
-                attempt=task.attempt_count,
+                attempt=claimed_attempt,
+                expected_version=claimed_version,
                 refresh=refresh,
                 demo_mode=override_demo,
             )
     except BudgetExhausted as exc:
-        await repo.fail_task(
-            run.id,
-            task.id,
-            {"class": ErrorClass.BUDGET.value, "message": str(exc)},
-        )
-        await repo.fail_run(run.id, RunStatus.RUNNING, run.version, str(exc))
+        try:
+            await repo.fail_task(
+                run.id,
+                task.id,
+                {"class": ErrorClass.BUDGET.value, "message": str(exc)},
+                expected_attempt=claimed_attempt,
+                expected_version=claimed_version,
+            )
+        except TransitionConflict:
+            return
+        try:
+            await repo.fail_run(run.id, RunStatus.RUNNING, run.version, str(exc))
+        except TransitionConflict:
+            return
     except ToolError as exc:
-        await repo.fail_task(
-            run.id,
-            task.id,
-            {"class": exc.error_class.value, "message": str(exc)},
-        )
+        try:
+            await repo.fail_task(
+                run.id,
+                task.id,
+                {"class": exc.error_class.value, "message": str(exc)},
+                expected_attempt=claimed_attempt,
+                expected_version=claimed_version,
+            )
+        except TransitionConflict:
+            return
     except TransitionConflict:
         return
 

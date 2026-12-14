@@ -79,10 +79,11 @@ export function postControl(id: string, action: "pause" | "resume" | "cancel") {
   return request<Run>(`/api/runs/${id}/${action}`, { method: "POST" });
 }
 
-export function approveRun(id: string, note: string) {
+export function approveRun(id: string, note: string, snapshotHash?: string) {
+  const payload = snapshotHash ? { note, snapshotHash } : { note };
   return request<Run>(`/api/runs/${id}/approve`, {
     method: "POST",
-    body: JSON.stringify({ note }),
+    body: JSON.stringify(payload),
   });
 }
 

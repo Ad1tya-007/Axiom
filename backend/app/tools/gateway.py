@@ -23,10 +23,11 @@ from app.domain.budgets import (
     backoff_delay,
     classify_error,
 )
+from app.domain.state_machine import RunStatus
 from app.evaluation.fault_injection import configured_fault, pause_path, take_tool_fault, worker_crash_due
 from app.observability.tracing import span
 from app.persistence.models import ExecutionEvent, ResearchRun, ResearchTask, ToolCall
-from app.persistence.repositories import ResearchRepository
+from app.persistence.repositories import ResearchRepository, TransitionConflict
 from app.tools.calculate import calculate
 from app.tools.fetch import fetch_page
 from app.tools.search import web_search
@@ -85,9 +86,9 @@ def _canonical(payload: Any) -> str:
     return json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
 
 
-def _key(run_id: uuid.UUID, task_id: str, attempt: int, name: str, payload: Any) -> str:
+def _key(run_id: uuid.UUID, task_id: str, name: str, payload: Any) -> str:
     digest = hashlib.sha256(_canonical(payload).encode()).hexdigest()
-    return f"{run_id}:{task_id}:{attempt}:{name}:{digest}"
+    return f"{run_id}:{task_id}:{name}:{digest}"
 
 
 def _truncate(value: Any) -> Any:
@@ -124,6 +125,7 @@ class ToolGateway:
         run_id: uuid.UUID,
         task_id: str,
         attempt: int,
+        expected_version: int | None = None,
     ) -> Any:
         if name not in self.tools:
             raise ToolError(f"unknown tool {name}", ErrorClass.PERMANENT)
@@ -131,9 +133,17 @@ class ToolGateway:
             from app.domain.schemas import WebSearchInput
 
             payload = WebSearchInput.model_validate(payload).model_dump()
-        key = _key(run_id, task_id, attempt, name, payload)
+        key = _key(run_id, task_id, name, payload)
         try:
-            await self._claim(run_id, task_id, attempt, name, key, payload)
+            await self._claim(
+                run_id,
+                task_id,
+                attempt,
+                name,
+                key,
+                payload,
+                expected_version=expected_version,
+            )
         except _Stored as stored:
             return stored.result
         fault = await self._fault_name(run_id)
@@ -142,7 +152,17 @@ class ToolGateway:
         try:
             self.budget.consume_tool_call()
         except BudgetExhausted as exc:
-            await self._record(run_id, task_id, "tool.failed", ErrorClass.BUDGET, str(exc), None)
+            await self._record(
+                run_id,
+                task_id,
+                "tool.failed",
+                ErrorClass.BUDGET,
+                str(exc),
+                None,
+                key,
+                attempt=attempt,
+                expected_version=expected_version,
+            )
             raise
         injected = _injected_fault(str(run_id), task_id, fault)
         result, error_class, message = self._invoke(name, payload, injected, run_id=run_id, task_id=task_id)
@@ -155,11 +175,65 @@ class ToolGateway:
                     run_id, task_id, key, name, pause_path=pause_path(str(run_id))
                 )
         if error_class is not None:
-            await self._record(run_id, task_id, "tool.failed", error_class, message, None)
+            await self._record(
+                run_id,
+                task_id,
+                "tool.failed",
+                error_class,
+                message,
+                None,
+                key,
+                attempt=attempt,
+                expected_version=expected_version,
+            )
             raise ToolError(message, error_class)
         stored = _truncate(result)
-        await self._record(run_id, task_id, "tool.completed", None, "", stored, key)
+        await self._record(
+            run_id,
+            task_id,
+            "tool.completed",
+            None,
+            "",
+            stored,
+            key,
+            attempt=attempt,
+            expected_version=expected_version,
+        )
         return stored
+
+    async def _assert_fence_in_tx(
+        self,
+        run_id: uuid.UUID,
+        task_id: str,
+        *,
+        attempt: int | None,
+        expected_version: int | None,
+    ) -> None:
+        run = await self.session.get(ResearchRun, run_id, with_for_update=True)
+        if run is None:
+            raise TransitionConflict(run_id, "Run was not found.")
+        if run.status != RunStatus.RUNNING.value:
+            raise TransitionConflict(
+                run_id,
+                f"Cannot execute tool for task {task_id} while run is {run.status}.",
+            )
+        task = await self.session.get(ResearchTask, (task_id, run_id), with_for_update=True)
+        if task is None or task.status != "running":
+            status = task.status if task is not None else "missing"
+            raise TransitionConflict(
+                run_id,
+                f"Task {task_id} is not running (status={status}).",
+            )
+        if attempt is not None and task.attempt_count != attempt:
+            raise TransitionConflict(
+                run_id,
+                f"Task {task_id} attempt mismatch (expected {attempt}, current {task.attempt_count}).",
+            )
+        if expected_version is not None and task.version != expected_version:
+            raise TransitionConflict(
+                run_id,
+                f"Task {task_id} version mismatch (expected {expected_version}, current {task.version}).",
+            )
 
     async def _claim(
         self,
@@ -169,9 +243,17 @@ class ToolGateway:
         name: str,
         key: str,
         payload: Any,
+        *,
+        expected_version: int | None = None,
     ) -> None:
         try:
             async with self.session.begin():
+                await self._assert_fence_in_tx(
+                    run_id,
+                    task_id,
+                    attempt=attempt,
+                    expected_version=expected_version,
+                )
                 existing = await self._locked(key)
                 if existing is None:
                     self.session.add(
@@ -188,19 +270,28 @@ class ToolGateway:
                         )
                     )
                     return
-                self._reuse(existing)
+                self._reuse(existing, attempt)
         except IntegrityError:
             async with self.session.begin():
+                await self._assert_fence_in_tx(
+                    run_id,
+                    task_id,
+                    attempt=attempt,
+                    expected_version=expected_version,
+                )
                 existing = await self._locked(key)
                 if existing is None:
                     raise
-                self._reuse(existing)
+                self._reuse(existing, attempt)
 
-    def _reuse(self, existing: ToolCall) -> None:
+    def _reuse(self, existing: ToolCall, attempt: int) -> None:
         if existing.status == "committed" and existing.response_json is not None:
             raise _Stored(existing.response_json.get("result"))
         if existing.created_at + self.lease > self.now():
             raise GatewayConflict(existing.idempotency_key)
+        existing.created_at = self.now()
+        existing.attempt = attempt
+        existing.error_class = None
 
     async def _locked(self, key: str) -> ToolCall | None:
         return await self.session.scalar(
@@ -260,17 +351,28 @@ class ToolGateway:
         message: str,
         result: Any,
         key: str | None = None,
+        *,
+        attempt: int | None = None,
+        expected_version: int | None = None,
     ) -> None:
         async with self.session.begin():
-            run = await self.session.get(ResearchRun, run_id)
-            if result is not None and run is not None and run.status == "CANCELLED":
-                return
-            if key is not None and result is not None:
+            await self._assert_fence_in_tx(
+                run_id,
+                task_id,
+                attempt=attempt,
+                expected_version=expected_version,
+            )
+            if key is not None:
                 row = await self._locked(key)
                 if row is not None:
-                    row.status = "committed"
-                    row.response_json = {"result": result}
-                    row.committed_at = self.now()
+                    if result is not None:
+                        row.status = "committed"
+                        row.response_json = {"result": result}
+                        row.error_class = None
+                        row.committed_at = self.now()
+                    elif error_class is not None and row.status != "committed":
+                        row.error_class = error_class.value
+                        row.created_at = self.now() - self.lease - timedelta(seconds=1)
             payload: dict[str, object] = {"message": message}
             if error_class is not None:
                 payload["error_class"] = error_class.value
@@ -295,9 +397,9 @@ class ToolGateway:
     ) -> None:
         """Sit after the tool returns and before the result is stored.
 
-        The in-flight tool lease is expired and the task returns to ready at the
-        same attempt, so a restarted worker runs the tool again and then stores
-        one row.
+        The in-flight tool lease is expired and the task returns to ready, so a
+        restarted worker reclaims the task, runs the tool again, and collapses
+        the stored result onto the same idempotency key.
         """
 
         pause = pause_path if pause_path is not None else os.environ.get("AXIOM_CRASH_PAUSE_FILE")
@@ -311,8 +413,7 @@ class ToolGateway:
             if task is not None and task.status == "running":
                 task.status = "ready"
                 task.lease_expires_at = None
-                if task.attempt_count > 0:
-                    task.attempt_count -= 1
+                task.version += 1
         if pause:
             with open(pause, "w", encoding="utf-8") as handle:
                 handle.write(f"{name}\n{key}\n")

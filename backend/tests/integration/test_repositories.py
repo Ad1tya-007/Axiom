@@ -61,6 +61,9 @@ def _evidence(index: int, claim: str) -> NewEvidence:
 
 async def _run_and_task(repo: ResearchRepository) -> tuple[uuid.UUID, str]:
     run = await repo.create_run(question="How does replay work?", configuration={"depth": "survey"})
+    await repo.apply_transition(run.id, "CREATED", run.version, RunEvent.START_PLANNING)
+    run = await repo.get_run(run.id)
+    await repo.apply_transition(run.id, "PLANNING", run.version, RunEvent.ACCEPT_PLAN)
     await repo.create_task(
         run_id=run.id,
         task_id="research-1",
@@ -70,6 +73,11 @@ async def _run_and_task(repo: ResearchRepository) -> tuple[uuid.UUID, str]:
         dependencies=[],
         assigned_worker="researcher",
     )
+    async with repo.session.begin():
+        task = await repo.get_task(run.id, "research-1")
+        assert task is not None
+        task.status = "running"
+        task.attempt_count = 1
     return run.id, "research-1"
 
 
@@ -165,6 +173,11 @@ async def _rollback_second_commit() -> None:
                 dependencies=["research-1"],
                 assigned_worker="researcher",
             )
+            async with session.begin():
+                second = await repo.get_task(run_id, "research-2")
+                assert second is not None
+                second.status = "running"
+                second.attempt_count = 1
             with pytest.raises(IntegrityError):
                 await repo.commit_task_success(
                     run_id=run_id,
