@@ -19,6 +19,7 @@ import {
 import { subscribeRunEvents } from "@/lib/sse";
 import {
   applyActivityToGraph,
+  isStaleRunUpdate,
   lastActivitySequence,
   mergeActivityEvents,
   mergeListedRuns,
@@ -116,7 +117,7 @@ let cache: Cache = {
 };
 const elapsedSeeds = new Map<string, number>();
 const refreshInFlight = new Map<string, Promise<void>>();
-const refreshQueued = new Set<string>();
+const refreshQueued = new Map<string, Promise<void>>();
 
 function emit() {
   listeners.forEach((listener) => listener());
@@ -167,6 +168,10 @@ function patchNode(runId: string, event: ActivityEvent) {
 async function runRefresh(id: string) {
   try {
     const [run, graph] = await Promise.all([getRun(id), getGraph(id)]);
+    const cached = cache.runs.find((item) => item.id === run.id);
+    if (isStaleRunUpdate(cached, run)) {
+      return;
+    }
     const missing = { ...cache.missing };
     delete missing[run.id];
     const runs = upsertRun(cache.runs, withClock(run));
@@ -196,14 +201,17 @@ async function runRefresh(id: string) {
 function refreshRun(id: string): Promise<void> {
   const active = refreshInFlight.get(id);
   if (active) {
-    refreshQueued.add(id);
-    return active;
+    const queued = refreshQueued.get(id);
+    if (queued) return queued;
+    const next = active.then(() => {
+      refreshQueued.delete(id);
+      return refreshRun(id);
+    });
+    refreshQueued.set(id, next);
+    return next;
   }
   const promise = runRefresh(id).finally(() => {
     refreshInFlight.delete(id);
-    if (refreshQueued.delete(id)) {
-      void refreshRun(id);
-    }
   });
   refreshInFlight.set(id, promise);
   return promise;

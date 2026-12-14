@@ -4,6 +4,7 @@ import test from "node:test";
 import { openRunEventStream } from "../lib/sse-stream.ts";
 import {
   applyActivityToGraph,
+  isStaleRunUpdate,
   lastActivitySequence,
   mergeActivityEvents,
   mergeListedRuns,
@@ -81,6 +82,7 @@ function makeDetailedWaitingRun(overrides = {}) {
       note: "",
       unresolved: [],
       outline: [{ id: "summary", label: "Executive summary" }],
+      snapshotHash: "a".repeat(64),
       collected,
     },
     collected,
@@ -88,7 +90,7 @@ function makeDetailedWaitingRun(overrides = {}) {
   };
 }
 
-test("fresh-tab listRuns hydration preserves approval decision and collected evidence", () => {
+test("fresh-tab listRuns hydration preserves approval decision, snapshotHash, and collected evidence", () => {
   const detailed = makeDetailedWaitingRun();
   const listedSummary = {
     ...detailed,
@@ -102,6 +104,7 @@ test("fresh-tab listRuns hydration preserves approval decision and collected evi
   const merged = mergeListedRuns([detailed], [listedSummary]);
   assert.equal(merged.length, 1);
   assert.deepEqual(merged[0].approval, detailed.approval);
+  assert.equal(merged[0].approval?.snapshotHash, detailed.approval.snapshotHash);
   assert.deepEqual(merged[0].collected, detailed.collected);
 
   // Scenario B: run is older than the newest 50 runs so GET /api/runs omits it.
@@ -114,6 +117,7 @@ test("fresh-tab listRuns hydration preserves approval decision and collected evi
   assert.equal(mergedOlder.length, 2);
   const kept = mergedOlder.find((item) => item.id === detailed.id);
   assert.deepEqual(kept, detailed);
+  assert.equal(kept?.approval?.snapshotHash, detailed.approval.snapshotHash);
 
   // Scenario C: stale listRuns snapshot does not overwrite a newer detail fetch.
   const staleSummary = {
@@ -126,6 +130,7 @@ test("fresh-tab listRuns hydration preserves approval decision and collected evi
   const mergedAgainstStale = mergeListedRuns([detailed], [staleSummary]);
   assert.equal(mergedAgainstStale[0].status, "awaiting_review");
   assert.deepEqual(mergedAgainstStale[0].approval, detailed.approval);
+  assert.equal(mergedAgainstStale[0].approval?.snapshotHash, detailed.approval.snapshotHash);
 
   // Scenario D: newer stage transition clears stale pending approval.
   const newerCompleted = {
@@ -139,6 +144,30 @@ test("fresh-tab listRuns hydration preserves approval decision and collected evi
   const mergedCompleted = mergeListedRuns([detailed], [newerCompleted]);
   assert.equal(mergedCompleted[0].status, "completed");
   assert.equal(mergedCompleted[0].approval, undefined);
+
+  // Scenario E: newer WAITING_APPROVAL summary after a revision cycle drops stale snapshotHash.
+  const revisedWaiting = {
+    ...listedSummary,
+    sourceCount: 2,
+    updatedAt: "2026-12-14T10:03:00Z",
+  };
+  const mergedRevised = mergeListedRuns([detailed], [revisedWaiting]);
+  assert.equal(mergedRevised[0].status, "awaiting_review");
+  assert.equal(mergedRevised[0].sourceCount, 2);
+  assert.equal(mergedRevised[0].approval, undefined);
+  assert.equal(mergedRevised[0].collected, undefined);
+});
+
+test("isStaleRunUpdate rejects older timestamps while allowing equal or newer updates", () => {
+  const cached = makeDetailedWaitingRun({ updatedAt: "2026-12-14T10:01:00Z" });
+  const older = makeDetailedWaitingRun({ updatedAt: "2026-12-14T10:00:30Z" });
+  const equal = makeDetailedWaitingRun({ updatedAt: "2026-12-14T10:01:00Z" });
+  const newer = makeDetailedWaitingRun({ updatedAt: "2026-12-14T10:02:00Z" });
+
+  assert.equal(isStaleRunUpdate(undefined, older), false);
+  assert.equal(isStaleRunUpdate(cached, older), true);
+  assert.equal(isStaleRunUpdate(cached, equal), false);
+  assert.equal(isStaleRunUpdate(cached, newer), false);
 });
 
 test("SSE replay on reopened tab keeps critic waiting_approval and deduplicates events in order", () => {
