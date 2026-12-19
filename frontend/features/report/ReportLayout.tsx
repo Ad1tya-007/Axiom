@@ -3,15 +3,16 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@ui-sdk/react/tooltip';
-import { BookOpen, Download, FileText, Waypoints } from 'lucide-react';
+import { BookOpen, Download, FileText, ShieldCheck, Waypoints } from 'lucide-react';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { ReportSection } from '@/features/report/ReportSection';
 import { RichText } from '@/features/report/CitationChip';
 import { SourceDrawer } from '@/features/report/SourceDrawer';
-import { formatDate, formatPercent } from '@/lib/formatters';
-import { downloadRunReport } from '@/lib/api';
+import { formatDate, formatPercent, formatTimestamp } from '@/lib/formatters';
+import { downloadRunReport, downloadRunTrace } from '@/lib/api';
+import { shortHash } from '@/lib/trace-format';
 import { useWorkspace } from '@/lib/workspace';
 
 export function ReportLayout({ runId }: { runId: string }) {
@@ -214,6 +215,72 @@ export function ReportLayout({ runId }: { runId: string }) {
             </p>
           </div>
 
+          <div className="panel panel-pad provenance-card">
+            <div className="provenance-card-head">
+              <ShieldCheck aria-hidden="true" width={14} height={14} />
+              <p className="meta-label" style={{ margin: 0 }}>
+                Provenance &amp; approval
+              </p>
+            </div>
+            {report.approvalAudit ? (
+              <dl className="provenance-kv">
+                {report.approvalAudit.snapshotHash ? (
+                  <>
+                    <dt>Snapshot</dt>
+                    <dd>
+                      <code
+                        className="trace-hash"
+                        title={report.approvalAudit.snapshotHash}>
+                        {shortHash(report.approvalAudit.snapshotHash)}
+                      </code>
+                    </dd>
+                  </>
+                ) : null}
+                {report.approvalAudit.resolvedAt ? (
+                  <>
+                    <dt>Approved</dt>
+                    <dd>{formatTimestamp(report.approvalAudit.resolvedAt)}</dd>
+                  </>
+                ) : null}
+                {report.approvalAudit.excludedSourceCount > 0 ? (
+                  <>
+                    <dt>Excluded</dt>
+                    <dd>
+                      <span className="trace-badge is-warning">
+                        {report.approvalAudit.excludedSourceCount}{' '}
+                        {report.approvalAudit.excludedSourceCount === 1
+                          ? 'source'
+                          : 'sources'}
+                      </span>
+                    </dd>
+                  </>
+                ) : null}
+              </dl>
+            ) : (
+              <p className="meta" style={{ margin: '8px 0 0' }}>
+                Auto-approved or unpinned synthesis.
+              </p>
+            )}
+            {report.approvalAudit?.note?.trim() ? (
+              <p className="provenance-note">
+                <span className="meta-label">Guidance</span>
+                <span>{report.approvalAudit.note.trim()}</span>
+              </p>
+            ) : null}
+            <button
+              type="button"
+              className="btn btn-sm provenance-download-btn"
+              onClick={() => {
+                void downloadRunTrace(run.id).then(
+                  () => announce('Downloaded the execution trace.'),
+                  () => announce('The execution trace could not be downloaded.'),
+                );
+              }}>
+              <Download aria-hidden="true" width={13} height={13} />
+              Download trace (JSON)
+            </button>
+          </div>
+
           <div className="panel panel-pad">
             <p className="meta-label">All sources ({report.sources.length})</p>
             <ul className="rail-sources-list">
@@ -238,6 +305,7 @@ export function ReportLayout({ runId }: { runId: string }) {
       </article>
 
       <SourceDrawer
+        runId={run.id}
         source={source}
         onOpenChange={(open) => !open && setSourceId(null)}
       />

@@ -54,6 +54,57 @@ export type Run = {
   metrics?: RunMetrics;
 };
 
+export type ToolCallStatus = "ok" | "failed" | "blocked" | "started";
+
+export type ToolCallRecord = {
+  id: string;
+  taskId: string;
+  attempt: number;
+  toolName: string;
+  status: ToolCallStatus;
+  rawStatus: string;
+  query: string | null;
+  url: string | null;
+  expression: string | null;
+  target: string;
+  latencyMs: number | null;
+  retryCount: number;
+  cacheHits: number;
+  policyBlocked: boolean;
+  errorClass: string | null;
+  errorMessage: string | null;
+  createdAt: string;
+  committedAt: string | null;
+};
+
+export type ProvenanceEvidence = {
+  id: string;
+  taskId: string;
+  claim: string;
+  passage: string;
+  evidenceType: string;
+  supportStatus: string;
+  semanticSupport?: string;
+};
+
+export type SourceProvenance = {
+  taskId: string | null;
+  taskTitle: string | null;
+  fetchStatus: string;
+  searchQuery: string | null;
+  evidence: ProvenanceEvidence[];
+  toolCalls?: ToolCallRecord[];
+};
+
+export type ReportApprovalAudit = {
+  snapshotHash: string | null;
+  preDecisionSnapshotHash?: string | null;
+  resolvedAt: string | null;
+  excludedSourceCount: number;
+  excludedEvidenceCount?: number;
+  note: string;
+};
+
 export type Source = {
   id: string;
   title: string;
@@ -62,6 +113,7 @@ export type Source = {
   publisher: string;
   retrievedAt: string;
   excerpt: string;
+  provenance?: SourceProvenance;
 };
 
 export type NodeError = {
@@ -87,6 +139,7 @@ export type GraphNode = {
   output: Record<string, unknown> | null;
   error?: NodeError;
   sources: Source[];
+  toolCalls?: ToolCallRecord[];
   position: { x: number; y: number };
 };
 
@@ -145,6 +198,130 @@ export type Report = {
   blocks: ReportBlock[];
   sources: Source[];
   limitations: string[];
+  approvalAudit?: ReportApprovalAudit;
+};
+
+export type PlanDiff = {
+  added: string[];
+  removed: string[];
+  modified: {
+    taskId: string;
+    before: Record<string, unknown>;
+    after: Record<string, unknown>;
+  }[];
+};
+
+export type ApprovalAuditEntry = {
+  id: string;
+  gate: "plan" | "evidence" | string;
+  status: string;
+  note: string;
+  createdAt: string;
+  resolvedAt: string | null;
+  snapshotHash: string | null;
+  preDecisionSnapshotHash: string | null;
+  effectiveSnapshotHash: string | null;
+  planDiff: PlanDiff | null;
+  allowedDomains: string[] | null;
+  blockedDomains: string[] | null;
+  excludedSourceIds: string[];
+  excludedEvidenceIds: string[];
+  targetTaskIds: string[];
+  createdTaskIds: string[];
+};
+
+export type TraceTask = {
+  id: string;
+  taskType: string;
+  title: string;
+  question: string;
+  dependencies: string[];
+  status: string;
+  worker: string;
+  attempt: number;
+  maxAttempts: number;
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  durationMs: number | null;
+  summary: string;
+  error?: { class: string; message: string };
+  toolCallCount: number;
+  sourceCount: number;
+  evidenceCount: number;
+};
+
+export type TraceSource = Source & {
+  fetchStatus: string;
+  excluded: boolean;
+  producingTaskIds: string[];
+};
+
+export type TraceEvidence = ProvenanceEvidence & {
+  sourceId: string;
+  excluded: boolean;
+  createdAt: string;
+};
+
+export type TraceCitationProvenance = {
+  index: number;
+  sourceId: string;
+  citedCount: number;
+  searchQuery: string | null;
+  source: Source & { fetchStatus: string };
+  evidence: ProvenanceEvidence[];
+  tasks: {
+    id: string;
+    title: string;
+    question: string;
+    status: string;
+    searchQuery: string | null;
+  }[];
+  toolCalls: ToolCallRecord[];
+};
+
+export type RunTrace = {
+  run: {
+    id: string;
+    question: string;
+    status: RunStatus;
+    backendStatus: string;
+    phase: string;
+    errorSummary: string | null;
+    config: Partial<RunConfig>;
+    caps: { toolCallCap: number; iterationCap: number };
+    metrics: {
+      toolCalls: number;
+      toolCallCap: number;
+      iterations: number;
+      iterationCap: number;
+      retries: number;
+    };
+    createdAt: string | null;
+    startedAt: string | null;
+    updatedAt: string | null;
+    completedAt: string | null;
+    durationMs: number | null;
+    hasReport: boolean;
+  };
+  plan: {
+    proposedTasks: PlanApprovalTask[];
+    executedTasks: PlanApprovalTask[];
+    diff: PlanDiff | null;
+    preDecisionPlanHash: string | null;
+    effectivePlanHash: string | null;
+    replanCount: number;
+    guardrails: {
+      allowedDomains: string[];
+      blockedDomains: string[];
+    };
+  };
+  tasks: TraceTask[];
+  toolCalls: ToolCallRecord[];
+  sources: TraceSource[];
+  evidence: TraceEvidence[];
+  approvals: ApprovalAuditEntry[];
+  citations: TraceCitationProvenance[];
 };
 
 export type EvalStatus = "passed" | "partial" | "failed" | "not_run";

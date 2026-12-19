@@ -12,15 +12,16 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { LiveDuration, LiveStarted } from "@/components/ui/LiveDuration";
 import { LoadingSkeleton } from "@/components/ui/LoadingSkeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
-import { ActivityTimeline } from "@/features/graph/ActivityTimeline";
 import { ApprovalPanel } from "@/features/graph/ApprovalPanel";
+import { ExecutionLogPanel } from "@/features/graph/ExecutionLogPanel";
 import { FailedRunPanel } from "@/features/graph/FailedRunPanel";
 import { NodeInspector } from "@/features/graph/NodeInspector";
 import { PlanApprovalPanel } from "@/features/graph/PlanApprovalPanel";
-import { downloadCollectedEvidence } from "@/lib/api";
+import { downloadCollectedEvidence, downloadRunTrace } from "@/lib/api";
 import { formatConfig, formatDuration, formatTimestamp } from "@/lib/formatters";
-import type { GraphNode, RunStatus } from "@/lib/types";
+import type { RunStatus } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
+import { resolveSelectedNodeId } from "@/lib/workspace-state";
 
 const GraphCanvas = dynamic(
   () => import("@/features/graph/GraphCanvas").then((mod) => mod.GraphCanvas),
@@ -40,21 +41,18 @@ function subscribeWide(onChange: () => void) {
   return () => media.removeEventListener("change", onChange);
 }
 
-function preferredNode(nodes: GraphNode[]) {
-  return (
-    nodes.find((node) => node.state === "running") ??
-    nodes.find((node) => node.state === "waiting_approval") ??
-    nodes.find((node) => node.state === "failed") ??
-    nodes.find((node) => node.state === "retry") ??
-    nodes[0]
-  )?.id ?? null;
-}
-
-export function RunWorkspace({ runId }: { runId: string }) {
+export function RunWorkspace({
+  runId,
+  initialNodeId = null,
+}: {
+  runId: string;
+  initialNodeId?: string | null;
+}) {
   const router = useRouter();
   const workspace = useWorkspace();
   const run = workspace.getRun(runId);
   const graph = workspace.getGraph(runId);
+  const trace = workspace.getTrace(runId);
   const events = workspace.getActivity(runId);
   const [picked, setPicked] = useState<{ runId: string; id: string | null } | null>(null);
   const [inspectOpen, setInspectOpen] = useState(false);
@@ -64,7 +62,9 @@ export function RunWorkspace({ runId }: { runId: string }) {
     () => true,
   );
   const watchRun = workspace.watchRun;
-  const selectedId = picked?.runId === runId ? picked.id : graph ? preferredNode(graph.nodes) : null;
+  const selectedId = graph
+    ? resolveSelectedNodeId(graph.nodes, picked, runId, initialNodeId)
+    : null;
 
   useEffect(() => watchRun(runId), [runId, watchRun]);
 
@@ -138,9 +138,36 @@ export function RunWorkspace({ runId }: { runId: string }) {
     }
   }
 
+  async function saveTrace() {
+    try {
+      await downloadRunTrace(run!.id);
+      workspace.announce("Saved execution trace (JSON).");
+    } catch {
+      workspace.announce("Execution trace could not be downloaded.");
+    }
+  }
+
+  const deepLinkedToTools =
+    Boolean(initialNodeId) &&
+    picked?.runId !== runId &&
+    selected?.id === initialNodeId &&
+    (selected.toolCalls?.length ?? 0) > 0;
+
   const graphPane = <GraphCanvas graph={graph} selectedId={selectedId} onSelect={select} />;
-  const activity = <ActivityTimeline events={events} disconnected={workspace.isDisconnected(runId)} />;
-  const inspector = <NodeInspector node={selected} />;
+  const activity = (
+    <ExecutionLogPanel
+      events={events}
+      trace={trace}
+      nodes={graph.nodes}
+      selectedNodeId={selectedId}
+      onSelectNode={select}
+      onDownloadTrace={() => void saveTrace()}
+      disconnected={workspace.isDisconnected(runId)}
+    />
+  );
+  const inspector = (
+    <NodeInspector node={selected} initialTab={deepLinkedToTools ? "tools" : "overview"} />
+  );
 
   return (
     <div className="run-screen">
@@ -227,6 +254,7 @@ export function RunWorkspace({ runId }: { runId: string }) {
             <DropdownMenu
               items={[
                 { value: "copy", label: "Copy run id" },
+                { value: "save-trace", label: "Export trace (.json)" },
                 {
                   value: "save-md",
                   label: "Save collected data (.md)",
@@ -244,6 +272,7 @@ export function RunWorkspace({ runId }: { runId: string }) {
                   void navigator.clipboard.writeText(run.id);
                   workspace.announce(`Copied ${run.id}`);
                 }
+                if (value === "save-trace") void saveTrace();
                 if (value === "save-md") void saveCollected("md");
                 if (value === "save-json") void saveCollected("json");
                 if (value === "report" && run.hasReport) router.push(`/runs/${run.id}/report`);

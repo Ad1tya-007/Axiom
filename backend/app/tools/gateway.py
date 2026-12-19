@@ -14,7 +14,13 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from app.core.security import DomainPolicyBlocked, assert_domain_allowed
+from app.core.logging import (
+    sanitize_error_message,
+    sanitize_url,
+    scrub_secrets,
+    sensitive_key,
+)
+from app.core.security import AddressBlocked, DomainPolicyBlocked, assert_domain_allowed
 from app.domain.budgets import (
     TRANSIENT_ATTEMPT_CAP,
     Budget,
@@ -79,11 +85,6 @@ class GatewayConflict(Exception):
     """A fresh in-flight call already owns this idempotency key."""
 
 
-class _Stored(Exception):
-    def __init__(self, result: Any) -> None:
-        self.result = result
-
-
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -104,6 +105,61 @@ def _truncate(value: Any) -> Any:
     if len(encoded) <= _OUTPUT_LIMIT:
         return value
     return {"truncated": True, "preview": encoded[:_OUTPUT_LIMIT].decode(errors="replace")}
+
+
+def _strip_secrets(value: Any) -> Any:
+    if isinstance(value, dict):
+        cleaned: dict[str, object] = {}
+        for key, item in value.items():
+            key_str = str(key)
+            if sensitive_key(key_str):
+                continue
+            if key_str.lower() == "url" and isinstance(item, str):
+                cleaned[key_str] = sanitize_url(item)
+            else:
+                cleaned[key_str] = _strip_secrets(item)
+        return cleaned
+    if isinstance(value, list):
+        return [_strip_secrets(item) for item in value]
+    if isinstance(value, str):
+        return scrub_secrets(value)
+    return value
+
+
+def _structured_request(name: str, payload: Any) -> dict[str, object]:
+    raw = payload.model_dump() if hasattr(payload, "model_dump") else payload
+    if name == "web_search":
+        if isinstance(raw, dict):
+            query = scrub_secrets(str(raw.get("query") or "")).strip()
+            result: dict[str, object] = {"query": query}
+            if isinstance(raw.get("max_results"), int) and not isinstance(raw.get("max_results"), bool):
+                result["max_results"] = int(raw["max_results"])
+            return result
+        return {"query": scrub_secrets(str(raw or "")).strip()}
+    if name == "fetch_page":
+        raw_url = raw.get("url") if isinstance(raw, dict) else getattr(raw, "url", raw)
+        return {"url": sanitize_url(str(raw_url or ""))}
+    if name == "calculate":
+        expr = raw.get("expression") if isinstance(raw, dict) else raw
+        return {"expression": scrub_secrets(str(expr or "")).strip()}
+    if isinstance(raw, dict):
+        stripped = _strip_secrets(raw)
+        return stripped if isinstance(stripped, dict) else {}
+    return {"value": scrub_secrets(str(raw or "")).strip()}
+
+
+def _request_target(name: str, request: dict[str, object]) -> str:
+    if name == "web_search":
+        return str(request.get("query") or "")
+    if name == "fetch_page":
+        return str(request.get("url") or "")
+    if name == "calculate":
+        return str(request.get("expression") or "")
+    for key in ("query", "url", "expression", "value"):
+        value = request.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
 
 
 class ToolGateway:
@@ -153,18 +209,20 @@ class ToolGateway:
 
             payload = WebSearchInput.model_validate(payload).model_dump()
         key = _key(run_id, task_id, name, payload)
-        try:
-            await self._claim(
-                run_id,
-                task_id,
-                attempt,
-                name,
-                key,
-                payload,
-                expected_version=expected_version,
-            )
-        except _Stored as stored:
-            return stored.result
+        structured_request = _structured_request(name, payload)
+        target = _request_target(name, structured_request)
+        replayed, cached_result = await self._claim(
+            run_id,
+            task_id,
+            attempt,
+            name,
+            key,
+            structured_request,
+            target=target,
+            expected_version=expected_version,
+        )
+        if replayed:
+            return cached_result
         fault = await self._fault_name(run_id)
         if self.session.in_transaction():
             await self.session.commit()
@@ -179,6 +237,10 @@ class ToolGateway:
                 str(exc),
                 None,
                 key,
+                tool_name=name,
+                target=target,
+                latency_ms=0,
+                retry_count=0,
                 attempt=attempt,
                 expected_version=expected_version,
             )
@@ -191,22 +253,27 @@ class ToolGateway:
                     allowed_domains=self.allowed_domains,
                     blocked_domains=self.blocked_domains,
                 )
-            except DomainPolicyBlocked as exc:
+            except AddressBlocked as exc:
+                safe_msg = sanitize_error_message(str(exc))
                 await self._record(
                     run_id,
                     task_id,
                     "tool.failed",
                     ErrorClass.PERMANENT,
-                    str(exc),
+                    safe_msg,
                     None,
                     key,
+                    tool_name=name,
+                    target=target,
+                    latency_ms=0,
+                    retry_count=0,
                     attempt=attempt,
                     expected_version=expected_version,
                     policy_blocked=True,
                 )
-                raise ToolError(str(exc), ErrorClass.PERMANENT, policy_blocked=True) from exc
+                raise ToolError(safe_msg, ErrorClass.PERMANENT, policy_blocked=True) from exc
         injected = _injected_fault(str(run_id), task_id, fault)
-        result, error_class, message, policy_blocked = self._invoke(
+        result, error_class, message, policy_blocked, latency_ms, retry_count = self._invoke(
             name, payload, injected, run_id=run_id, task_id=task_id
         )
         if error_class is None and name in _EXTERNAL:
@@ -218,19 +285,24 @@ class ToolGateway:
                     run_id, task_id, key, name, pause_path=pause_path(str(run_id))
                 )
         if error_class is not None:
+            safe_msg = sanitize_error_message(message)
             await self._record(
                 run_id,
                 task_id,
                 "tool.failed",
                 error_class,
-                message,
+                safe_msg,
                 None,
                 key,
+                tool_name=name,
+                target=target,
+                latency_ms=latency_ms,
+                retry_count=retry_count,
                 attempt=attempt,
                 expected_version=expected_version,
                 policy_blocked=policy_blocked,
             )
-            raise ToolError(message, error_class, policy_blocked=policy_blocked)
+            raise ToolError(safe_msg, error_class, policy_blocked=policy_blocked)
         stored = _truncate(result)
         await self._record(
             run_id,
@@ -240,6 +312,10 @@ class ToolGateway:
             "",
             stored,
             key,
+            tool_name=name,
+            target=target,
+            latency_ms=latency_ms,
+            retry_count=retry_count,
             attempt=attempt,
             expected_version=expected_version,
         )
@@ -286,10 +362,11 @@ class ToolGateway:
         attempt: int,
         name: str,
         key: str,
-        payload: Any,
+        request_json: dict[str, object],
         *,
+        target: str,
         expected_version: int | None = None,
-    ) -> None:
+    ) -> tuple[bool, Any]:
         try:
             async with self.session.begin():
                 await self._assert_fence_in_tx(
@@ -309,12 +386,23 @@ class ToolGateway:
                             tool_name=name,
                             idempotency_key=key,
                             status="started",
-                            request_json={"payload": _canonical(payload)},
+                            request_json=request_json,
+                            retry_count=0,
+                            cache_hits=0,
+                            policy_blocked=False,
                             created_at=self.now(),
                         )
                     )
-                    return
-                self._reuse(existing, attempt)
+                    return False, None
+                return await self._reuse(
+                    existing,
+                    attempt,
+                    run_id=run_id,
+                    task_id=task_id,
+                    name=name,
+                    request_json=request_json,
+                    target=target,
+                )
         except IntegrityError:
             async with self.session.begin():
                 await self._assert_fence_in_tx(
@@ -326,16 +414,53 @@ class ToolGateway:
                 existing = await self._locked(key)
                 if existing is None:
                     raise
-                self._reuse(existing, attempt)
+                return await self._reuse(
+                    existing,
+                    attempt,
+                    run_id=run_id,
+                    task_id=task_id,
+                    name=name,
+                    request_json=request_json,
+                    target=target,
+                )
 
-    def _reuse(self, existing: ToolCall, attempt: int) -> None:
+    async def _reuse(
+        self,
+        existing: ToolCall,
+        attempt: int,
+        *,
+        run_id: uuid.UUID,
+        task_id: str,
+        name: str,
+        request_json: dict[str, object],
+        target: str,
+    ) -> tuple[bool, Any]:
         if existing.status == "committed" and existing.response_json is not None:
-            raise _Stored(existing.response_json.get("result"))
-        if existing.created_at + self.lease > self.now():
+            existing.cache_hits = (existing.cache_hits or 0) + 1
+            await self.repo._append_event(
+                run_id=run_id,
+                task_id=task_id,
+                event_type="tool.replayed",
+                payload={
+                    "tool_name": name,
+                    "target": target,
+                    "cache_hit": True,
+                    "cache_hits": existing.cache_hits,
+                    "latency_ms": 0,
+                    "message": "replayed cached tool result",
+                },
+                timestamp=self.now(),
+            )
+            return True, existing.response_json.get("result")
+        if existing.error_class is None and existing.created_at + self.lease > self.now():
             raise GatewayConflict(existing.idempotency_key)
         existing.created_at = self.now()
         existing.attempt = attempt
+        existing.request_json = request_json
         existing.error_class = None
+        existing.error_message = None
+        existing.policy_blocked = False
+        return False, None
 
     async def _locked(self, key: str) -> ToolCall | None:
         return await self.session.scalar(
@@ -350,11 +475,14 @@ class ToolGateway:
         *,
         run_id: uuid.UUID | None = None,
         task_id: str = "",
-    ) -> tuple[Any, ErrorClass | None, str, bool]:
+    ) -> tuple[Any, ErrorClass | None, str, bool, int, int]:
+        started = time.monotonic()
         last_class = ErrorClass.PERMANENT
         last_message = "tool failed"
         last_policy_blocked = False
+        retries_used = 0
         for used in range(1, TRANSIENT_ATTEMPT_CAP + 1):
+            retries_used = used - 1
             try:
                 with span(
                     f"tool.{name}",
@@ -366,11 +494,15 @@ class ToolGateway:
                         exc = injected
                         injected = None
                         raise exc
-                    return self.tools[name](payload), None, "", False
+                    result = self.tools[name](payload)
+                    elapsed_ms = max(0, int((time.monotonic() - started) * 1000))
+                    return result, None, "", False, elapsed_ms, retries_used
             except Exception as exc:
                 last_class = getattr(exc, "error_class", None) or classify_error(exc)
                 last_message = str(exc)
-                last_policy_blocked = bool(getattr(exc, "policy_blocked", False))
+                last_policy_blocked = isinstance(exc, AddressBlocked) or bool(
+                    getattr(exc, "policy_blocked", False)
+                )
                 if last_class is not ErrorClass.TRANSIENT or used == TRANSIENT_ATTEMPT_CAP:
                     break
                 retry_after = getattr(exc, "retry_after", None)
@@ -380,7 +512,8 @@ class ToolGateway:
                         retry_after=retry_after if isinstance(retry_after, (int, float)) else None,
                     )
                 )
-        return None, last_class, last_message, last_policy_blocked
+        elapsed_ms = max(0, int((time.monotonic() - started) * 1000))
+        return None, last_class, last_message, last_policy_blocked, elapsed_ms, retries_used
 
     async def _fault_name(self, run_id: uuid.UUID) -> str | None:
         run = await self.session.get(ResearchRun, run_id)
@@ -398,10 +531,15 @@ class ToolGateway:
         result: Any,
         key: str | None = None,
         *,
+        tool_name: str | None = None,
+        target: str = "",
+        latency_ms: int | None = None,
+        retry_count: int = 0,
         attempt: int | None = None,
         expected_version: int | None = None,
         policy_blocked: bool = False,
     ) -> None:
+        safe_message = sanitize_error_message(message) if message else ""
         async with self.session.begin():
             await self._assert_fence_in_tx(
                 run_id,
@@ -412,15 +550,28 @@ class ToolGateway:
             if key is not None:
                 row = await self._locked(key)
                 if row is not None:
+                    row.latency_ms = latency_ms
+                    row.retry_count = retry_count
                     if result is not None:
                         row.status = "committed"
                         row.response_json = {"result": result}
                         row.error_class = None
+                        row.error_message = None
+                        row.policy_blocked = False
                         row.committed_at = self.now()
                     elif error_class is not None and row.status != "committed":
                         row.error_class = error_class.value
-                        row.created_at = self.now() - self.lease - timedelta(seconds=1)
-            payload: dict[str, object] = {"message": message}
+                        row.error_message = safe_message or None
+                        row.policy_blocked = policy_blocked
+            payload: dict[str, object] = {"message": safe_message}
+            if tool_name:
+                payload["tool_name"] = tool_name
+            if target:
+                payload["target"] = target
+            if latency_ms is not None:
+                payload["latency_ms"] = latency_ms
+            if retry_count:
+                payload["retry_count"] = retry_count
             if error_class is not None:
                 payload["error_class"] = error_class.value
             if policy_blocked:

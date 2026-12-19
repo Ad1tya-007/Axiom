@@ -38,6 +38,7 @@ from app.presenters.frontend import (
     present_graph,
     present_report,
     present_run,
+    present_trace,
 )
 
 router = APIRouter(prefix="/api")
@@ -503,8 +504,23 @@ async def read_report(
     run_id: str,
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> dict[str, object]:
-    run, report, sources = await _stored_report(session, run_id)
-    return present_report(run, report, sources)
+    run, report, sources, approved = await _stored_report(session, run_id)
+    repo = ResearchRepository(session)
+    tasks = await repo.list_tasks(run.id)
+    tool_calls = await repo.list_tool_calls(run.id)
+    if approved is not None and approved.snapshot_evidence_ids is not None:
+        evidence = await repo.list_evidence_by_ids(run.id, approved.snapshot_evidence_ids)
+    else:
+        evidence = await repo.list_evidence(run.id)
+    return present_report(
+        run,
+        report,
+        sources,
+        tasks=tasks,
+        evidence=evidence,
+        tool_calls=tool_calls,
+        approval=approved,
+    )
 
 
 @router.get("/runs/{run_id}/report/download")
@@ -512,7 +528,7 @@ async def download_report(
     run_id: str,
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> Response:
-    run, report, _sources = await _stored_report(session, run_id)
+    run, report, _sources, _approved = await _stored_report(session, run_id)
     filename = f"axiom-{run.id}.md"
     return Response(
         content=report.markdown,
@@ -538,7 +554,47 @@ async def _stored_report(session: AsyncSession, run_id: str):
         sources = await repo.list_sources_by_ids(parsed, approved.snapshot_source_ids)
     else:
         sources = await repo.list_sources(parsed)
-    return run, report, sources
+    return run, report, sources, approved
+
+
+async def _load_trace(session: AsyncSession, run_id: str) -> tuple[ResearchRun, dict[str, object]]:
+    repo = ResearchRepository(session)
+    parsed = _parse_run_id(run_id)
+    try:
+        run = await repo.get_run(parsed)
+    except RunNotFound as exc:
+        raise ApiError(404, "not_found", "Run not found.") from exc
+    tasks = await repo.list_tasks(parsed)
+    tool_calls = await repo.list_tool_calls(parsed)
+    sources = await repo.list_sources(parsed)
+    evidence = await repo.list_evidence(parsed)
+    approvals = await repo.list_approvals(parsed)
+    report = await session.get(Report, run.final_report_id) if run.final_report_id is not None else None
+    return run, present_trace(run, tasks, tool_calls, sources, evidence, approvals, report)
+
+
+@router.get("/runs/{run_id}/trace")
+async def read_trace(
+    run_id: str,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> dict[str, object]:
+    _run, payload = await _load_trace(session, run_id)
+    return payload
+
+
+@router.get("/runs/{run_id}/trace/download")
+async def download_trace(
+    run_id: str,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> Response:
+    run, payload = await _load_trace(session, run_id)
+    filename = f"axiom-{run.id}-trace.json"
+    body = json.dumps(payload, indent=2)
+    return Response(
+        content=body,
+        media_type="application/json; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get("/runs/{run_id}/graph")
@@ -557,6 +613,7 @@ async def read_graph(
         await repo.list_tasks(parsed),
         await repo.list_sources(parsed),
         await repo.list_evidence(parsed),
+        tool_calls=await repo.list_tool_calls(parsed),
     )
 
 

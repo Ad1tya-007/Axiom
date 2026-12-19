@@ -8,10 +8,16 @@ import logging
 import re
 import sys
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-_SENSITIVE = ("api_key", "authorization", "token", "secret")
+_SENSITIVE = ("api_key", "apikey", "authorization", "token", "secret", "password")
+_SENSITIVE_QUERY_KEYS = ("api_key", "apikey", "authorization", "token", "secret", "password", "key", "auth")
 _HEADER = re.compile(r"(?i)authorization\s*[:=]\s*\S+(?:\s+\S+)?")
 _BEARER = re.compile(r"(?i)bearer\s+\S+")
+_OPENAI_KEY = re.compile(r"\bsk-[A-Za-z0-9_\-]{6,}\b")
+_KEY_ASSIGN = re.compile(
+    r"(?i)\b(api[_-]?key|apikey|access[_-]?token|auth[_-]?token|secret|password|token)\s*([:=])\s*([^\s&,;'\")\}\]]+)"
+)
 _FIELDS = (
     "run_id",
     "task_id",
@@ -79,10 +85,83 @@ def setup_logging() -> None:
     logger.propagate = False
 
 
+def scrub_secrets(text: str) -> str:
+    """Scrub bearer tokens, API keys, authorization headers, and secret assignments."""
+
+    cleaned = _HEADER.sub("authorization=[redacted]", text)
+    cleaned = _BEARER.sub("bearer [redacted]", cleaned)
+    cleaned = _OPENAI_KEY.sub("[redacted]", cleaned)
+    cleaned = _KEY_ASSIGN.sub(r"\1\2[redacted]", cleaned)
+    return cleaned
+
+
+def sanitize_url(url: str) -> str:
+    """Remove URL userinfo credentials and sensitive query parameter values."""
+
+    raw = url.strip()
+    if not raw:
+        return ""
+    try:
+        parsed = urlsplit(raw)
+    except ValueError:
+        return scrub_secrets(raw)
+    if not parsed.scheme or not parsed.netloc:
+        return scrub_secrets(raw)
+    netloc = parsed.netloc
+    if "@" in netloc:
+        netloc = netloc.rsplit("@", 1)[1]
+    query = parsed.query
+    if query:
+        pairs = parse_qsl(query, keep_blank_values=True)
+        cleaned_pairs: list[tuple[str, str]] = []
+        changed = False
+        for key, value in pairs:
+            folded = key.lower().replace("-", "_")
+            if any(part in folded for part in _SENSITIVE_QUERY_KEYS):
+                cleaned_pairs.append((key, "[redacted]"))
+                changed = True
+            else:
+                scrubbed_val = scrub_secrets(value)
+                if scrubbed_val != value:
+                    changed = True
+                cleaned_pairs.append((key, scrubbed_val))
+        if changed:
+            query = urlencode(cleaned_pairs)
+    rebuilt = urlunsplit((parsed.scheme, netloc, parsed.path, query, parsed.fragment))
+    return scrub_secrets(rebuilt)
+
+
+def sanitize_error_message(message: str, *, max_length: int = 400) -> str:
+    """Return a bounded, secret-free error message."""
+
+    cleaned = " ".join(scrub_secrets(message).split()).strip()
+    if len(cleaned) > max_length:
+        return cleaned[: max(1, max_length - 3)].rstrip() + "..."
+    return cleaned
+
+
+def sanitize_mapping(value: Any) -> Any:
+    """Recursively scrub secrets and drop sensitive keys from structured JSON data."""
+
+    if isinstance(value, dict):
+        cleaned: dict[str, Any] = {}
+        for key, item in value.items():
+            key_str = str(key)
+            if sensitive_key(key_str):
+                cleaned[key_str] = "[redacted]"
+            else:
+                cleaned[key_str] = sanitize_mapping(item)
+        return cleaned
+    if isinstance(value, list):
+        return [sanitize_mapping(item) for item in value]
+    if isinstance(value, str):
+        return scrub_secrets(value)
+    return value
+
+
 def _hash(value: Any) -> str:
     return hashlib.sha256(str(value).encode()).hexdigest()[:16]
 
 
 def _scrub(text: str) -> str:
-    text = _HEADER.sub("authorization=[redacted]", text)
-    return _BEARER.sub("bearer [redacted]", text)
+    return scrub_secrets(text)

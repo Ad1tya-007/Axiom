@@ -116,8 +116,8 @@ def fetch_page(
         )
     except DomainPolicyBlocked as exc:
         return _policy_blocked(url, str(exc), simulated=simulated)
-    except AddressBlocked:
-        return _blocked(url, simulated=simulated)
+    except AddressBlocked as exc:
+        return _policy_blocked(url, str(exc), simulated=simulated)
     if simulated:
         return _demo_fetch(url)
     return _live_fetch(
@@ -172,8 +172,8 @@ def _live_fetch(
             current = location
     except DomainPolicyBlocked as exc:
         return _policy_blocked(url, str(exc), simulated=False)
-    except AddressBlocked:
-        return _blocked(url, simulated=False)
+    except AddressBlocked as exc:
+        return _policy_blocked(url, str(exc), simulated=False)
     except TimeoutError:
         return _error(url, "timeout", ErrorClass.TRANSIENT)
     except Exception:

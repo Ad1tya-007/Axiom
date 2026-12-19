@@ -510,3 +510,83 @@ test("WAITING_PLAN_APPROVAL hydration preserves planSnapshotHash and tasks acros
   assert.equal(graph.nodes[0].state, "waiting_approval");
 });
 
+test("enriched PR 3 tool SSE messages preserve graph transitions and replay parity", () => {
+  let graph = {
+    runId: "run-trace-1",
+    nodes: [
+      {
+        id: "research-1",
+        kind: "research",
+        title: "WAL durability",
+        subtitle: "Researcher",
+        state: "ready",
+        worker: "Researcher",
+        attempt: 1,
+        maxAttempts: 2,
+        durationMs: null,
+        summary: "",
+        input: {},
+        output: null,
+        sources: [],
+        toolCalls: [],
+        position: { x: 300, y: 0 },
+      },
+    ],
+    edges: [],
+  };
+
+  // Enriched tool.completed keeps node running (does not prematurely mark completed).
+  graph = applyActivityToGraph(graph, {
+    id: "10",
+    at: "2026-12-19T10:00:10Z",
+    severity: "info",
+    message: "WAL durability ran web_search (postgres wal replay) in 24ms.",
+    taskId: "research-1",
+    taskLabel: "WAL durability",
+  });
+  assert.equal(graph.nodes[0].state, "running");
+
+  // Enriched tool.replayed keeps node running.
+  graph = applyActivityToGraph(graph, {
+    id: "11",
+    at: "2026-12-19T10:00:11Z",
+    severity: "info",
+    message: "WAL durability reused cached fetch_page (https://example.org/docs/wal).",
+    taskId: "research-1",
+    taskLabel: "WAL durability",
+  });
+  assert.equal(graph.nodes[0].state, "running");
+
+  // Enriched policy-blocked tool.failed still includes 'tool error' -> transitions to failed.
+  graph = applyActivityToGraph(graph, {
+    id: "12",
+    at: "2026-12-19T10:00:12Z",
+    severity: "error",
+    message: "WAL durability hit a tool error: fetch_page https://blocked.example/x blocked by policy.",
+    taskId: "research-1",
+    taskLabel: "WAL durability",
+  });
+  assert.equal(graph.nodes[0].state, "failed");
+
+  // Task completion finishes the node, and out-of-order replay of tool errors never downgrades it.
+  graph = applyActivityToGraph(graph, {
+    id: "13",
+    at: "2026-12-19T10:00:13Z",
+    severity: "success",
+    message: "WAL durability finished.",
+    taskId: "research-1",
+    taskLabel: "WAL durability",
+  });
+  assert.equal(graph.nodes[0].state, "completed");
+
+  graph = applyActivityToGraph(graph, {
+    id: "12",
+    at: "2026-12-19T10:00:12Z",
+    severity: "error",
+    message: "WAL durability hit a tool error: fetch_page https://blocked.example/x blocked by policy.",
+    taskId: "research-1",
+    taskLabel: "WAL durability",
+  });
+  assert.equal(graph.nodes[0].state, "completed");
+});
+

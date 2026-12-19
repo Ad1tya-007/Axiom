@@ -359,6 +359,11 @@ class ResearchRepository:
         idempotency_key: str,
         request: dict[str, object],
         response: dict[str, object],
+        latency_ms: int | None = None,
+        retry_count: int = 0,
+        cache_hits: int = 0,
+        error_message: str | None = None,
+        policy_blocked: bool = False,
     ) -> ToolCall:
         """Insert the tool result, or return the row already stored for this key."""
 
@@ -381,6 +386,11 @@ class ResearchRepository:
                 status="committed",
                 request_json=request,
                 response_json=response,
+                latency_ms=latency_ms,
+                retry_count=retry_count,
+                cache_hits=cache_hits,
+                error_message=error_message,
+                policy_blocked=policy_blocked,
                 created_at=now,
                 committed_at=now,
             )
@@ -572,6 +582,14 @@ class ResearchRepository:
             select(Evidence)
             .where(Evidence.run_id == run_id)
             .order_by(Evidence.created_at.asc(), Evidence.id.asc())
+        )
+        return list(rows.all())
+
+    async def list_tool_calls(self, run_id: uuid.UUID) -> list[ToolCall]:
+        rows = await self.session.scalars(
+            select(ToolCall)
+            .where(ToolCall.run_id == run_id)
+            .order_by(ToolCall.created_at.asc(), ToolCall.id.asc())
         )
         return list(rows.all())
 

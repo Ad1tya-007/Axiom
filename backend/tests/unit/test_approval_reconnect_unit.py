@@ -152,3 +152,105 @@ def test_present_graph_and_report_sort_sources_and_evidence_deterministically() 
     rep_b = present_report(run, report_row, [s_late, s_early])
     assert rep_a == rep_b
     assert [src["id"] for src in rep_a["sources"]] == [str(s_early.id), str(s_late.id)]
+
+
+def test_enriched_tool_and_audit_activity_messages_are_secret_free_and_compatible() -> None:
+    when = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc)
+    secret = "sk-" + "secretkey999"
+
+    completed = activity(
+        SimpleNamespace(
+            sequence=20,
+            event_type="tool.completed",
+            timestamp=when,
+            payload={
+                "tool_name": "web_search",
+                "target": f"postgres wal {secret}",
+                "latency_ms": 35,
+                "retry_count": 1,
+            },
+            task_id="research-1",
+        ),
+        "WAL durability",
+    )
+    assert "web_search" in completed["message"]
+    assert "35ms" in completed["message"]
+    assert "1 retry" in completed["message"]
+    assert secret not in completed["message"]
+    assert not completed["message"].endswith("finished.")
+
+    replayed = activity(
+        SimpleNamespace(
+            sequence=21,
+            event_type="tool.replayed",
+            timestamp=when,
+            payload={
+                "tool_name": "fetch_page",
+                "target": "https://example.org/docs/wal?api_key=topsecret",
+                "cache_hit": True,
+            },
+            task_id="research-1",
+        ),
+        "WAL durability",
+    )
+    assert replayed["severity"] == "info"
+    assert "cached fetch_page" in replayed["message"]
+    assert "topsecret" not in replayed["message"]
+
+    blocked = activity(
+        SimpleNamespace(
+            sequence=22,
+            event_type="tool.failed",
+            timestamp=when,
+            payload={
+                "tool_name": "fetch_page",
+                "target": "https://blocked.example/post",
+                "policy_blocked": True,
+                "message": "Domain 'blocked.example' is blocked by run policy.",
+            },
+            task_id="research-1",
+        ),
+        "WAL durability",
+    )
+    assert blocked["severity"] == "error"
+    assert "tool error" in blocked["message"]
+    assert "blocked by policy" in blocked["message"]
+
+    plan_approved = activity(
+        SimpleNamespace(
+            sequence=23,
+            event_type="approve_plan",
+            timestamp=when,
+            payload={"diff": {"added": ["research-4"], "removed": ["research-2"], "modified": [{"taskId": "research-1"}]}},
+            task_id=None,
+        ),
+        None,
+    )
+    assert plan_approved["severity"] == "success"
+    assert "+1 added" in plan_approved["message"]
+    assert "-1 removed" in plan_approved["message"]
+    assert "1 edited" in plan_approved["message"]
+
+    excluded_approve = activity(
+        SimpleNamespace(
+            sequence=24,
+            event_type="approve",
+            timestamp=when,
+            payload={"excluded_source_ids": ["src-1"], "excluded_evidence_ids": ["ev-1"]},
+            task_id=None,
+        ),
+        None,
+    )
+    assert "excluded 1 source" in excluded_approve["message"]
+
+    targeted_revise = activity(
+        SimpleNamespace(
+            sequence=25,
+            event_type="revise",
+            timestamp=when,
+            payload={"target_task_ids": ["research-1", "research-2"]},
+            task_id=None,
+        ),
+        None,
+    )
+    assert "research-1, research-2" in targeted_revise["message"]

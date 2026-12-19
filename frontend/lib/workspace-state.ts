@@ -139,3 +139,30 @@ export function applyActivityToGraph(
     ),
   };
 }
+
+export function preferredNode(nodes: GraphNode[]): string | null {
+  return (
+    nodes.find((node) => node.state === "running") ??
+    nodes.find((node) => node.state === "waiting_approval") ??
+    nodes.find((node) => node.state === "failed") ??
+    nodes.find((node) => node.state === "retry") ??
+    nodes[0]
+  )?.id ?? null;
+}
+
+export function resolveSelectedNodeId(
+  nodes: GraphNode[],
+  picked: { runId: string; id: string | null } | null,
+  runId: string,
+  requestedNodeId: string | null,
+): string | null {
+  if (picked && picked.runId === runId) {
+    if (picked.id === null || nodes.some((node) => node.id === picked.id)) {
+      return picked.id;
+    }
+  }
+  if (requestedNodeId && nodes.some((node) => node.id === requestedNodeId)) {
+    return requestedNodeId;
+  }
+  return preferredNode(nodes);
+}

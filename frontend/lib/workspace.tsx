@@ -12,6 +12,7 @@ import {
   getHealth,
   getReport,
   getRun,
+  getTrace,
   listRuns,
   postControl,
   replanRun,
@@ -42,12 +43,14 @@ import type {
   Run,
   RunConfig,
   RunStatus,
+  RunTrace,
 } from "@/lib/types";
 
 type Cache = {
   runs: Run[];
   graphs: Record<string, Graph>;
   reports: Record<string, Report>;
+  traces: Record<string, RunTrace>;
   activity: Record<string, ActivityEvent[]>;
   missing: Record<string, true>;
   disconnected: Record<string, true>;
@@ -68,6 +71,7 @@ type Workspace = {
   loadError: string;
   getRun: (id: string) => Run | undefined;
   getGraph: (id: string) => Graph | undefined;
+  getTrace: (id: string) => RunTrace | undefined;
   getActivity: (id: string) => ActivityEvent[];
   getReport: (id: string) => Report | undefined;
   isMissing: (id: string) => boolean;
@@ -116,6 +120,7 @@ let cache: Cache = {
   runs: [],
   graphs: {},
   reports: {},
+  traces: {},
   activity: {},
   missing: {},
   disconnected: {},
@@ -178,7 +183,11 @@ function patchNode(runId: string, event: ActivityEvent) {
 
 async function runRefresh(id: string) {
   try {
-    const [run, graph] = await Promise.all([getRun(id), getGraph(id)]);
+    const [run, graph, trace] = await Promise.all([
+      getRun(id),
+      getGraph(id),
+      getTrace(id).catch(() => null),
+    ]);
     const cached = cache.runs.find((item) => item.id === run.id);
     if (isStaleRunUpdate(cached, run)) {
       return;
@@ -190,6 +199,7 @@ async function runRefresh(id: string) {
       runs,
       missing,
       graphs: { ...cache.graphs, [id]: graph },
+      ...(trace ? { traces: { ...cache.traces, [id]: trace } } : {}),
       loadError: "",
     });
     if (run.hasReport && !cache.reports[id]) {
@@ -451,6 +461,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       loadError: snapshot.loadError,
       getRun: (id) => snapshot.runs.find((run) => run.id === id),
       getGraph: (id) => snapshot.graphs[id],
+      getTrace: (id) => snapshot.traces[id],
       getActivity: (id) => snapshot.activity[id] ?? [],
       getReport: (id) => snapshot.reports[id],
       isMissing: (id) => Boolean(snapshot.missing[id]),
