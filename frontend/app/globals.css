@@ -3195,6 +3195,127 @@ ol.dossier-list {
   color: var(--status-warning);
 }
 
+.approval-selection-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.approval-selection-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-1);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.approval-selection-pill.is-invalid {
+  border-color: var(--status-error);
+  color: var(--status-error);
+}
+
+.approval-guidance {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.approval-revision-form {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.approval-revision-targets {
+  border: 0;
+  margin: 0 0 10px;
+  padding: 0;
+}
+
+.approval-target-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.approval-target-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--surface-1);
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.approval-target-chip.is-selected {
+  border-color: var(--signal);
+  color: var(--text-primary);
+}
+
+.approval-target-chip.is-disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.approval-target-id {
+  font-family: var(--font-mono, monospace);
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.approval-target-title {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dossier-item-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.dossier-select-box {
+  margin-top: 4px;
+  flex-shrink: 0;
+}
+
+.dossier-item-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.dossier-item-excluded {
+  opacity: 0.55;
+}
+
+.dossier-excluded-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-1);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+
 @media (max-width: 720px) {
   .composer-guardrails,
   .plan-guardrails-grid,

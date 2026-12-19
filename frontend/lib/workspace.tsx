@@ -30,6 +30,7 @@ import {
 import type {
   ActivityEvent,
   ApprovalDecision,
+  ApprovalDecisionOptions,
   ApprovePlanInput,
   EvaluationFixture,
   EvaluationRunRequest,
@@ -74,7 +75,12 @@ type Workspace = {
   approvalFor: (id: string) => ApprovalDecision | undefined;
   watchRun: (id: string) => () => void;
   startRun: (input: { question: string; config: RunConfig }) => Promise<Run>;
-  recordApproval: (id: string, decision: ApprovalDecision["decision"], note: string) => Promise<void>;
+  recordApproval: (
+    id: string,
+    decision: ApprovalDecision["decision"],
+    note: string,
+    options?: ApprovalDecisionOptions,
+  ) => Promise<void>;
   approvePlanRun: (id: string, input: Omit<ApprovePlanInput, "planSnapshotHash">) => Promise<boolean>;
   replanRunRequest: (id: string, note: string) => Promise<boolean>;
   previewControl: (id: string, status: RunStatus, note?: string) => Promise<void>;
@@ -275,14 +281,25 @@ const actions = {
     update({ notice: "" });
     return run;
   },
-  async recordApproval(id: string, decision: ApprovalDecision["decision"], note: string) {
+  async recordApproval(
+    id: string,
+    decision: ApprovalDecision["decision"],
+    note: string,
+    options?: ApprovalDecisionOptions,
+  ) {
     const current = cache.runs.find((item) => item.id === id);
     const snapshotHash = current?.approval?.snapshotHash;
     try {
       const run =
         decision === "approved"
-          ? await approveRun(id, note, snapshotHash)
-          : await reviseRun(id, note);
+          ? await approveRun(id, note, snapshotHash, {
+              excludedSourceIds: options?.excludedSourceIds,
+              excludedEvidenceIds: options?.excludedEvidenceIds,
+            })
+          : await reviseRun(id, note, {
+              snapshotHash,
+              targetTaskIds: options?.targetTaskIds,
+            });
       rememberRun(run);
       update({
         decisions: {

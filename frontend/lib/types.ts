@@ -380,6 +380,12 @@ export type ApprovePlanInput = {
   blockedDomains?: string[];
 };
 
+export type ApprovalDecisionOptions = {
+  excludedSourceIds?: string[];
+  excludedEvidenceIds?: string[];
+  targetTaskIds?: string[];
+};
+
 export type RunApproval = {
   gate?: "plan" | "evidence";
   status: string;
@@ -393,6 +399,9 @@ export type RunApproval = {
   blockedDomains?: string[];
   replanCount?: number;
   maxReplans?: number;
+  excludedSourceIds?: string[];
+  excludedEvidenceIds?: string[];
+  targetTaskIds?: string[];
   collected?: CollectedDossier;
 };
 

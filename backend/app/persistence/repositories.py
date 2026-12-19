@@ -55,6 +55,10 @@ class SnapshotMismatch(TransitionConflict):
     """The persisted evidence no longer matches the approved evidence snapshot."""
 
 
+class InvalidApprovalDecision(ValueError):
+    """An approval or revision request contained invalid exclusions or targets."""
+
+
 class RunNotFound(Exception):
     def __init__(self, run_id: uuid.UUID) -> None:
         self.run_id = run_id
@@ -129,6 +133,20 @@ def _revision_slot(tasks: list[ResearchTask]) -> tuple[str, str]:
             return candidate, task.id
     parent = originals[0].id if originals else "research-1"
     return "human-revision", parent
+
+
+def _unique_revision_task_id(target_id: str, taken: set[str]) -> str:
+    base = f"{target_id}-revision"
+    if len(base) <= 128 and base not in taken:
+        return base
+    suffix_num = 2
+    while True:
+        suffix = f"-revision-{suffix_num}"
+        prefix = target_id[: max(1, 128 - len(suffix))]
+        candidate = f"{prefix}{suffix}"
+        if candidate not in taken:
+            return candidate
+        suffix_num += 1
 
 
 class ResearchRepository:
@@ -1446,6 +1464,8 @@ class ResearchRepository:
         note: str,
         *,
         expected_snapshot_hash: str | None = None,
+        excluded_source_ids: Sequence[str] = (),
+        excluded_evidence_ids: Sequence[str] = (),
     ) -> ResearchRun:
         async with self.session.begin():
             run = await self._lock_run(run_id)
@@ -1462,6 +1482,25 @@ class ResearchRepository:
             )
             if approval is None:
                 raise TransitionConflict(run_id)
+            sources = list(
+                (
+                    await self.session.scalars(
+                        select(Source)
+                        .where(Source.run_id == run_id)
+                        .execution_options(populate_existing=True)
+                    )
+                ).all()
+            )
+            evidence = list(
+                (
+                    await self.session.scalars(
+                        select(Evidence)
+                        .where(Evidence.run_id == run_id)
+                        .execution_options(populate_existing=True)
+                    )
+                ).all()
+            )
+            critic = await self._critic_in_tx(run_id)
             if approval.evidence_snapshot_hash is not None:
                 if (
                     expected_snapshot_hash is not None
@@ -1471,25 +1510,6 @@ class ResearchRepository:
                         run_id,
                         "Approval snapshot hash does not match the current evidence snapshot.",
                     )
-                sources = list(
-                    (
-                        await self.session.scalars(
-                            select(Source)
-                            .where(Source.run_id == run_id)
-                            .execution_options(populate_existing=True)
-                        )
-                    ).all()
-                )
-                evidence = list(
-                    (
-                        await self.session.scalars(
-                            select(Evidence)
-                            .where(Evidence.run_id == run_id)
-                            .execution_options(populate_existing=True)
-                        )
-                    ).all()
-                )
-                critic = await self._critic_in_tx(run_id)
                 current = compute_evidence_snapshot(sources, evidence, critic)
                 if current.digest != approval.evidence_snapshot_hash:
                     raise SnapshotMismatch(
@@ -1501,9 +1521,73 @@ class ResearchRepository:
                     run_id,
                     "Pending approval is not bound to an evidence snapshot.",
                 )
+
+            known_source_ids = {str(item.id) for item in sources}
+            known_evidence_ids = {str(item.id) for item in evidence}
+
+            excluded_source_set: set[str] = set()
+            for raw_id in excluded_source_ids:
+                source_id = raw_id.strip() if isinstance(raw_id, str) else ""
+                if not source_id or source_id not in known_source_ids:
+                    raise InvalidApprovalDecision(
+                        f"Unknown source ID in excludedSourceIds: {raw_id}"
+                    )
+                excluded_source_set.add(source_id)
+
+            requested_excluded_evidence: set[str] = set()
+            for raw_id in excluded_evidence_ids:
+                evidence_id = raw_id.strip() if isinstance(raw_id, str) else ""
+                if not evidence_id or evidence_id not in known_evidence_ids:
+                    raise InvalidApprovalDecision(
+                        f"Unknown evidence ID in excludedEvidenceIds: {raw_id}"
+                    )
+                requested_excluded_evidence.add(evidence_id)
+
+            cascaded_evidence_ids = {
+                str(item.id)
+                for item in evidence
+                if str(item.source_id) in excluded_source_set
+            }
+            effective_excluded_evidence = requested_excluded_evidence | cascaded_evidence_ids
+
+            included_sources = [
+                item for item in sources if str(item.id) not in excluded_source_set
+            ]
+            included_evidence = [
+                item for item in evidence if str(item.id) not in effective_excluded_evidence
+            ]
+            if sources and not included_sources:
+                raise InvalidApprovalDecision(
+                    "Cannot exclude all sources before synthesis."
+                )
+            if evidence and not included_evidence:
+                raise InvalidApprovalDecision(
+                    "Cannot exclude all evidence passages before synthesis."
+                )
+
+            pre_hash = approval.evidence_snapshot_hash
+            has_exclusions = bool(excluded_source_set or effective_excluded_evidence)
+            if has_exclusions:
+                effective_snapshot = compute_evidence_snapshot(
+                    included_sources, included_evidence, critic
+                )
+                approval.evidence_snapshot_hash = effective_snapshot.digest
+                approval.snapshot_source_ids = effective_snapshot.source_ids
+                approval.snapshot_evidence_ids = effective_snapshot.evidence_ids
+                effective_hash: str | None = effective_snapshot.digest
+            else:
+                effective_hash = pre_hash
+
             now = _now()
             approval.status = "approved"
             approval.reviewer_instruction = note
+            approval.decision_payload_json = {
+                "preDecisionSnapshotHash": pre_hash,
+                "effectiveSnapshotHash": effective_hash,
+                "excludedSourceIds": sorted(excluded_source_set),
+                "excludedEvidenceIds": sorted(effective_excluded_evidence),
+                "synthesisInstruction": note,
+            }
             approval.resolved_at = now
             new_status = transition(run.status, RunEvent.APPROVE)
             run.status = new_status.value
@@ -1516,6 +1600,12 @@ class ResearchRepository:
             }
             if approval.evidence_snapshot_hash is not None:
                 payload["snapshot_hash"] = approval.evidence_snapshot_hash
+            if pre_hash is not None and pre_hash != approval.evidence_snapshot_hash:
+                payload["pre_decision_snapshot_hash"] = pre_hash
+            if excluded_source_set:
+                payload["excluded_source_ids"] = sorted(excluded_source_set)
+            if effective_excluded_evidence:
+                payload["excluded_evidence_ids"] = sorted(effective_excluded_evidence)
             await self._append_event(
                 run_id=run_id,
                 event_type=RunEvent.APPROVE.value,
@@ -1524,7 +1614,14 @@ class ResearchRepository:
             )
         return run
 
-    async def revise_run(self, run_id: uuid.UUID, note: str) -> ResearchRun:
+    async def revise_run(
+        self,
+        run_id: uuid.UUID,
+        note: str,
+        *,
+        expected_snapshot_hash: str | None = None,
+        target_task_ids: Sequence[str] = (),
+    ) -> ResearchRun:
         """One human revision. A second revise on this run conflicts."""
 
         async with self.session.begin():
@@ -1560,30 +1657,136 @@ class ResearchRepository:
                     )
                 ).all()
             )
-            task_id, parent_id = _revision_slot(tasks)
-            now = _now()
-            self.session.add(
-                ResearchTask(
-                    id=task_id,
-                    run_id=run_id,
-                    task_type="research",
-                    title="Revision requested",
-                    question=note,
-                    dependencies=[parent_id],
-                    status="ready",
-                    attempt_count=0,
-                    max_attempts=2,
-                    assigned_worker="researcher",
-                    input_json={"question": note, "dependencies": [parent_id]},
-                    created_at=now,
-                    version=1,
-                )
-            )
             critic = await self._critic_in_tx(run_id, tasks)
+            if approval.evidence_snapshot_hash is not None:
+                if (
+                    expected_snapshot_hash is not None
+                    and expected_snapshot_hash != approval.evidence_snapshot_hash
+                ):
+                    raise SnapshotMismatch(
+                        run_id,
+                        "Approval snapshot hash does not match the current evidence snapshot.",
+                    )
+                sources = list(
+                    (
+                        await self.session.scalars(
+                            select(Source)
+                            .where(Source.run_id == run_id)
+                            .execution_options(populate_existing=True)
+                        )
+                    ).all()
+                )
+                evidence = list(
+                    (
+                        await self.session.scalars(
+                            select(Evidence)
+                            .where(Evidence.run_id == run_id)
+                            .execution_options(populate_existing=True)
+                        )
+                    ).all()
+                )
+                current = compute_evidence_snapshot(sources, evidence, critic)
+                if current.digest != approval.evidence_snapshot_hash:
+                    raise SnapshotMismatch(
+                        run_id,
+                        "Evidence snapshot changed after the approval gate opened.",
+                    )
+            elif expected_snapshot_hash is not None:
+                raise SnapshotMismatch(
+                    run_id,
+                    "Pending approval is not bound to an evidence snapshot.",
+                )
+
+            deduped_targets: list[str] = []
+            seen_targets: set[str] = set()
+            for raw_target in target_task_ids:
+                tid = raw_target.strip() if isinstance(raw_target, str) else ""
+                if not tid:
+                    raise InvalidApprovalDecision("Target task ID cannot be empty.")
+                if tid not in seen_targets:
+                    seen_targets.add(tid)
+                    deduped_targets.append(tid)
+
+            if len(deduped_targets) > 3:
+                raise InvalidApprovalDecision(
+                    "At most 3 research tasks can be targeted for revision."
+                )
+
+            by_id = {task.id: task for task in tasks}
+            for tid in deduped_targets:
+                target_task = by_id.get(tid)
+                if target_task is None or target_task.task_type != "research":
+                    raise InvalidApprovalDecision(
+                        f"Target task '{tid}' is not a valid research task on this run."
+                    )
+
+            now = _now()
+            created_task_ids: list[str] = []
+            if deduped_targets:
+                taken = {task.id for task in tasks}
+                for index, tid in enumerate(deduped_targets):
+                    target_task = by_id[tid]
+                    rev_id = _unique_revision_task_id(tid, taken)
+                    taken.add(rev_id)
+                    created_task_ids.append(rev_id)
+                    self.session.add(
+                        ResearchTask(
+                            id=rev_id,
+                            run_id=run_id,
+                            task_type="research",
+                            title=f"Revise: {target_task.title}",
+                            question=note,
+                            dependencies=[tid],
+                            status="ready",
+                            attempt_count=0,
+                            max_attempts=2,
+                            assigned_worker="researcher",
+                            input_json={
+                                "question": note,
+                                "dependencies": [tid],
+                                "target_task_id": tid,
+                            },
+                            created_at=now + timedelta(microseconds=index),
+                            version=1,
+                        )
+                    )
+            else:
+                task_id, parent_id = _revision_slot(tasks)
+                created_task_ids.append(task_id)
+                self.session.add(
+                    ResearchTask(
+                        id=task_id,
+                        run_id=run_id,
+                        task_type="research",
+                        title="Revision requested",
+                        question=note,
+                        dependencies=[parent_id],
+                        status="ready",
+                        attempt_count=0,
+                        max_attempts=2,
+                        assigned_worker="researcher",
+                        input_json={"question": note, "dependencies": [parent_id]},
+                        created_at=now,
+                        version=1,
+                    )
+                )
+
             if critic is not None:
+                updated_deps = list(critic.dependencies)
+                for rev_id in created_task_ids:
+                    if rev_id not in updated_deps:
+                        updated_deps.append(rev_id)
+                critic.dependencies = updated_deps
                 _reset_task(critic, status="queued", clear_output=True)
+
             approval.status = "revised"
             approval.reviewer_instruction = note
+            approval.decision_payload_json = {
+                "preDecisionSnapshotHash": approval.evidence_snapshot_hash,
+                "targetTaskIds": deduped_targets,
+                "createdTaskIds": created_task_ids,
+                "note": note,
+            }
             approval.resolved_at = now
             new_status = transition(run.status, RunEvent.REVISE)
             run.status = new_status.value
@@ -1596,7 +1799,9 @@ class ResearchRepository:
                 payload={
                     "from": RunStatus.WAITING_APPROVAL.value,
                     "to": new_status.value,
-                    "task_id": task_id,
+                    "task_id": created_task_ids[0],
+                    "task_ids": created_task_ids,
+                    "target_task_ids": deduped_targets,
                 },
                 timestamp=now,
             )

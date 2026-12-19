@@ -294,6 +294,20 @@ def approval_payload(
     snapshot_hash = getattr(approval, "evidence_snapshot_hash", None)
     if snapshot_hash:
         payload["snapshotHash"] = snapshot_hash
+    decision = getattr(approval, "decision_payload_json", None)
+    if isinstance(decision, dict):
+        if isinstance(decision.get("excludedSourceIds"), list):
+            payload["excludedSourceIds"] = [
+                str(item) for item in decision["excludedSourceIds"]
+            ]
+        if isinstance(decision.get("excludedEvidenceIds"), list):
+            payload["excludedEvidenceIds"] = [
+                str(item) for item in decision["excludedEvidenceIds"]
+            ]
+        if isinstance(decision.get("targetTaskIds"), list):
+            payload["targetTaskIds"] = [
+                str(item) for item in decision["targetTaskIds"]
+            ]
     if collected is not None:
         payload["collected"] = collected
     return payload
