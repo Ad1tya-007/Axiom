@@ -51,8 +51,16 @@ async def plan_claimed(
     try:
         try:
             config = parse_run_config(configuration)
+            raw_feedback = configuration.get("planFeedback")
+            feedback = str(raw_feedback).strip() if isinstance(raw_feedback, str) else None
             with capture_usage() as usage:
-                planned = plan(question, config, provider=selected_provider, run_id=str(run_id))
+                planned = plan(
+                    question,
+                    config,
+                    provider=selected_provider,
+                    run_id=str(run_id),
+                    plan_feedback=feedback or None,
+                )
         except (SchemaValidationError, InvalidPlan, ValidationError) as exc:
             await repo.fail_run(run_id, RunStatus.PLANNING, version, str(exc))
             return

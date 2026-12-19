@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hashlib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from typing import Literal
@@ -14,7 +14,14 @@ import httpx
 
 from app.agents.providers.demo import CORPUS
 from app.core.config import get_settings
-from app.core.security import AddressBlocked, assert_addresses_allowed, default_resolve, parse_http_url
+from app.core.security import (
+    AddressBlocked,
+    DomainPolicyBlocked,
+    assert_addresses_allowed,
+    assert_domain_allowed,
+    default_resolve,
+    parse_http_url,
+)
 from app.domain.budgets import ErrorClass
 
 FetchStatus = Literal["ok", "blocked", "unsupported_type", "error"]
@@ -41,6 +48,8 @@ class FetchResult:
     fetch_status: FetchStatus
     error_class: ErrorClass | None
     simulated: bool
+    policy_blocked: bool = False
+    error_message: str | None = None
 
 
 class _TextExtractor(HTMLParser):
@@ -93,10 +102,22 @@ def fetch_page(
     demo_mode: bool | None = None,
     resolver: Resolver | None = None,
     transport: Transport | None = None,
+    allowed_domains: Sequence[str] | None = None,
+    blocked_domains: Sequence[str] | None = None,
 ) -> FetchResult:
     """Fetch a page, or return a fixture when demo mode is on."""
 
     simulated = get_settings().demo_mode if demo_mode is None else demo_mode
+    try:
+        assert_domain_allowed(
+            url,
+            allowed_domains=allowed_domains,
+            blocked_domains=blocked_domains,
+        )
+    except DomainPolicyBlocked as exc:
+        return _policy_blocked(url, str(exc), simulated=simulated)
+    except AddressBlocked:
+        return _blocked(url, simulated=simulated)
     if simulated:
         return _demo_fetch(url)
     return _live_fetch(
@@ -104,6 +125,8 @@ def fetch_page(
         max_bytes,
         resolver or default_resolve,
         transport or _httpx_transport,
+        allowed_domains=allowed_domains,
+        blocked_domains=blocked_domains,
     )
 
 
@@ -122,10 +145,23 @@ def _demo_fetch(url: str) -> FetchResult:
     return _blocked(url, simulated=True)
 
 
-def _live_fetch(url: str, max_bytes: int, resolver: Resolver, transport: Transport) -> FetchResult:
+def _live_fetch(
+    url: str,
+    max_bytes: int,
+    resolver: Resolver,
+    transport: Transport,
+    *,
+    allowed_domains: Sequence[str] | None = None,
+    blocked_domains: Sequence[str] | None = None,
+) -> FetchResult:
     try:
         current = url
         for hop in range(_MAX_REDIRECTS + 1):
+            assert_domain_allowed(
+                current,
+                allowed_domains=allowed_domains,
+                blocked_domains=blocked_domains,
+            )
             _guard(current, resolver)
             response = transport(current, _TIMEOUT_SECONDS)
             location = _redirect_target(current, response)
@@ -134,6 +170,8 @@ def _live_fetch(url: str, max_bytes: int, resolver: Resolver, transport: Transpo
             if hop == _MAX_REDIRECTS:
                 return _error(url, "too many redirects", ErrorClass.PERMANENT)
             current = location
+    except DomainPolicyBlocked as exc:
+        return _policy_blocked(url, str(exc), simulated=False)
     except AddressBlocked:
         return _blocked(url, simulated=False)
     except TimeoutError:
@@ -204,6 +242,21 @@ def _ok(url: str, title: str, canonical: str | None, text: str, *, simulated: bo
 
 def _blocked(url: str, *, simulated: bool) -> FetchResult:
     return _status(url, "blocked", ErrorClass.PERMANENT, simulated=simulated)
+
+
+def _policy_blocked(url: str, message: str, *, simulated: bool) -> FetchResult:
+    return FetchResult(
+        url=url,
+        title="",
+        canonical_url=None,
+        text="",
+        content_hash=_hash(""),
+        fetch_status="blocked",
+        error_class=ErrorClass.PERMANENT,
+        simulated=simulated,
+        policy_blocked=True,
+        error_message=message,
+    )
 
 
 def _error(url: str, _message: str, error_class: ErrorClass) -> FetchResult:

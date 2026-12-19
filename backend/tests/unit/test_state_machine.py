@@ -13,8 +13,12 @@ LEGAL = [
     (RunStatus.CREATED, RunEvent.START_PLANNING, RunStatus.PLANNING),
     (RunStatus.CREATED, RunEvent.CANCEL, RunStatus.CANCELLED),
     (RunStatus.PLANNING, RunEvent.ACCEPT_PLAN, RunStatus.RUNNING),
+    (RunStatus.PLANNING, RunEvent.SUBMIT_PLAN_FOR_APPROVAL, RunStatus.WAITING_PLAN_APPROVAL),
     (RunStatus.PLANNING, RunEvent.FAIL, RunStatus.FAILED),
     (RunStatus.PLANNING, RunEvent.CANCEL, RunStatus.CANCELLED),
+    (RunStatus.WAITING_PLAN_APPROVAL, RunEvent.APPROVE_PLAN, RunStatus.RUNNING),
+    (RunStatus.WAITING_PLAN_APPROVAL, RunEvent.REPLAN, RunStatus.PLANNING),
+    (RunStatus.WAITING_PLAN_APPROVAL, RunEvent.CANCEL, RunStatus.CANCELLED),
     (RunStatus.RUNNING, RunEvent.SUBMIT_FOR_APPROVAL, RunStatus.WAITING_APPROVAL),
     (RunStatus.RUNNING, RunEvent.PAUSE, RunStatus.PAUSED),
     (RunStatus.RUNNING, RunEvent.FAIL, RunStatus.FAILED),
@@ -35,6 +39,9 @@ ILLEGAL = [
     (RunStatus.FAILED, RunEvent.START_PLANNING),
     (RunStatus.CANCELLED, RunEvent.PAUSE),
     (RunStatus.WAITING_APPROVAL, RunEvent.COMPLETE),
+    (RunStatus.WAITING_PLAN_APPROVAL, RunEvent.COMPLETE),
+    (RunStatus.WAITING_PLAN_APPROVAL, RunEvent.APPROVE),
+    (RunStatus.WAITING_PLAN_APPROVAL, RunEvent.PAUSE),
     (RunStatus.PAUSED, RunEvent.SUBMIT_FOR_APPROVAL),
     (RunStatus.CREATED, RunEvent.ACCEPT_PLAN),
 ]
@@ -74,6 +81,7 @@ def test_failed_rejects_every_event_except_resume() -> None:
     [
         RunStatus.CREATED,
         RunStatus.PLANNING,
+        RunStatus.WAITING_PLAN_APPROVAL,
         RunStatus.RUNNING,
         RunStatus.WAITING_APPROVAL,
         RunStatus.SYNTHESIZING,
@@ -101,6 +109,13 @@ def test_transition_failed_resume_rejects_illegal(current: RunStatus, target: Ru
 
 
 def test_frontend_labels() -> None:
+    assert (
+        frontend_status(RunStatus.WAITING_PLAN_APPROVAL).status,
+        frontend_status(RunStatus.WAITING_PLAN_APPROVAL).phase,
+    ) == (
+        "awaiting_review",
+        "Awaiting plan approval",
+    )
     assert (frontend_status(RunStatus.WAITING_APPROVAL).status, frontend_status(RunStatus.WAITING_APPROVAL).phase) == (
         "awaiting_review",
         "Awaiting approval",

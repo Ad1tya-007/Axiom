@@ -36,6 +36,7 @@ def plan(
     *,
     provider: object | None = None,
     run_id: str | None = None,
+    plan_feedback: str | None = None,
 ) -> Planned:
     """Ask the provider for a plan. One validation failure may be repaired.
 
@@ -52,6 +53,17 @@ def plan(
         {"role": "system", "content": _system_prompt(config.depth)},
         {"role": "user", "content": question, "depth": config.depth},
     ]
+    if plan_feedback and plan_feedback.strip():
+        messages.append(
+            {
+                "role": "user",
+                "content": (
+                    "Reviewer feedback on the previous plan (incorporate while preserving "
+                    f"the exact schema and depth task count): {plan_feedback.strip()}"
+                ),
+                "depth": config.depth,
+            }
+        )
     with span("plan.generate", run_id=run_id or ""):
         first = model.complete_structured(Plan, messages)
         try:

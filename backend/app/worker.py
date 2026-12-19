@@ -71,7 +71,7 @@ async def _recover(only_run_id: str | None) -> None:
             await session.commit()
         for run_id in run_ids:
             run = await repo.get_run(run_id)
-            if run.status in {"PAUSED", "WAITING_APPROVAL"}:
+            if run.status in {"PAUSED", "WAITING_PLAN_APPROVAL", "WAITING_APPROVAL"}:
                 continue
             await recover_run(session, run_id)
 

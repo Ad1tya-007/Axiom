@@ -72,6 +72,29 @@ export function formatConfig(config: {
   return parts.join(" · ");
 }
 
+export function parseDomainInput(raw: string): string[] {
+  const seen = new Set<string>();
+  const domains: string[] = [];
+  for (const part of raw.split(/[\s,]+/)) {
+    let token = part.trim().toLowerCase();
+    if (!token) continue;
+    if (token.includes("://")) {
+      try {
+        token = new URL(token).hostname.toLowerCase();
+      } catch {
+        /* Keep token so backend validation reports invalid hostnames. */
+      }
+    } else {
+      token = token.split("/")[0]?.split(":")[0] ?? "";
+    }
+    token = token.replace(/^\.+|\.+$/g, "");
+    if (!token || seen.has(token)) continue;
+    seen.add(token);
+    domains.push(token);
+  }
+  return domains;
+}
+
 export const runStatusLabel = {
   queued: "Queued",
   running: "Running",

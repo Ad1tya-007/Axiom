@@ -15,6 +15,39 @@ class EvidenceSnapshot:
     evidence_ids: list[str]
 
 
+@dataclass(frozen=True)
+class PlanSnapshot:
+    digest: str
+    task_ids: list[str]
+
+
+def compute_plan_snapshot(tasks: Sequence[object]) -> PlanSnapshot:
+    """Compute a canonical SHA-256 digest and sorted task ID list for a run's plan."""
+
+    ordered = sorted(tasks, key=lambda task: str(getattr(task, "id")))
+    task_ids = [str(getattr(task, "id")) for task in ordered]
+    payload = {
+        "tasks": [
+            {
+                "id": str(getattr(task, "id")),
+                "task_type": str(getattr(task, "task_type", "") or ""),
+                "title": str(getattr(task, "title", "") or ""),
+                "question": str(getattr(task, "question", "") or ""),
+                "dependencies": [str(dep) for dep in (getattr(task, "dependencies", None) or [])],
+                "assigned_worker": str(
+                    getattr(task, "assigned_worker", None)
+                    or getattr(task, "assigned_role", "")
+                    or ""
+                ),
+            }
+            for task in ordered
+        ]
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    digest = hashlib.sha256(encoded).hexdigest()
+    return PlanSnapshot(digest=digest, task_ids=task_ids)
+
+
 def _critic_unresolved(critic: object | None) -> list[str]:
     if critic is None:
         return []

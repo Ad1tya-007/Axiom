@@ -17,6 +17,7 @@ from app.domain.schemas import RunConfig
 TOOL_CALL_CAPS = {"tight": 12, "standard": 30, "extended": 60}
 ITERATION_CAP = 12
 PLAN_REPAIR_CAP = 1
+REPLAN_CAP = 2
 REVISION_CAP = 1
 TRANSIENT_ATTEMPT_CAP = 2
 WALL_CLOCK = timedelta(minutes=10)

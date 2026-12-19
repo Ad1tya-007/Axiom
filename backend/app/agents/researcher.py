@@ -56,6 +56,7 @@ async def research_task(
     sources: list[NewSource] = []
     evidence: list[NewEvidence] = []
     snippet_only = False
+    policy_blocked_count = 0
     for hit in hits:
         url = str(hit["url"])
         snippet = str(hit.get("snippet") or "")
@@ -73,6 +74,12 @@ async def research_task(
         except ToolError as exc:
             if exc.error_class is not ErrorClass.PERMANENT:
                 raise
+            if exc.policy_blocked:
+                policy_blocked_count += 1
+                tool_results.append(
+                    {"tool": "fetch_page", "url": url, "error": str(exc), "policy_blocked": True}
+                )
+                continue
             snippet_only = True
             sources.append(_snippet_source(hit, url, snippet))
             evidence.append(_evidence(len(sources) - 1, task.question, snippet, "snippet_only"))
@@ -95,7 +102,13 @@ async def research_task(
         )
         evidence.append(_evidence(len(sources) - 1, task.question, text, "supported"))
         tool_results.append({"tool": "fetch_page", "url": url, "result": page})
-    if snippet_only:
+    if policy_blocked_count and not sources:
+        summary = f"Skipped {policy_blocked_count} URL(s) blocked by run domain policy."
+    elif policy_blocked_count and sources:
+        summary = (
+            f"Stored passages from fetched pages ({policy_blocked_count} URL(s) blocked by domain policy)."
+        )
+    elif snippet_only:
         summary = "Fetch was blocked or failed permanently. Stored the snippet only."
     elif sources:
         summary = "Stored passages from fetched pages."

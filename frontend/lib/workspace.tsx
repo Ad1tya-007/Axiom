@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import {
   ApiError,
+  approvePlan,
   approveRun,
   createRun,
   downloadEvaluationsExport,
@@ -13,6 +14,7 @@ import {
   getRun,
   listRuns,
   postControl,
+  replanRun,
   reviseRun,
   runEvaluations,
 } from "@/lib/api";
@@ -28,6 +30,7 @@ import {
 import type {
   ActivityEvent,
   ApprovalDecision,
+  ApprovePlanInput,
   EvaluationFixture,
   EvaluationRunRequest,
   EvaluationRunResponse,
@@ -72,6 +75,8 @@ type Workspace = {
   watchRun: (id: string) => () => void;
   startRun: (input: { question: string; config: RunConfig }) => Promise<Run>;
   recordApproval: (id: string, decision: ApprovalDecision["decision"], note: string) => Promise<void>;
+  approvePlanRun: (id: string, input: Omit<ApprovePlanInput, "planSnapshotHash">) => Promise<boolean>;
+  replanRunRequest: (id: string, note: string) => Promise<boolean>;
   previewControl: (id: string, status: RunStatus, note?: string) => Promise<void>;
   setEvaluationScope: (scope: EvaluationScope) => Promise<void>;
   refreshEvaluations: (scope?: EvaluationScope) => Promise<void>;
@@ -293,6 +298,44 @@ const actions = {
           error instanceof Error ? error.message : "That approval decision was rejected.",
       });
       await refreshRun(id);
+    }
+  },
+  async approvePlanRun(id: string, input: Omit<ApprovePlanInput, "planSnapshotHash">) {
+    const current = cache.runs.find((item) => item.id === id);
+    const planSnapshotHash = current?.approval?.planSnapshotHash;
+    try {
+      const payload: ApprovePlanInput = {
+        ...input,
+        ...(planSnapshotHash ? { planSnapshotHash } : {}),
+      };
+      const run = await approvePlan(id, payload);
+      rememberRun(run);
+      update({ notice: "Plan approved. Starting research." });
+      await refreshRun(id);
+      return true;
+    } catch (error) {
+      update({
+        notice: error instanceof Error ? error.message : "Plan approval was rejected.",
+      });
+      await refreshRun(id);
+      return false;
+    }
+  },
+  async replanRunRequest(id: string, note: string) {
+    const current = cache.runs.find((item) => item.id === id);
+    const planSnapshotHash = current?.approval?.planSnapshotHash;
+    try {
+      const run = await replanRun(id, note, planSnapshotHash);
+      rememberRun(run);
+      update({ notice: "Re-plan requested." });
+      await refreshRun(id);
+      return true;
+    } catch (error) {
+      update({
+        notice: error instanceof Error ? error.message : "Re-plan request was rejected.",
+      });
+      await refreshRun(id);
+      return false;
     }
   },
   async previewControl(id: string, status: RunStatus, note?: string) {

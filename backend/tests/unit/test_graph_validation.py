@@ -1,6 +1,6 @@
 import pytest
 
-from app.domain.graph_validation import InvalidPlan, ready, validate_plan
+from app.domain.graph_validation import InvalidPlan, ready, validate_human_plan, validate_plan
 from app.domain.schemas import Plan, Task
 
 
@@ -133,3 +133,35 @@ def test_depth_cap_rejects_the_wrong_research_count() -> None:
             ),
             "survey",
         )
+
+
+def test_validate_human_plan_allows_edits_drops_and_additions() -> None:
+    base = _survey_chain().tasks
+    critic = next(t for t in base if t.task_type == "critic")
+    synthesis = next(t for t in base if t.task_type == "synthesis")
+    edited = validate_human_plan(
+        [
+            _task("research-1", "research"),
+            _task("research-4", "research"),
+        ],
+        critic=critic,
+        synthesis=synthesis,
+    )
+    research = [t for t in edited if t.task_type == "research"]
+    rewired_critic = next(t for t in edited if t.task_type == "critic")
+    rewired_synthesis = next(t for t in edited if t.task_type == "synthesis")
+    assert [t.id for t in research] == ["research-1", "research-4"]
+    assert rewired_critic.dependencies == ["research-1", "research-4"]
+    assert rewired_synthesis.dependencies == ["critic"]
+
+
+def test_validate_human_plan_rejects_zero_or_too_many_tasks() -> None:
+    base = _survey_chain().tasks
+    critic = next(t for t in base if t.task_type == "critic")
+    synthesis = next(t for t in base if t.task_type == "synthesis")
+    with pytest.raises(InvalidPlan, match="between 1 and 8"):
+        validate_human_plan([], critic=critic, synthesis=synthesis)
+    too_many = [_task(f"research-{i}", "research") for i in range(1, 10)]
+    with pytest.raises(InvalidPlan, match="between 1 and 8"):
+        validate_human_plan(too_many, critic=critic, synthesis=synthesis)
+
