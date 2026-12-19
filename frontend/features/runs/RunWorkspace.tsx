@@ -274,10 +274,11 @@ export function RunWorkspace({ runId }: { runId: string }) {
             />
           ) : (
             <ApprovalPanel
+              key={run.approval?.snapshotHash ?? run.id}
               approval={run.approval}
               decision={approval}
-              onDecide={(decision, note) => {
-                void workspace.recordApproval(run.id, decision, note);
+              onDecide={(decision, note, options) => {
+                void workspace.recordApproval(run.id, decision, note, options);
               }}
             />
           )}

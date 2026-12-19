@@ -1,5 +1,7 @@
+import { buildApprovePayload, buildRevisePayload } from "@/lib/approval-selection";
 import type {
   ActivityEvent,
+  ApprovalDecisionOptions,
   ApprovePlanInput,
   EvaluationFixture,
   EvaluationRunRequest,
@@ -80,18 +82,37 @@ export function postControl(id: string, action: "pause" | "resume" | "cancel") {
   return request<Run>(`/api/runs/${id}/${action}`, { method: "POST" });
 }
 
-export function approveRun(id: string, note: string, snapshotHash?: string) {
-  const payload = snapshotHash ? { note, snapshotHash } : { note };
+export function approveRun(
+  id: string,
+  note: string,
+  snapshotHash?: string,
+  options?: Pick<ApprovalDecisionOptions, "excludedSourceIds" | "excludedEvidenceIds">,
+) {
+  const payload = buildApprovePayload({
+    note,
+    snapshotHash,
+    excludedSourceIds: options?.excludedSourceIds,
+    excludedEvidenceIds: options?.excludedEvidenceIds,
+  });
   return request<Run>(`/api/runs/${id}/approve`, {
     method: "POST",
     body: JSON.stringify(payload),
   });
 }
 
-export function reviseRun(id: string, note: string) {
+export function reviseRun(
+  id: string,
+  note: string,
+  options?: { snapshotHash?: string; targetTaskIds?: string[] },
+) {
+  const payload = buildRevisePayload({
+    note,
+    snapshotHash: options?.snapshotHash,
+    targetTaskIds: options?.targetTaskIds,
+  });
   return request<Run>(`/api/runs/${id}/revise`, {
     method: "POST",
-    body: JSON.stringify({ note }),
+    body: JSON.stringify(payload),
   });
 }
 

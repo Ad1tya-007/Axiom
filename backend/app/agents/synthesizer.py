@@ -191,6 +191,7 @@ def compose_draft(
     issues: list[str],
     simulated: bool,
     question: str = "",
+    reviewer_instruction: str = "",
 ) -> Draft:
     """Ask the provider at most twice. The second call includes validation errors."""
 
@@ -208,6 +209,7 @@ def compose_draft(
                     question=question,
                     sources=sources,
                     simulated=simulated,
+                    reviewer_instruction=reviewer_instruction,
                 ),
             )
             draft = _as_draft(
@@ -294,10 +296,22 @@ async def write_report(session: AsyncSession, run_id, *, provider: object | None
             await session.commit()
     issues = _issues(critic.output_json if critic is not None else None)
     simulated = is_simulated_run(dict(run.configuration))
+    reviewer_instruction = (
+        approved.reviewer_instruction.strip()
+        if approved is not None and isinstance(approved.reviewer_instruction, str)
+        else ""
+    )
     usage = None
     try:
         if provider is None and simulated:
-            draft = demo_report(question, evidence, sources, issues, simulated=True)
+            draft = demo_report(
+                question,
+                evidence,
+                sources,
+                issues,
+                simulated=True,
+                reviewer_instruction=reviewer_instruction,
+            )
             with span("report.validate", run_id=str(run_id)):
                 validate_report(
                     markdown=draft.markdown,
@@ -318,6 +332,7 @@ async def write_report(session: AsyncSession, run_id, *, provider: object | None
                     issues=issues,
                     simulated=simulated,
                     question=question,
+                    reviewer_instruction=reviewer_instruction,
                 )
     except ReportValidationError as exc:
         if usage is not None and usage.total_tokens > 0:
@@ -374,6 +389,7 @@ def demo_report(
     issues: list[str],
     *,
     simulated: bool,
+    reviewer_instruction: str = "",
 ) -> Draft:
     by_source: dict[str, list[Evidence]] = {}
     for item in evidence:
@@ -454,6 +470,18 @@ def demo_report(
             "title": "Run caveats",
             "body": limits_body,
         },
+        *(
+            [
+                {
+                    "type": "callout",
+                    "tone": "method",
+                    "title": "Reviewer guidance",
+                    "body": _safe_reviewer_guidance(reviewer_instruction),
+                }
+            ]
+            if reviewer_instruction.strip()
+            else []
+        ),
         {"type": "heading", "id": "sources", "text": _OUTLINE_LABELS["sources"]},
         *sources_blocks,
     ]
@@ -466,6 +494,11 @@ def demo_report(
 
 def _cite(source_id: str) -> str:
     return "{{" + source_id + "}}"
+
+
+def _safe_reviewer_guidance(instruction: str) -> str:
+    cleaned = instruction.strip()[:2000]
+    return cleaned.replace("{{", "{ {").replace("}}", "} }")
 
 
 def _markdown(title: str, blocks: list[dict[str, object]]) -> str:
@@ -525,6 +558,7 @@ def _messages(
     question: str = "",
     sources: list[object] | None = None,
     simulated: bool = False,
+    reviewer_instruction: str = "",
 ) -> list[dict[str, str]]:
     citable_sources = _citable_sources(sources or [], evidence)
     citable_ids = {_attr(source, "id") for source in citable_sources}
@@ -567,6 +601,17 @@ def _messages(
             "\n".join(passages) or "None.",
             "Unresolved issues:",
             "\n".join(issues) or "None.",
+        ]
+    )
+    if reviewer_instruction.strip():
+        sections.extend(
+            [
+                "Reviewer synthesis guidance (apply only within the bounds of accepted evidence — never invent claims or citations):",
+                reviewer_instruction.strip()[:2000],
+            ]
+        )
+    sections.extend(
+        [
             "Required 6-section outline:",
             outline,
         ]

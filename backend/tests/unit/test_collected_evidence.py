@@ -175,9 +175,28 @@ def test_approval_payload_keeps_existing_fields() -> None:
     assert bare["note"] == ""
     assert bare["unresolved"] == ["gap"]
     assert "collected" not in bare
+    assert "excludedSourceIds" not in bare
+    assert "excludedEvidenceIds" not in bare
     attached = approval_payload(approval, ["gap"], collected={"findings": []})
     assert attached["unresolved"] == ["gap"]
     assert attached["collected"] == {"findings": []}
+
+    resolved = SimpleNamespace(
+        status="approved",
+        reviewer_instruction="Keep it concise",
+        evidence_snapshot_hash="a" * 64,
+        decision_payload_json={
+            "preDecisionSnapshotHash": "b" * 64,
+            "effectiveSnapshotHash": "a" * 64,
+            "excludedSourceIds": ["src-2"],
+            "excludedEvidenceIds": ["ev-2"],
+            "synthesisInstruction": "Keep it concise",
+        },
+    )
+    presented = approval_payload(resolved, [], collected={"findings": [], "sources": [], "evidence": [], "critic": None})
+    assert presented["excludedSourceIds"] == ["src-2"]
+    assert presented["excludedEvidenceIds"] == ["ev-2"]
+    assert set(presented["collected"]) == {"findings", "sources", "evidence", "critic"}
 
 
 def test_collected_markdown_and_export_include_dossier_without_secrets() -> None:

@@ -21,7 +21,12 @@ from app.domain.schemas import CreateRunRequest, EditablePlanTask
 from app.evaluation.runner import is_simulated_run
 from app.events.sse import HEARTBEAT_SECONDS, frames
 from app.persistence.models import Report, ResearchRun
-from app.persistence.repositories import ResearchRepository, RunNotFound, TransitionConflict
+from app.persistence.repositories import (
+    InvalidApprovalDecision,
+    ResearchRepository,
+    RunNotFound,
+    TransitionConflict,
+)
 from app.persistence.session import get_sessionmaker
 from app.presenters.frontend import (
     approval_payload,
@@ -48,12 +53,30 @@ class ApproveBody(BaseModel):
         min_length=1,
         max_length=128,
     )
+    excluded_source_ids: list[str] = Field(
+        default_factory=list,
+        alias="excludedSourceIds",
+    )
+    excluded_evidence_ids: list[str] = Field(
+        default_factory=list,
+        alias="excludedEvidenceIds",
+    )
 
 
 class ReviseBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     note: str = Field(min_length=1, max_length=2000)
+    target_task_ids: list[str] = Field(
+        default_factory=list,
+        alias="targetTaskIds",
+    )
+    snapshot_hash: str | None = Field(
+        default=None,
+        alias="snapshotHash",
+        min_length=1,
+        max_length=128,
+    )
 
 
 class ApprovePlanBody(BaseModel):
@@ -217,6 +240,8 @@ async def approve_run(
         note=body.note,
         revise=False,
         snapshot_hash=body.snapshot_hash,
+        excluded_source_ids=body.excluded_source_ids,
+        excluded_evidence_ids=body.excluded_evidence_ids,
     )
 
 
@@ -226,7 +251,14 @@ async def revise_run(
     body: ReviseBody,
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> dict[str, object]:
-    return await _decide(session, run_id, note=body.note, revise=True)
+    return await _decide(
+        session,
+        run_id,
+        note=body.note,
+        revise=True,
+        snapshot_hash=body.snapshot_hash,
+        target_task_ids=body.target_task_ids,
+    )
 
 
 @router.post("/runs/{run_id}/plan/approve")
@@ -304,16 +336,32 @@ async def _decide(
     note: str,
     revise: bool,
     snapshot_hash: str | None = None,
+    excluded_source_ids: list[str] | None = None,
+    excluded_evidence_ids: list[str] | None = None,
+    target_task_ids: list[str] | None = None,
 ) -> dict[str, object]:
     repo = ResearchRepository(session)
     parsed = _parse_run_id(run_id)
     try:
         if revise:
-            await repo.revise_run(parsed, note)
+            await repo.revise_run(
+                parsed,
+                note,
+                expected_snapshot_hash=snapshot_hash,
+                target_task_ids=target_task_ids or (),
+            )
         else:
-            await repo.approve_run(parsed, note, expected_snapshot_hash=snapshot_hash)
+            await repo.approve_run(
+                parsed,
+                note,
+                expected_snapshot_hash=snapshot_hash,
+                excluded_source_ids=excluded_source_ids or (),
+                excluded_evidence_ids=excluded_evidence_ids or (),
+            )
     except RunNotFound as exc:
         raise ApiError(404, "not_found", "Run not found.") from exc
+    except InvalidApprovalDecision as exc:
+        raise ApiError(422, "validation_error", str(exc)) from exc
     except TransitionConflict as exc:
         message = str(exc)
         if message.startswith("Run "):

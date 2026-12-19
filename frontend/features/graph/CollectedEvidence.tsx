@@ -28,16 +28,45 @@ export function CollectedEvidence({
   collected,
   outline,
   defaultOpen = true,
+  editable = false,
+  excludedSourceIds,
+  excludedEvidenceIds,
+  cascadedEvidenceIds,
+  onToggleSource,
+  onToggleEvidence,
 }: {
   collected: CollectedDossier;
   outline: { id: string; label: string }[];
   defaultOpen?: boolean;
+  editable?: boolean;
+  excludedSourceIds?: ReadonlySet<string>;
+  excludedEvidenceIds?: ReadonlySet<string>;
+  cascadedEvidenceIds?: ReadonlySet<string>;
+  onToggleSource?: (sourceId: string) => void;
+  onToggleEvidence?: (evidenceId: string) => void;
 }) {
   const critic = collected.critic;
   const issueCount = critic ? critic.issues.length + critic.gaps.length : 0;
   const passages = new Map(collected.evidence.map((item) => [item.id, item]));
+  const excludedSources = excludedSourceIds ?? new Set<string>();
+  const excludedEvidence = excludedEvidenceIds ?? new Set<string>();
+  const cascadedEvidence = cascadedEvidenceIds ?? new Set<string>();
+  const includedSourceCount = collected.sources.filter((s) => !excludedSources.has(s.id)).length;
+  const includedEvidenceCount = collected.evidence.filter(
+    (item) => !excludedEvidence.has(item.id) && !excludedSources.has(item.sourceId),
+  ).length;
+  const hasSourceExclusions = includedSourceCount < collected.sources.length;
+  const hasEvidenceExclusions = includedEvidenceCount < collected.evidence.length;
 
-  const counts = `${collected.findings.length} findings · ${collected.sources.length} sources · ${collected.evidence.length} passages`;
+  const counts = `${collected.findings.length} findings · ${
+    hasSourceExclusions
+      ? `${includedSourceCount}/${collected.sources.length}`
+      : collected.sources.length
+  } sources · ${
+    hasEvidenceExclusions
+      ? `${includedEvidenceCount}/${collected.evidence.length}`
+      : collected.evidence.length
+  } passages`;
 
   return (
     <Collapsible defaultOpen={defaultOpen} className="approval-collected">
@@ -53,8 +82,12 @@ export function CollectedEvidence({
         <Tabs defaultValue="findings">
           <TabsList aria-label="Collected evidence">
             <TabsTab value="findings">Findings ({collected.findings.length})</TabsTab>
-            <TabsTab value="sources">Sources ({collected.sources.length})</TabsTab>
-            <TabsTab value="evidence">Evidence ({collected.evidence.length})</TabsTab>
+            <TabsTab value="sources">
+              Sources ({hasSourceExclusions ? `${includedSourceCount}/${collected.sources.length}` : collected.sources.length})
+            </TabsTab>
+            <TabsTab value="evidence">
+              Evidence ({hasEvidenceExclusions ? `${includedEvidenceCount}/${collected.evidence.length}` : collected.evidence.length})
+            </TabsTab>
             <TabsTab value="critic">Critic{issueCount ? ` (${issueCount})` : ""}</TabsTab>
           </TabsList>
           <TabsPanel value="findings">
@@ -86,42 +119,90 @@ export function CollectedEvidence({
             {collected.sources.length === 0 ? (
               <p className="meta">No sources were stored for this run.</p>
             ) : (
-              collected.sources.map((source) => (
-                <article className="dossier-item" key={source.id}>
-                  <h3>
-                    <SourceLink title={source.title} url={source.url} />
-                  </h3>
-                  <p className="meta">
-                    {[attribution(source.publisher, source.domain), source.retrievedAt ? formatDate(source.retrievedAt) : ""]
-                      .filter(Boolean)
-                      .join(" · ")}
-                    {source.fetchStatus ? ` · ${fetchLabel(source.fetchStatus)}` : ""}
-                  </p>
-                  <Passage label="Excerpt" text={source.excerpt} />
-                </article>
-              ))
+              collected.sources.map((source) => {
+                const isExcluded = excludedSources.has(source.id);
+                return (
+                  <article
+                    className={`dossier-item${isExcluded ? " dossier-item-excluded" : ""}`}
+                    key={source.id}
+                  >
+                    <div className="dossier-item-row">
+                      {editable ? (
+                        <input
+                          type="checkbox"
+                          className="dossier-select-box"
+                          checked={!isExcluded}
+                          aria-label={`Include source ${source.title || source.url}`}
+                          onChange={() => onToggleSource?.(source.id)}
+                        />
+                      ) : null}
+                      <div className="dossier-item-body">
+                        <div className="dossier-kicker">
+                          <h3>
+                            <SourceLink title={source.title} url={source.url} />
+                          </h3>
+                          {isExcluded ? <span className="dossier-excluded-tag">Excluded</span> : null}
+                        </div>
+                        <p className="meta">
+                          {[attribution(source.publisher, source.domain), source.retrievedAt ? formatDate(source.retrievedAt) : ""]
+                            .filter(Boolean)
+                            .join(" · ")}
+                          {source.fetchStatus ? ` · ${fetchLabel(source.fetchStatus)}` : ""}
+                        </p>
+                        <Passage label="Excerpt" text={source.excerpt} />
+                      </div>
+                    </div>
+                  </article>
+                );
+              })
             )}
           </TabsPanel>
           <TabsPanel value="evidence">
             {collected.evidence.length === 0 ? (
               <p className="meta">No evidence passages were stored for this run.</p>
             ) : (
-              collected.evidence.map((item) => (
-                <article className="dossier-item" key={item.id}>
-                  <div className="dossier-kicker">
-                    <SupportMark status={item.supportStatus} />
-                    {item.semanticSupport ? <SupportMark status={item.semanticSupport} /> : null}
-                    <span className="meta">{item.taskId}</span>
-                  </div>
-                  <h3>
-                    <SourceLink title={item.title || "Untitled source"} url={item.url} />
-                  </h3>
-                  <p className="meta">{attribution(item.publisher, item.domain) || "No publisher stored"}</p>
-                  {item.claim ? <p className="dossier-clamp">Claim · {item.claim}</p> : null}
-                  <Passage label="Passage" text={item.passage} />
-                  {item.excerpt && item.excerpt !== item.passage ? <Passage label="Source excerpt" text={item.excerpt} /> : null}
-                </article>
-              ))
+              collected.evidence.map((item) => {
+                const sourceExcluded = excludedSources.has(item.sourceId) || cascadedEvidence.has(item.id);
+                const isExcluded = sourceExcluded || excludedEvidence.has(item.id);
+                return (
+                  <article
+                    className={`dossier-item${isExcluded ? " dossier-item-excluded" : ""}`}
+                    key={item.id}
+                  >
+                    <div className="dossier-item-row">
+                      {editable ? (
+                        <input
+                          type="checkbox"
+                          className="dossier-select-box"
+                          checked={!isExcluded}
+                          disabled={sourceExcluded}
+                          aria-label={`Include evidence passage ${item.claim || item.title || item.id}`}
+                          onChange={() => onToggleEvidence?.(item.id)}
+                        />
+                      ) : null}
+                      <div className="dossier-item-body">
+                        <div className="dossier-kicker">
+                          <SupportMark status={item.supportStatus} />
+                          {item.semanticSupport ? <SupportMark status={item.semanticSupport} /> : null}
+                          <span className="meta">{item.taskId}</span>
+                          {sourceExcluded ? (
+                            <span className="dossier-excluded-tag">Excluded with source</span>
+                          ) : isExcluded ? (
+                            <span className="dossier-excluded-tag">Excluded</span>
+                          ) : null}
+                        </div>
+                        <h3>
+                          <SourceLink title={item.title || "Untitled source"} url={item.url} />
+                        </h3>
+                        <p className="meta">{attribution(item.publisher, item.domain) || "No publisher stored"}</p>
+                        {item.claim ? <p className="dossier-clamp">Claim · {item.claim}</p> : null}
+                        <Passage label="Passage" text={item.passage} />
+                        {item.excerpt && item.excerpt !== item.passage ? <Passage label="Source excerpt" text={item.excerpt} /> : null}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })
             )}
           </TabsPanel>
           <TabsPanel value="critic">

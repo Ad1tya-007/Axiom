@@ -768,3 +768,96 @@ def test_ambiguous_out_of_range_and_fabricated_citations_are_rejected() -> None:
             simulated=False,
         )
     assert ns_state["calls"] == 2
+
+
+def test_reviewer_instruction_reaches_synthesizer_prompt_and_demo_report() -> None:
+    from app.agents.synthesizer import _messages, demo_report
+    from app.domain.citations import validate_report
+
+    source_id = "7f3a1c2e-8b41-4c9a-9f12-3e4d5a6b7c8d"
+    sources = [_rich_source(source_id, title="WAL Durability Guide")]
+    evidence = [_rich_evidence(source_id, passage="fsync flushes WAL records before commit ack.")]
+    instruction = "Emphasize crash-recovery trade-offs and keep the summary concise."
+
+    without_guidance = _messages(
+        evidence,
+        [],
+        None,
+        question="How does WAL ensure durability?",
+        sources=sources,
+    )
+    assert "Reviewer synthesis guidance" not in without_guidance[1]["content"]
+
+    with_guidance = _messages(
+        evidence,
+        [],
+        None,
+        question="How does WAL ensure durability?",
+        sources=sources,
+        reviewer_instruction=instruction,
+    )
+    user_prompt = with_guidance[1]["content"]
+    assert "Reviewer synthesis guidance" in user_prompt
+    assert "never invent claims or citations" in user_prompt
+    assert instruction in user_prompt
+
+    captured_prompts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured_prompts.append(request.content.decode("utf-8"))
+        payload = {
+            "title": "WAL Durability",
+            "summary": f"WAL flushes before commit ack {_cite(source_id)}.",
+            "sections": [
+                {
+                    "id": "findings",
+                    "heading": "Findings",
+                    "content": f"fsync flushes WAL records before commit ack {_cite(source_id)}.",
+                }
+            ],
+            "limitations": [],
+        }
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": json.dumps(payload)}}]},
+        )
+
+    provider = LiveLlm(_settings(), transport=httpx.MockTransport(handler))
+    compose_draft(
+        provider,
+        evidence=evidence,
+        sources=sources,
+        issues=[],
+        simulated=False,
+        question="How does WAL ensure durability?",
+        reviewer_instruction=instruction,
+    )
+    assert len(captured_prompts) == 1
+    assert instruction in captured_prompts[0]
+
+    # Demo report reflects reviewer guidance and neutralizes double braces so validation cannot fail.
+    tricky_note = "Focus on {{nonexistent-id}} trade-offs."
+    demo = demo_report(
+        "How does WAL ensure durability?",
+        evidence,
+        sources,
+        [],
+        simulated=True,
+        reviewer_instruction=tricky_note,
+    )
+    validate_report(
+        markdown=demo.markdown,
+        blocks=demo.blocks,
+        limitations=demo.limitations,
+        sources=sources,
+        evidence=evidence,
+    )
+    method_callouts = [
+        block
+        for block in demo.blocks
+        if block.get("type") == "callout" and block.get("tone") == "method"
+    ]
+    assert len(method_callouts) == 1
+    assert "trade-offs" in str(method_callouts[0]["body"])
+    assert "{{nonexistent-id}}" not in demo.markdown
+
