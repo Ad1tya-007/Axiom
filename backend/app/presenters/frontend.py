@@ -2,13 +2,31 @@
 
 from __future__ import annotations
 
+import json
+import re
 import uuid
 from datetime import datetime, timezone
 
+from app.core.logging import (
+    sanitize_error_message,
+    sanitize_mapping,
+    sanitize_url,
+    scrub_secrets,
+)
 from app.domain.budgets import ITERATION_CAP, REPLAN_CAP, TOOL_CALL_CAPS
 from app.domain.schemas import domain_policy_from_config, parse_run_config
 from app.domain.state_machine import frontend_status
-from app.persistence.models import Approval, Evidence, ResearchRun, ResearchTask, Source
+from app.persistence.models import (
+    Approval,
+    Evidence,
+    Report,
+    ResearchRun,
+    ResearchTask,
+    Source,
+    ToolCall,
+)
+
+_CITE_TOKEN = re.compile(r"\{\{([^{}]+)\}\}")
 
 _LIVE = {
     "CREATED",
@@ -73,6 +91,7 @@ def present_graph(
     tasks: list[ResearchTask],
     sources: list[Source],
     evidence: list[Evidence],
+    tool_calls: list[ToolCall] | None = None,
 ) -> dict[str, object]:
     by_id = {task.id: task for task in tasks}
     depths = {task.id: _depth(task.id, by_id, {}) for task in tasks}
@@ -88,10 +107,19 @@ def present_graph(
     evidence_by_task: dict[str, list[Evidence]] = {}
     for item in _ordered_evidence(evidence):
         evidence_by_task.setdefault(item.task_id, []).append(item)
+    tool_calls_by_task: dict[str, list[ToolCall]] = {}
+    for call in _ordered_tool_calls(tool_calls or []):
+        tool_calls_by_task.setdefault(call.task_id, []).append(call)
 
     nodes = [_supervisor_node(run, tasks, positions["supervisor"])]
     nodes.extend(
-        _task_node(task, positions[task.id], sources_by_id, evidence_by_task.get(task.id, []))
+        _task_node(
+            task,
+            positions[task.id],
+            sources_by_id,
+            evidence_by_task.get(task.id, []),
+            tool_calls_by_task.get(task.id, []),
+        )
         for task in tasks
     )
     if run.status == "WAITING_PLAN_APPROVAL":
@@ -133,6 +161,7 @@ def _supervisor_node(
         "input": {"question": run.question, "config": run.configuration},
         "output": output,
         "sources": [],
+        "toolCalls": [],
         "position": position,
     }
 
@@ -142,6 +171,7 @@ def _task_node(
     position: dict[str, int],
     sources_by_id: dict[uuid.UUID, Source],
     evidence: list[Evidence],
+    tool_calls: list[ToolCall] | None = None,
 ) -> dict[str, object]:
     linked: list[Source] = []
     seen: set[uuid.UUID] = set()
@@ -165,6 +195,7 @@ def _task_node(
         "input": task.input_json or {"question": task.question},
         "output": task.output_json,
         "sources": [_source_json(source) for source in linked],
+        "toolCalls": [present_tool_call(call) for call in (tool_calls or [])],
         "position": position,
     }
     number = _task_number(task.id)
@@ -724,9 +755,334 @@ def collected_markdown(run: ResearchRun, collected: dict[str, object]) -> str:
     return "\n".join(lines).strip() + "\n"
 
 
-def present_report(run: ResearchRun, report: object, sources: list[Source]) -> dict[str, object]:
-    stored = report.structured_sections
+def _ordered_tool_calls(tool_calls: list[ToolCall]) -> list[ToolCall]:
+    return sorted(tool_calls, key=lambda call: (call.created_at, str(call.id)))
+
+
+def _ordered_approvals(approvals: list[Approval]) -> list[Approval]:
+    return sorted(approvals, key=lambda item: (item.created_at, str(item.id)))
+
+
+def _ordered_tasks(tasks: list[ResearchTask]) -> list[ResearchTask]:
+    return sorted(tasks, key=lambda item: (item.created_at, str(item.id)))
+
+
+def _parse_tool_request(tool_name: str, request_json: object) -> tuple[str | None, str | None, str | None, str]:
+    raw: object = request_json
+    if isinstance(raw, dict) and set(raw) == {"payload"} and isinstance(raw.get("payload"), str):
+        try:
+            raw = json.loads(raw["payload"])
+        except json.JSONDecodeError:
+            raw = raw["payload"]
+
+    query: str | None = None
+    url: str | None = None
+    expression: str | None = None
+
+    if isinstance(raw, dict):
+        if isinstance(raw.get("query"), str) and raw["query"].strip():
+            query = scrub_secrets(raw["query"]).strip()
+        if isinstance(raw.get("url"), str) and raw["url"].strip():
+            url = sanitize_url(raw["url"])
+        if isinstance(raw.get("expression"), str) and raw["expression"].strip():
+            expression = scrub_secrets(raw["expression"]).strip()
+    elif isinstance(raw, str) and raw.strip():
+        if tool_name == "fetch_page":
+            url = sanitize_url(raw)
+        elif tool_name == "web_search":
+            query = scrub_secrets(raw).strip()
+        else:
+            expression = scrub_secrets(raw).strip()
+
+    target = ""
+    if tool_name == "web_search":
+        target = query or ""
+    elif tool_name == "fetch_page":
+        target = url or ""
+    elif tool_name == "calculate":
+        target = expression or ""
+    else:
+        target = query or url or expression or ""
+        if not target and isinstance(raw, dict):
+            safe = sanitize_mapping(raw)
+            for value in safe.values():
+                if isinstance(value, str) and value.strip():
+                    target = value.strip()
+                    break
+    return query, url, expression, target
+
+
+def present_tool_call(call: ToolCall) -> dict[str, object]:
+    """Secret-free, normalized telemetry for a persisted ToolCall (never raw HTML)."""
+
+    policy_blocked = bool(getattr(call, "policy_blocked", False))
+    error_class = getattr(call, "error_class", None)
+    raw_error = getattr(call, "error_message", None)
+    error_message = (
+        sanitize_error_message(str(raw_error)) if isinstance(raw_error, str) and raw_error.strip() else None
+    )
+    if policy_blocked:
+        status = "blocked"
+    elif call.status == "committed" and error_class is None:
+        status = "ok"
+    elif error_class is not None:
+        status = "failed"
+    else:
+        status = "started"
+    query, url, expression, target = _parse_tool_request(call.tool_name, call.request_json)
     return {
+        "id": str(call.id),
+        "taskId": call.task_id,
+        "attempt": int(call.attempt),
+        "toolName": call.tool_name,
+        "status": status,
+        "rawStatus": call.status,
+        "query": query,
+        "url": url,
+        "expression": expression,
+        "target": target,
+        "latencyMs": getattr(call, "latency_ms", None),
+        "retryCount": int(getattr(call, "retry_count", 0) or 0),
+        "cacheHits": int(getattr(call, "cache_hits", 0) or 0),
+        "policyBlocked": policy_blocked,
+        "errorClass": error_class,
+        "errorMessage": error_message,
+        "createdAt": _iso(call.created_at) or "",
+        "committedAt": _iso(call.committed_at),
+    }
+
+
+def _matching_source_tool_calls(
+    source: Source,
+    task_ids: list[str],
+    presented_by_task: dict[str, list[dict[str, object]]],
+) -> tuple[str | None, list[dict[str, object]]]:
+    urls = {sanitize_url(source.url)}
+    if getattr(source, "canonical_url", None):
+        urls.add(sanitize_url(str(source.canonical_url)))
+    urls.discard("")
+    matched: list[dict[str, object]] = []
+    seen_ids: set[str] = set()
+    search_query: str | None = None
+    for tid in task_ids:
+        for tc in presented_by_task.get(tid, []):
+            tc_id = str(tc["id"])
+            if tc_id in seen_ids:
+                continue
+            tool_name = str(tc["toolName"])
+            if tool_name == "web_search":
+                if search_query is None and isinstance(tc.get("query"), str) and tc["query"]:
+                    search_query = str(tc["query"])
+                seen_ids.add(tc_id)
+                matched.append(tc)
+            elif tool_name == "fetch_page":
+                tc_url = str(tc.get("url") or "")
+                if not urls or tc_url in urls:
+                    seen_ids.add(tc_id)
+                    matched.append(tc)
+    return search_query, matched
+
+
+def _source_provenance(
+    source: Source,
+    linked_evidence: list[Evidence],
+    tasks_by_id: dict[str, ResearchTask],
+    judgments_by_id: dict[str, dict[str, str]],
+    presented_by_task: dict[str, list[dict[str, object]]],
+) -> dict[str, object]:
+    task_ids: list[str] = []
+    for item in linked_evidence:
+        if item.task_id not in task_ids:
+            task_ids.append(item.task_id)
+    primary_task_id = task_ids[0] if task_ids else None
+    primary_task = tasks_by_id.get(primary_task_id) if primary_task_id else None
+    search_query, matched_calls = _matching_source_tool_calls(
+        source, task_ids, presented_by_task
+    )
+    evidence_rows: list[dict[str, object]] = []
+    for item in linked_evidence:
+        judgment = judgments_by_id.get(str(item.id))
+        row: dict[str, object] = {
+            "id": str(item.id),
+            "taskId": item.task_id,
+            "claim": scrub_secrets(item.claim),
+            "passage": scrub_secrets(item.passage),
+            "evidenceType": item.evidence_type,
+            "supportStatus": item.support_status,
+        }
+        if judgment is not None and "semanticSupport" in judgment:
+            row["semanticSupport"] = judgment["semanticSupport"]
+        evidence_rows.append(row)
+    return {
+        "taskId": primary_task_id,
+        "taskTitle": scrub_secrets(primary_task.title) if primary_task is not None else None,
+        "fetchStatus": getattr(source, "fetch_status", "ok"),
+        "searchQuery": search_query,
+        "evidence": evidence_rows,
+        "toolCalls": matched_calls,
+    }
+
+
+def _approval_audit_entry(item: Approval) -> dict[str, object]:
+    gate = str(getattr(item, "gate_type", "evidence") or "evidence")
+    decision = getattr(item, "decision_payload_json", None)
+    decision_dict = sanitize_mapping(decision) if isinstance(decision, dict) else {}
+    if gate == "plan":
+        snapshot_hash = getattr(item, "plan_snapshot_hash", None)
+        pre_hash = decision_dict.get("preDecisionPlanHash")
+        effective_hash = decision_dict.get("effectivePlanHash") or snapshot_hash
+    else:
+        snapshot_hash = getattr(item, "evidence_snapshot_hash", None)
+        pre_hash = decision_dict.get("preDecisionSnapshotHash")
+        effective_hash = decision_dict.get("effectiveSnapshotHash") or snapshot_hash
+
+    plan_diff = decision_dict.get("diff") if isinstance(decision_dict.get("diff"), dict) else None
+    allowed_domains = (
+        [str(d) for d in decision_dict["allowedDomains"]]
+        if isinstance(decision_dict.get("allowedDomains"), list)
+        else None
+    )
+    blocked_domains = (
+        [str(d) for d in decision_dict["blockedDomains"]]
+        if isinstance(decision_dict.get("blockedDomains"), list)
+        else None
+    )
+    excluded_source_ids = (
+        [str(v) for v in decision_dict["excludedSourceIds"]]
+        if isinstance(decision_dict.get("excludedSourceIds"), list)
+        else []
+    )
+    excluded_evidence_ids = (
+        [str(v) for v in decision_dict["excludedEvidenceIds"]]
+        if isinstance(decision_dict.get("excludedEvidenceIds"), list)
+        else []
+    )
+    target_task_ids = (
+        [str(v) for v in decision_dict["targetTaskIds"]]
+        if isinstance(decision_dict.get("targetTaskIds"), list)
+        else []
+    )
+    created_task_ids = (
+        [str(v) for v in decision_dict["createdTaskIds"]]
+        if isinstance(decision_dict.get("createdTaskIds"), list)
+        else []
+    )
+    return {
+        "id": str(item.id),
+        "gate": gate,
+        "status": item.status,
+        "note": scrub_secrets(str(item.reviewer_instruction or "")),
+        "createdAt": _iso(item.created_at) or "",
+        "resolvedAt": _iso(item.resolved_at),
+        "snapshotHash": str(snapshot_hash) if snapshot_hash else None,
+        "preDecisionSnapshotHash": str(pre_hash) if isinstance(pre_hash, str) and pre_hash else None,
+        "effectiveSnapshotHash": (
+            str(effective_hash) if isinstance(effective_hash, str) and effective_hash else None
+        ),
+        "planDiff": plan_diff,
+        "allowedDomains": allowed_domains,
+        "blockedDomains": blocked_domains,
+        "excludedSourceIds": excluded_source_ids,
+        "excludedEvidenceIds": excluded_evidence_ids,
+        "targetTaskIds": target_task_ids,
+        "createdTaskIds": created_task_ids,
+    }
+
+
+def _report_citation_counts(report: object) -> dict[str, int]:
+    stored = getattr(report, "structured_sections", None)
+    counts: dict[str, int] = {}
+    texts: list[str] = []
+    if isinstance(stored, dict):
+        if isinstance(stored.get("summary"), str):
+            texts.append(stored["summary"])
+        blocks = stored.get("blocks")
+        if isinstance(blocks, list):
+            for block in blocks:
+                if not isinstance(block, dict):
+                    continue
+                for key in ("text", "title", "body", "caption"):
+                    value = block.get(key)
+                    if isinstance(value, str):
+                        texts.append(value)
+                for key in ("items", "columns"):
+                    values = block.get(key)
+                    if isinstance(values, list):
+                        texts.extend(str(entry) for entry in values)
+                rows = block.get("rows")
+                if isinstance(rows, list):
+                    for row in rows:
+                        if isinstance(row, list):
+                            texts.extend(str(cell) for cell in row)
+    for text in texts:
+        for token in _CITE_TOKEN.findall(text):
+            counts[token] = counts.get(token, 0) + 1
+    return counts
+
+
+def _report_approval_audit(approval: Approval) -> dict[str, object]:
+    decision = getattr(approval, "decision_payload_json", None)
+    decision_dict = sanitize_mapping(decision) if isinstance(decision, dict) else {}
+    excluded_sources = (
+        decision_dict.get("excludedSourceIds")
+        if isinstance(decision_dict.get("excludedSourceIds"), list)
+        else []
+    )
+    excluded_evidence = (
+        decision_dict.get("excludedEvidenceIds")
+        if isinstance(decision_dict.get("excludedEvidenceIds"), list)
+        else []
+    )
+    pre_hash = decision_dict.get("preDecisionSnapshotHash")
+    return {
+        "snapshotHash": getattr(approval, "evidence_snapshot_hash", None),
+        "preDecisionSnapshotHash": str(pre_hash) if isinstance(pre_hash, str) and pre_hash else None,
+        "resolvedAt": _iso(getattr(approval, "resolved_at", None)),
+        "excludedSourceCount": len(excluded_sources),
+        "excludedEvidenceCount": len(excluded_evidence),
+        "note": scrub_secrets(str(getattr(approval, "reviewer_instruction", "") or "")),
+    }
+
+
+def present_report(
+    run: ResearchRun,
+    report: object,
+    sources: list[Source],
+    *,
+    tasks: list[ResearchTask] | None = None,
+    evidence: list[Evidence] | None = None,
+    tool_calls: list[ToolCall] | None = None,
+    approval: Approval | None = None,
+) -> dict[str, object]:
+    stored = report.structured_sections
+    ordered_sources = _ordered_sources(sources)
+    include_provenance = tasks is not None or evidence is not None
+    source_payloads: list[dict[str, object]] = []
+    if include_provenance:
+        task_list = tasks or []
+        tasks_by_id = {task.id: task for task in task_list}
+        critic_task = _critic_task(task_list)
+        judgments_by_id = {str(item["evidenceId"]): item for item in _judgments(critic_task)}
+        evidence_by_source: dict[uuid.UUID, list[Evidence]] = {}
+        for item in _ordered_evidence(evidence or []):
+            evidence_by_source.setdefault(item.source_id, []).append(item)
+        presented_by_task: dict[str, list[dict[str, object]]] = {}
+        for call in _ordered_tool_calls(tool_calls or []):
+            presented_by_task.setdefault(call.task_id, []).append(present_tool_call(call))
+        for source in ordered_sources:
+            row: dict[str, object] = _source_json(source)
+            row["provenance"] = _source_provenance(
+                source,
+                evidence_by_source.get(source.id, []),
+                tasks_by_id,
+                judgments_by_id,
+                presented_by_task,
+            )
+            source_payloads.append(row)
+    else:
+        source_payloads = [_source_json(source) for source in ordered_sources]
+
+    payload: dict[str, object] = {
         "runId": str(run.id),
         "title": stored["title"],
         "summary": stored["summary"],
@@ -734,8 +1090,343 @@ def present_report(run: ResearchRun, report: object, sources: list[Source]) -> d
         "citationCoverage": stored["citationCoverage"],
         "outline": stored["outline"],
         "blocks": stored["blocks"],
-        "sources": [_source_json(source) for source in _ordered_sources(sources)],
+        "sources": source_payloads,
         "limitations": stored["limitations"],
+    }
+    if approval is not None:
+        payload["approvalAudit"] = _report_approval_audit(approval)
+    return payload
+
+
+def present_trace(
+    run: ResearchRun,
+    tasks: list[ResearchTask],
+    tool_calls: list[ToolCall],
+    sources: list[Source],
+    evidence: list[Evidence],
+    approvals: list[Approval],
+    report: Report | None = None,
+) -> dict[str, object]:
+    """Complete, secret-free execution lineage from question to report citations."""
+
+    labels = frontend_status(run.status)
+    ordered_tasks = _ordered_tasks(tasks)
+    ordered_calls = _ordered_tool_calls(tool_calls)
+    ordered_sources = _ordered_sources(sources)
+    ordered_evidence = _ordered_evidence(evidence)
+    ordered_approvals = _ordered_approvals(approvals)
+
+    tasks_by_id = {task.id: task for task in ordered_tasks}
+    critic_task = _critic_task(ordered_tasks)
+    judgments_by_id = {str(item["evidenceId"]): item for item in _judgments(critic_task)}
+
+    presented_calls = [present_tool_call(call) for call in ordered_calls]
+    calls_by_task: dict[str, list[dict[str, object]]] = {}
+    for tc in presented_calls:
+        calls_by_task.setdefault(str(tc["taskId"]), []).append(tc)
+
+    evidence_by_task: dict[str, list[Evidence]] = {}
+    evidence_by_source: dict[uuid.UUID, list[Evidence]] = {}
+    for item in ordered_evidence:
+        evidence_by_task.setdefault(item.task_id, []).append(item)
+        evidence_by_source.setdefault(item.source_id, []).append(item)
+
+    plan_approvals = [
+        item for item in ordered_approvals if getattr(item, "gate_type", "evidence") == "plan"
+    ]
+    approved_plan = next(
+        (item for item in reversed(plan_approvals) if item.status == "approved"),
+        None,
+    )
+    latest_plan = approved_plan or (plan_approvals[-1] if plan_approvals else None)
+    proposed_tasks: list[dict[str, object]] = []
+    if latest_plan is not None and isinstance(getattr(latest_plan, "proposed_payload_json", None), dict):
+        raw_proposed = latest_plan.proposed_payload_json.get("tasks")
+        if isinstance(raw_proposed, list):
+            for entry in raw_proposed:
+                if isinstance(entry, dict):
+                    proposed_tasks.append(sanitize_mapping(entry))
+    executed_tasks = [
+        {
+            "id": task.id,
+            "taskType": task.task_type,
+            "title": scrub_secrets(task.title),
+            "question": scrub_secrets(task.question),
+            "dependencies": list(task.dependencies),
+        }
+        for task in ordered_tasks
+    ]
+    if not proposed_tasks:
+        proposed_tasks = list(executed_tasks)
+
+    plan_decision = (
+        sanitize_mapping(approved_plan.decision_payload_json)
+        if approved_plan is not None and isinstance(approved_plan.decision_payload_json, dict)
+        else {}
+    )
+    allowed_domains, blocked_domains = domain_policy_from_config(dict(run.configuration))
+    replan_count = sum(1 for item in plan_approvals if item.status == "revised")
+
+    evidence_approvals = [
+        item for item in ordered_approvals if getattr(item, "gate_type", "evidence") == "evidence"
+    ]
+    approved_evidence = next(
+        (item for item in reversed(evidence_approvals) if item.status == "approved"),
+        None,
+    )
+    approved_ev_decision = (
+        sanitize_mapping(approved_evidence.decision_payload_json)
+        if approved_evidence is not None
+        and isinstance(approved_evidence.decision_payload_json, dict)
+        else {}
+    )
+    excluded_source_ids = {
+        str(val)
+        for val in (
+            approved_ev_decision.get("excludedSourceIds")
+            if isinstance(approved_ev_decision.get("excludedSourceIds"), list)
+            else []
+        )
+    }
+    excluded_evidence_ids = {
+        str(val)
+        for val in (
+            approved_ev_decision.get("excludedEvidenceIds")
+            if isinstance(approved_ev_decision.get("excludedEvidenceIds"), list)
+            else []
+        )
+    }
+
+    try:
+        tier = parse_run_config(dict(run.configuration)).budget
+    except Exception:
+        tier = "standard"
+    tool_call_cap = TOOL_CALL_CAPS.get(tier, TOOL_CALL_CAPS["standard"])
+    total_retries = sum(int(tc["retryCount"]) for tc in presented_calls)
+
+    trace_tasks: list[dict[str, object]] = []
+    for task in ordered_tasks:
+        task_ev = evidence_by_task.get(task.id, [])
+        task_source_ids = {item.source_id for item in task_ev}
+        task_row: dict[str, object] = {
+            "id": task.id,
+            "taskType": task.task_type,
+            "title": scrub_secrets(task.title),
+            "question": scrub_secrets(task.question),
+            "dependencies": list(task.dependencies),
+            "status": task.status,
+            "worker": _WORKER.get(task.assigned_worker, task.assigned_worker),
+            "attempt": int(task.attempt_count),
+            "maxAttempts": int(task.max_attempts),
+            "createdAt": _iso(task.created_at) or "",
+            "startedAt": _iso(task.started_at),
+            "completedAt": _iso(task.completed_at),
+            "durationMs": _task_duration(task),
+            "summary": scrub_secrets(_summary(task)),
+            "toolCallCount": len(calls_by_task.get(task.id, [])),
+            "sourceCount": len(task_source_ids),
+            "evidenceCount": len(task_ev),
+        }
+        if isinstance(task.error_json, dict) and "class" in task.error_json:
+            task_row["error"] = {
+                "class": str(task.error_json["class"]),
+                "message": sanitize_error_message(str(task.error_json.get("message") or "")),
+            }
+        trace_tasks.append(task_row)
+
+    trace_sources: list[dict[str, object]] = []
+    for source in ordered_sources:
+        linked = evidence_by_source.get(source.id, [])
+        producing_task_ids: list[str] = []
+        for item in linked:
+            if item.task_id not in producing_task_ids:
+                producing_task_ids.append(item.task_id)
+        trace_sources.append(
+            {
+                "id": str(source.id),
+                "title": scrub_secrets(source.title),
+                "domain": source.domain,
+                "url": sanitize_url(source.url),
+                "publisher": scrub_secrets(source.publisher),
+                "retrievedAt": _iso(source.retrieved_at) or "",
+                "excerpt": scrub_secrets(source.excerpt),
+                "fetchStatus": source.fetch_status,
+                "excluded": str(source.id) in excluded_source_ids,
+                "producingTaskIds": producing_task_ids,
+            }
+        )
+
+    trace_evidence: list[dict[str, object]] = []
+    for item in ordered_evidence:
+        judgment = judgments_by_id.get(str(item.id))
+        ev_row: dict[str, object] = {
+            "id": str(item.id),
+            "taskId": item.task_id,
+            "sourceId": str(item.source_id),
+            "claim": scrub_secrets(item.claim),
+            "passage": scrub_secrets(item.passage),
+            "evidenceType": item.evidence_type,
+            "supportStatus": item.support_status,
+            "excluded": str(item.id) in excluded_evidence_ids,
+            "createdAt": _iso(item.created_at) or "",
+        }
+        if judgment is not None and "semanticSupport" in judgment:
+            ev_row["semanticSupport"] = judgment["semanticSupport"]
+        trace_evidence.append(ev_row)
+
+    trace_citations: list[dict[str, object]] = []
+    if report is not None:
+        citation_counts = _report_citation_counts(report)
+        pinned_source_ids = (
+            set(approved_evidence.snapshot_source_ids)
+            if approved_evidence is not None and approved_evidence.snapshot_source_ids is not None
+            else None
+        )
+        pinned_evidence_ids = (
+            set(approved_evidence.snapshot_evidence_ids)
+            if approved_evidence is not None and approved_evidence.snapshot_evidence_ids is not None
+            else None
+        )
+        report_sources = [
+            source
+            for source in ordered_sources
+            if str(source.id) not in excluded_source_ids
+            and (pinned_source_ids is None or str(source.id) in pinned_source_ids)
+        ]
+        for index, source in enumerate(report_sources, start=1):
+            sid = str(source.id)
+            linked = [
+                item
+                for item in evidence_by_source.get(source.id, [])
+                if str(item.id) not in excluded_evidence_ids
+                and (pinned_evidence_ids is None or str(item.id) in pinned_evidence_ids)
+            ]
+            producing_ids: list[str] = []
+            for item in linked:
+                if item.task_id not in producing_ids:
+                    producing_ids.append(item.task_id)
+            search_query, matched_calls = _matching_source_tool_calls(
+                source, producing_ids, calls_by_task
+            )
+            producing_tasks: list[dict[str, object]] = []
+            for tid in producing_ids:
+                task_obj = tasks_by_id.get(tid)
+                task_query = next(
+                    (
+                        str(tc["query"])
+                        for tc in calls_by_task.get(tid, [])
+                        if tc["toolName"] == "web_search" and tc.get("query")
+                    ),
+                    None,
+                )
+                producing_tasks.append(
+                    {
+                        "id": tid,
+                        "title": scrub_secrets(task_obj.title) if task_obj is not None else tid,
+                        "question": scrub_secrets(task_obj.question) if task_obj is not None else "",
+                        "status": task_obj.status if task_obj is not None else "unknown",
+                        "searchQuery": task_query,
+                    }
+                )
+            ev_entries: list[dict[str, object]] = []
+            for item in linked:
+                judgment = judgments_by_id.get(str(item.id))
+                entry: dict[str, object] = {
+                    "id": str(item.id),
+                    "taskId": item.task_id,
+                    "claim": scrub_secrets(item.claim),
+                    "passage": scrub_secrets(item.passage),
+                    "evidenceType": item.evidence_type,
+                    "supportStatus": item.support_status,
+                }
+                if judgment is not None and "semanticSupport" in judgment:
+                    entry["semanticSupport"] = judgment["semanticSupport"]
+                ev_entries.append(entry)
+            trace_citations.append(
+                {
+                    "index": index,
+                    "sourceId": sid,
+                    "citedCount": citation_counts.get(sid, 0),
+                    "searchQuery": search_query,
+                    "source": {
+                        "id": sid,
+                        "title": scrub_secrets(source.title),
+                        "domain": source.domain,
+                        "url": sanitize_url(source.url),
+                        "publisher": scrub_secrets(source.publisher),
+                        "retrievedAt": _iso(source.retrieved_at) or "",
+                        "fetchStatus": source.fetch_status,
+                        "excerpt": scrub_secrets(source.excerpt),
+                    },
+                    "evidence": ev_entries,
+                    "tasks": producing_tasks,
+                    "toolCalls": matched_calls,
+                }
+            )
+
+    return {
+        "run": {
+            "id": str(run.id),
+            "question": scrub_secrets(run.question),
+            "status": labels.status,
+            "backendStatus": run.status,
+            "phase": run.current_phase or labels.phase,
+            "errorSummary": (
+                sanitize_error_message(run.error_summary) if run.error_summary else None
+            ),
+            "config": _safe_run_config(run),
+            "caps": {
+                "toolCallCap": tool_call_cap,
+                "iterationCap": ITERATION_CAP,
+            },
+            "metrics": {
+                "toolCalls": int(run.tool_call_count),
+                "toolCallCap": tool_call_cap,
+                "iterations": int(run.iteration_count),
+                "iterationCap": ITERATION_CAP,
+                "retries": total_retries,
+            },
+            "createdAt": _iso(run.created_at),
+            "startedAt": _iso(run.started_at),
+            "updatedAt": _iso(run.updated_at),
+            "completedAt": _iso(run.completed_at),
+            "durationMs": _duration_ms(run),
+            "hasReport": report is not None or run.final_report_id is not None,
+        },
+        "plan": {
+            "proposedTasks": proposed_tasks,
+            "executedTasks": executed_tasks,
+            "diff": (
+                plan_decision.get("diff")
+                if isinstance(plan_decision.get("diff"), dict)
+                else None
+            ),
+            "preDecisionPlanHash": (
+                str(plan_decision["preDecisionPlanHash"])
+                if isinstance(plan_decision.get("preDecisionPlanHash"), str)
+                else None
+            ),
+            "effectivePlanHash": (
+                str(plan_decision["effectivePlanHash"])
+                if isinstance(plan_decision.get("effectivePlanHash"), str)
+                else (
+                    str(approved_plan.plan_snapshot_hash)
+                    if approved_plan is not None and approved_plan.plan_snapshot_hash
+                    else None
+                )
+            ),
+            "replanCount": replan_count,
+            "guardrails": {
+                "allowedDomains": allowed_domains,
+                "blockedDomains": blocked_domains,
+            },
+        },
+        "tasks": trace_tasks,
+        "toolCalls": presented_calls,
+        "sources": trace_sources,
+        "evidence": trace_evidence,
+        "approvals": [_approval_audit_entry(item) for item in ordered_approvals],
+        "citations": trace_citations,
     }
 
 

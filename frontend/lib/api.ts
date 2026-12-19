@@ -12,6 +12,7 @@ import type {
   Report,
   Run,
   RunConfig,
+  RunTrace,
 } from "@/lib/types";
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "http://127.0.0.1:8000";
@@ -69,6 +70,10 @@ export function getGraph(id: string) {
 
 export function getReport(id: string) {
   return request<Report>(`/api/runs/${id}/report`);
+}
+
+export function getTrace(id: string) {
+  return request<RunTrace>(`/api/runs/${id}/trace`);
 }
 
 export function createRun(question: string, config: RunConfig) {
@@ -177,6 +182,18 @@ export async function downloadCollectedEvidence(id: string, format: "md" | "json
   const link = document.createElement("a");
   link.href = url;
   link.download = `axiom-${id}-collected.${format}`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+export async function downloadRunTrace(id: string) {
+  const response = await fetch(`${API_BASE}/api/runs/${id}/trace/download`);
+  if (!response.ok) throw new ApiError(response.status, "The execution trace could not be downloaded.");
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `axiom-${id}-trace.json`;
   link.click();
   URL.revokeObjectURL(url);
 }

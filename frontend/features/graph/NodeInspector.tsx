@@ -1,10 +1,16 @@
 import { EmptyState } from "@/components/ui/EmptyState";
 import { StatusBadge } from "@/components/ui/StatusBadge";
-import { InspectorTabs } from "@/features/graph/InspectorTabs";
+import { InspectorTabs, type InspectorTabValue } from "@/features/graph/InspectorTabs";
 import { formatDuration, nodeKindLabel } from "@/lib/formatters";
 import type { GraphNode } from "@/lib/types";
 
-export function NodeInspector({ node }: { node: GraphNode | null }) {
+export function NodeInspector({
+  node,
+  initialTab = "overview",
+}: {
+  node: GraphNode | null;
+  initialTab?: InspectorTabValue;
+}) {
   if (!node) {
     return (
       <aside className="inspector" aria-label="Inspector">
@@ -33,7 +39,7 @@ export function NodeInspector({ node }: { node: GraphNode | null }) {
         </dl>
       </div>
       <div className="inspector-body">
-        <InspectorTabs node={node} />
+        <InspectorTabs key={`${node.id}:${initialTab}`} node={node} initialTab={initialTab} />
       </div>
     </aside>
   );
