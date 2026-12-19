@@ -1,5 +1,6 @@
 import type {
   ActivityEvent,
+  ApprovePlanInput,
   EvaluationFixture,
   EvaluationRunRequest,
   EvaluationRunResponse,
@@ -91,6 +92,21 @@ export function reviseRun(id: string, note: string) {
   return request<Run>(`/api/runs/${id}/revise`, {
     method: "POST",
     body: JSON.stringify({ note }),
+  });
+}
+
+export function approvePlan(id: string, input: ApprovePlanInput) {
+  return request<Run>(`/api/runs/${id}/plan/approve`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function replanRun(id: string, note: string, planSnapshotHash?: string) {
+  const payload = planSnapshotHash ? { note, planSnapshotHash } : { note };
+  return request<Run>(`/api/runs/${id}/plan/replan`, {
+    method: "POST",
+    body: JSON.stringify(payload),
   });
 }
 

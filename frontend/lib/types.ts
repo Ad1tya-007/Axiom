@@ -25,6 +25,9 @@ export type RunConfig = {
   sources: "open-web" | "primary" | "mixed";
   budget: "tight" | "standard" | "extended";
   model?: ModelId;
+  requirePlanApproval?: boolean;
+  allowedDomains?: string[];
+  blockedDomains?: string[];
 };
 
 export type Run = {
@@ -290,7 +293,9 @@ export type EvaluationFixture = {
 
 export type RunMetrics = {
   toolCalls: number;
+  toolCallCap?: number;
   iterations: number;
+  iterationCap?: number;
   retries: number;
   promptTokens: number | null;
   completionTokens: number | null;
@@ -353,12 +358,41 @@ export type CollectedDossier = {
   critic: CollectedCritic | null;
 };
 
+export type PlanApprovalTask = {
+  id: string;
+  title: string;
+  question: string;
+  taskType: "research" | "critic" | "synthesis" | string;
+  dependencies: string[];
+};
+
+export type EditablePlanTaskInput = {
+  id?: string;
+  title: string;
+  question: string;
+};
+
+export type ApprovePlanInput = {
+  note?: string;
+  planSnapshotHash?: string;
+  tasks?: EditablePlanTaskInput[];
+  allowedDomains?: string[];
+  blockedDomains?: string[];
+};
+
 export type RunApproval = {
+  gate?: "plan" | "evidence";
   status: string;
   note: string;
   unresolved: string[];
   outline: { id: string; label: string }[];
   snapshotHash?: string;
+  planSnapshotHash?: string;
+  tasks?: PlanApprovalTask[];
+  allowedDomains?: string[];
+  blockedDomains?: string[];
+  replanCount?: number;
+  maxReplans?: number;
   collected?: CollectedDossier;
 };
 

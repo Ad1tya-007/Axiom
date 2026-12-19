@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.researcher import research_task
 from app.domain.budgets import Budget, BudgetExhausted, ErrorClass
-from app.domain.schemas import parse_run_config
+from app.domain.schemas import domain_policy_from_config, parse_run_config
 from app.evaluation.fault_injection import (
     configured_fault,
     database_interrupt_due,
@@ -105,11 +105,18 @@ async def _execute(
     clock: Callable[[], datetime],
 ) -> None:
     override_demo = True if is_explicitly_simulated(dict(run.configuration)) else None
+    allowed_domains, blocked_domains = domain_policy_from_config(dict(run.configuration))
     gateway = ToolGateway(
         session,
         budget,
-        tools=default_tools(demo_mode=override_demo) if override_demo is not None else None,
+        tools=default_tools(
+            demo_mode=override_demo,
+            allowed_domains=allowed_domains,
+            blocked_domains=blocked_domains,
+        ),
         now=clock,
+        allowed_domains=allowed_domains,
+        blocked_domains=blocked_domains,
     )
     current = await repo.get_task(run.id, task.id)
     await _release(session)

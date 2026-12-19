@@ -12,6 +12,8 @@ from collections.abc import Iterable, Sequence
 from app.domain.schemas import Plan, Task
 
 DEPTH_RESEARCH_TASKS = {"survey": 3, "standard": 4, "deep": 6}
+HUMAN_MIN_RESEARCH_TASKS = 1
+HUMAN_MAX_RESEARCH_TASKS = 8
 
 
 class InvalidPlan(ValueError):
@@ -39,6 +41,36 @@ def validate_plan(plan: Plan, depth: str) -> Plan:
     if len(research) != expected:
         raise InvalidPlan(f"{depth} requires {expected} research tasks, found {len(research)}")
     return plan.model_copy(update={"tasks": _topological(tasks)})
+
+
+def validate_human_plan(
+    research_tasks: Sequence[Task],
+    *,
+    critic: Task,
+    synthesis: Task,
+) -> list[Task]:
+    """Validate a human-edited research plan (1-8 research tasks) and re-wire critic/synthesis."""
+
+    research = list(research_tasks)
+    if not (HUMAN_MIN_RESEARCH_TASKS <= len(research) <= HUMAN_MAX_RESEARCH_TASKS):
+        raise InvalidPlan(
+            f"plan must keep between {HUMAN_MIN_RESEARCH_TASKS} and {HUMAN_MAX_RESEARCH_TASKS} research tasks"
+        )
+    rewired_critic = critic.model_copy(
+        update={"dependencies": [task.id for task in research]}
+    )
+    rewired_synthesis = synthesis.model_copy(
+        update={"dependencies": [rewired_critic.id]}
+    )
+    tasks = [*research, rewired_critic, rewired_synthesis]
+    _require_unique_ids(tasks)
+    by_id = {task.id: task for task in tasks}
+    _require_known_dependencies(tasks, by_id)
+    _require_roles(tasks)
+    _require_research_dependencies(research, by_id)
+    _require_critic_dependencies([rewired_critic], research)
+    _require_synthesis_dependencies([rewired_synthesis], [rewired_critic])
+    return _topological(tasks)
 
 
 def ready(tasks: Sequence[Task], completed_ids: Iterable[str]) -> list[Task]:

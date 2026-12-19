@@ -1,6 +1,6 @@
 import pytest
 
-from app.core.security import is_blocked_ip
+from app.core.security import DomainPolicyBlocked, assert_domain_allowed, is_blocked_ip, is_domain_allowed, normalize_domains
 from app.domain.budgets import ErrorClass
 from app.tools.fetch import HttpResponse, fetch_page
 
@@ -86,3 +86,57 @@ def test_dns_rebinding_blocks_the_second_resolution() -> None:
     assert result.error_class is ErrorClass.PERMANENT
     assert calls["transport"] == 0
     assert calls["n"] >= 2
+
+
+def test_domain_policy_allowlist_blocklist_and_precedence() -> None:
+    assert normalize_domains(["HTTPS://Docs.Example.ORG/path", "example.org."]) == [
+        "docs.example.org",
+        "example.org",
+    ]
+    assert is_domain_allowed("https://docs.postgresql.org/current", allowed_domains=["postgresql.org"])
+    assert not is_domain_allowed("https://evilpostgresql.org/page", allowed_domains=["postgresql.org"])
+    assert not is_domain_allowed(
+        "https://blog.postgresql.org/post",
+        allowed_domains=["postgresql.org"],
+        blocked_domains=["blog.postgresql.org"],
+    )
+    with pytest.raises(DomainPolicyBlocked):
+        assert_domain_allowed("https://medium.com/post", blocked_domains=["medium.com"])
+
+
+def test_fetch_page_blocks_disallowed_domain_and_redirect_hop() -> None:
+    calls = {"transport": 0}
+
+    def public_resolver(_host: str, _port: int) -> list[str]:
+        return [PUBLIC]
+
+    def transport(url: str, _timeout: float) -> HttpResponse:
+        calls["transport"] += 1
+        if url.startswith("https://allowed.example/"):
+            return HttpResponse(302, {"location": "https://blocked.example/secret"}, b"")
+        raise AssertionError("disallowed URL must not be fetched")
+
+    blocked = fetch_page(
+        "https://blocked.example/page",
+        demo_mode=False,
+        resolver=public_resolver,
+        transport=transport,
+        allowed_domains=["allowed.example"],
+    )
+    assert blocked.fetch_status == "blocked"
+    assert blocked.policy_blocked is True
+    assert blocked.error_class is ErrorClass.PERMANENT
+    assert calls["transport"] == 0
+
+    redirected = fetch_page(
+        "https://allowed.example/start",
+        demo_mode=False,
+        resolver=public_resolver,
+        transport=transport,
+        allowed_domains=["allowed.example"],
+    )
+    assert redirected.fetch_status == "blocked"
+    assert redirected.policy_blocked is True
+    assert redirected.error_class is ErrorClass.PERMANENT
+    assert calls["transport"] == 1
+

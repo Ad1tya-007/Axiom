@@ -15,7 +15,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import ApiError
 from app.core.config import get_settings
-from app.domain.schemas import CreateRunRequest
+from app.core.security import normalize_domains
+from app.domain.graph_validation import InvalidPlan
+from app.domain.schemas import CreateRunRequest, EditablePlanTask
 from app.evaluation.runner import is_simulated_run
 from app.events.sse import HEARTBEAT_SECONDS, frames
 from app.persistence.models import Report, ResearchRun
@@ -27,6 +29,7 @@ from app.presenters.frontend import (
     collected_export_payload,
     collected_markdown,
     has_collected_data,
+    plan_approval_payload,
     present_graph,
     present_report,
     present_run,
@@ -51,6 +54,33 @@ class ReviseBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     note: str = Field(min_length=1, max_length=2000)
+
+
+class ApprovePlanBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    note: str = Field(default="", max_length=2000)
+    plan_snapshot_hash: str | None = Field(
+        default=None,
+        alias="planSnapshotHash",
+        min_length=1,
+        max_length=128,
+    )
+    tasks: list[EditablePlanTask] | None = None
+    allowed_domains: list[str] | None = Field(default=None, alias="allowedDomains")
+    blocked_domains: list[str] | None = Field(default=None, alias="blockedDomains")
+
+
+class ReplanBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    note: str = Field(min_length=1, max_length=2000)
+    plan_snapshot_hash: str | None = Field(
+        default=None,
+        alias="planSnapshotHash",
+        min_length=1,
+        max_length=128,
+    )
 
 
 async def get_session() -> AsyncSession:
@@ -86,7 +116,7 @@ async def create_run(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> JSONResponse:
     repo = ResearchRepository(session)
-    config = body.config.model_dump(exclude_none=True)
+    config = body.config.model_dump(by_alias=True, exclude_none=True)
     run = await repo.create_run(
         question=body.question,
         configuration=config,
@@ -199,6 +229,74 @@ async def revise_run(
     return await _decide(session, run_id, note=body.note, revise=True)
 
 
+@router.post("/runs/{run_id}/plan/approve")
+async def approve_plan(
+    run_id: str,
+    body: ApprovePlanBody,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> dict[str, object]:
+    repo = ResearchRepository(session)
+    parsed = _parse_run_id(run_id)
+    try:
+        allowed = (
+            normalize_domains(body.allowed_domains)
+            if body.allowed_domains is not None
+            else None
+        )
+        blocked = (
+            normalize_domains(body.blocked_domains)
+            if body.blocked_domains is not None
+            else None
+        )
+    except ValueError as exc:
+        raise ApiError(422, "validation_error", str(exc)) from exc
+    try:
+        await repo.approve_plan_run(
+            parsed,
+            note=body.note,
+            expected_snapshot_hash=body.plan_snapshot_hash,
+            edited_tasks=body.tasks,
+            allowed_domains=allowed,
+            blocked_domains=blocked,
+        )
+    except RunNotFound as exc:
+        raise ApiError(404, "not_found", "Run not found.") from exc
+    except InvalidPlan as exc:
+        raise ApiError(422, "invalid_plan", str(exc)) from exc
+    except TransitionConflict as exc:
+        message = str(exc)
+        if message.startswith("Run "):
+            message = "Plan approval is only allowed while the run is waiting for plan approval."
+        raise ApiError(409, "invalid_transition", message) from exc
+    run = await repo.get_run(parsed)
+    return await _present_run_detail(repo, run)
+
+
+@router.post("/runs/{run_id}/plan/replan")
+async def replan_run(
+    run_id: str,
+    body: ReplanBody,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> dict[str, object]:
+    repo = ResearchRepository(session)
+    parsed = _parse_run_id(run_id)
+    try:
+        await repo.replan_run(
+            parsed,
+            note=body.note,
+            expected_snapshot_hash=body.plan_snapshot_hash,
+        )
+    except RunNotFound as exc:
+        raise ApiError(404, "not_found", "Run not found.") from exc
+    except TransitionConflict as exc:
+        message = str(exc)
+        if message.startswith("Run "):
+            message = "Re-planning is only allowed while the run is waiting for plan approval."
+        raise ApiError(409, "invalid_transition", message) from exc
+    run = await repo.get_run(parsed)
+    return await _present_run_detail(repo, run)
+
+
 async def _decide(
     session: AsyncSession,
     run_id: str,
@@ -259,12 +357,66 @@ async def _run_views(
     repo: ResearchRepository, run: ResearchRun
 ) -> tuple[dict[str, object] | None, dict[str, object] | None]:
     approvals = await repo.list_approvals(run.id)
-    collected, unresolved = await _collected_view(repo, run.id)
+    tasks = await repo.list_tasks(run.id)
+    sources = await repo.list_sources(run.id)
+    evidence = await repo.list_evidence(run.id)
+    critic = next((task for task in tasks if task.id == "critic"), None)
+    if critic is None:
+        critic = next((task for task in tasks if task.task_type == "critic"), None)
+    unresolved: list[str] = []
+    if critic is not None and isinstance(critic.output_json, dict):
+        raw = critic.output_json.get("unresolved")
+        if isinstance(raw, list):
+            unresolved = [str(item) for item in raw]
+    collected = collected_evidence(tasks, sources, evidence, unresolved=unresolved)
     approval: dict[str, object] | None = None
     if approvals:
-        pending = next((item for item in approvals if item.status == "pending"), None)
-        chosen = pending or approvals[-1]
-        approval = approval_payload(chosen, unresolved, collected=collected)
+        replan_count = sum(
+            1
+            for item in approvals
+            if getattr(item, "gate_type", "evidence") == "plan"
+            and item.status == "revised"
+        )
+        if run.status == "WAITING_PLAN_APPROVAL":
+            chosen = next(
+                (
+                    item
+                    for item in approvals
+                    if getattr(item, "gate_type", "evidence") == "plan"
+                    and item.status == "pending"
+                ),
+                None,
+            ) or approvals[-1]
+        else:
+            pending_evidence = next(
+                (
+                    item
+                    for item in approvals
+                    if getattr(item, "gate_type", "evidence") == "evidence"
+                    and item.status == "pending"
+                ),
+                None,
+            )
+            pending_any = next((item for item in approvals if item.status == "pending"), None)
+            evidence_approvals = [
+                item
+                for item in approvals
+                if getattr(item, "gate_type", "evidence") == "evidence"
+            ]
+            chosen = (
+                pending_evidence
+                or pending_any
+                or (evidence_approvals[-1] if evidence_approvals else approvals[-1])
+            )
+        if getattr(chosen, "gate_type", "evidence") == "plan":
+            approval = plan_approval_payload(
+                chosen,
+                tasks,
+                run=run,
+                replan_count=replan_count,
+            )
+        else:
+            approval = approval_payload(chosen, unresolved, collected=collected)
     expose_collected = collected if (run.status == "FAILED" or has_collected_data(collected)) else None
     return approval, expose_collected
 

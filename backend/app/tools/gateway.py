@@ -7,13 +7,14 @@ import json
 import os
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from app.core.security import DomainPolicyBlocked, assert_domain_allowed
 from app.domain.budgets import (
     TRANSIENT_ATTEMPT_CAP,
     Budget,
@@ -62,8 +63,15 @@ ToolFunc = Callable[[Any], Any]
 
 
 class ToolError(Exception):
-    def __init__(self, message: str, error_class: ErrorClass) -> None:
+    def __init__(
+        self,
+        message: str,
+        error_class: ErrorClass,
+        *,
+        policy_blocked: bool = False,
+    ) -> None:
         self.error_class = error_class
+        self.policy_blocked = policy_blocked
         super().__init__(message)
 
 
@@ -108,11 +116,22 @@ class ToolGateway:
         sleeper: Callable[[float], None] | None = None,
         now: Callable[[], datetime] | None = None,
         lease: timedelta = _LEASE,
+        allowed_domains: Sequence[str] | None = None,
+        blocked_domains: Sequence[str] | None = None,
     ) -> None:
         self.session = session
         self.budget = budget
         self.repo = ResearchRepository(session)
-        self.tools = tools if tools is not None else default_tools()
+        self.allowed_domains = list(allowed_domains or [])
+        self.blocked_domains = list(blocked_domains or [])
+        self.tools = (
+            tools
+            if tools is not None
+            else default_tools(
+                allowed_domains=self.allowed_domains,
+                blocked_domains=self.blocked_domains,
+            )
+        )
         self.sleeper = sleeper or time.sleep
         self.now = now or _now
         self.lease = lease
@@ -164,8 +183,32 @@ class ToolGateway:
                 expected_version=expected_version,
             )
             raise
+        if name == "fetch_page" and (self.allowed_domains or self.blocked_domains):
+            raw_url = payload["url"] if isinstance(payload, dict) else getattr(payload, "url", "")
+            try:
+                assert_domain_allowed(
+                    str(raw_url),
+                    allowed_domains=self.allowed_domains,
+                    blocked_domains=self.blocked_domains,
+                )
+            except DomainPolicyBlocked as exc:
+                await self._record(
+                    run_id,
+                    task_id,
+                    "tool.failed",
+                    ErrorClass.PERMANENT,
+                    str(exc),
+                    None,
+                    key,
+                    attempt=attempt,
+                    expected_version=expected_version,
+                    policy_blocked=True,
+                )
+                raise ToolError(str(exc), ErrorClass.PERMANENT, policy_blocked=True) from exc
         injected = _injected_fault(str(run_id), task_id, fault)
-        result, error_class, message = self._invoke(name, payload, injected, run_id=run_id, task_id=task_id)
+        result, error_class, message, policy_blocked = self._invoke(
+            name, payload, injected, run_id=run_id, task_id=task_id
+        )
         if error_class is None and name in _EXTERNAL:
             _note_external_call(name, key)
             if _crash_at_tool_return():
@@ -185,8 +228,9 @@ class ToolGateway:
                 key,
                 attempt=attempt,
                 expected_version=expected_version,
+                policy_blocked=policy_blocked,
             )
-            raise ToolError(message, error_class)
+            raise ToolError(message, error_class, policy_blocked=policy_blocked)
         stored = _truncate(result)
         await self._record(
             run_id,
@@ -306,9 +350,10 @@ class ToolGateway:
         *,
         run_id: uuid.UUID | None = None,
         task_id: str = "",
-    ) -> tuple[Any, ErrorClass | None, str]:
+    ) -> tuple[Any, ErrorClass | None, str, bool]:
         last_class = ErrorClass.PERMANENT
         last_message = "tool failed"
+        last_policy_blocked = False
         for used in range(1, TRANSIENT_ATTEMPT_CAP + 1):
             try:
                 with span(
@@ -321,10 +366,11 @@ class ToolGateway:
                         exc = injected
                         injected = None
                         raise exc
-                    return self.tools[name](payload), None, ""
+                    return self.tools[name](payload), None, "", False
             except Exception as exc:
                 last_class = getattr(exc, "error_class", None) or classify_error(exc)
                 last_message = str(exc)
+                last_policy_blocked = bool(getattr(exc, "policy_blocked", False))
                 if last_class is not ErrorClass.TRANSIENT or used == TRANSIENT_ATTEMPT_CAP:
                     break
                 retry_after = getattr(exc, "retry_after", None)
@@ -334,7 +380,7 @@ class ToolGateway:
                         retry_after=retry_after if isinstance(retry_after, (int, float)) else None,
                     )
                 )
-        return None, last_class, last_message
+        return None, last_class, last_message, last_policy_blocked
 
     async def _fault_name(self, run_id: uuid.UUID) -> str | None:
         run = await self.session.get(ResearchRun, run_id)
@@ -354,6 +400,7 @@ class ToolGateway:
         *,
         attempt: int | None = None,
         expected_version: int | None = None,
+        policy_blocked: bool = False,
     ) -> None:
         async with self.session.begin():
             await self._assert_fence_in_tx(
@@ -376,6 +423,8 @@ class ToolGateway:
             payload: dict[str, object] = {"message": message}
             if error_class is not None:
                 payload["error_class"] = error_class.value
+            if policy_blocked:
+                payload["policy_blocked"] = True
             if result is not None:
                 payload["result"] = result
             await self.repo._append_event(
@@ -422,7 +471,12 @@ class ToolGateway:
             time.sleep(0.2)
 
 
-def default_tools(*, demo_mode: bool | None = None) -> dict[str, ToolFunc]:
+def default_tools(
+    *,
+    demo_mode: bool | None = None,
+    allowed_domains: Sequence[str] | None = None,
+    blocked_domains: Sequence[str] | None = None,
+) -> dict[str, ToolFunc]:
     from app.agents.providers.demo import DemoProvider
 
     def run_calculate(payload: Any) -> dict[str, object]:
@@ -437,9 +491,18 @@ def default_tools(*, demo_mode: bool | None = None) -> dict[str, ToolFunc]:
 
     def run_fetch(payload: Any) -> dict[str, object]:
         url = payload["url"] if isinstance(payload, dict) else payload.url
-        fetched = fetch_page(str(url), demo_mode=demo_mode)
+        fetched = fetch_page(
+            str(url),
+            demo_mode=demo_mode,
+            allowed_domains=allowed_domains,
+            blocked_domains=blocked_domains,
+        )
         if fetched.error_class is not None:
-            raise ToolError(fetched.fetch_status, fetched.error_class)
+            raise ToolError(
+                fetched.error_message or fetched.fetch_status,
+                fetched.error_class,
+                policy_blocked=fetched.policy_blocked,
+            )
         return {
             "title": fetched.title,
             "canonical_url": fetched.canonical_url,

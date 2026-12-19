@@ -147,7 +147,14 @@ async def _position(repo: ResearchRepository, run_id: uuid.UUID) -> dict[str, ob
 
 
 def _phase(status: str, tasks: list) -> str:
-    if status in {"PAUSED", "WAITING_APPROVAL", "COMPLETED", "FAILED", "CANCELLED"}:
+    if status in {
+        "PAUSED",
+        "WAITING_PLAN_APPROVAL",
+        "WAITING_APPROVAL",
+        "COMPLETED",
+        "FAILED",
+        "CANCELLED",
+    }:
         return "done"
     if status == "SYNTHESIZING":
         return "synthesize"

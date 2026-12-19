@@ -12,6 +12,8 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.security import normalize_domains
+
 _TASK_ID = r"^[a-z][a-z0-9-]{0,31}$"
 _ROLE_FOR_TYPE = {
     "research": "researcher",
@@ -83,23 +85,86 @@ SupportedModel = Literal["gpt-4o-mini", "gpt-4.1-mini", "gpt-4o", "gpt-4.1"]
 
 
 class RunConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     depth: Literal["survey", "standard", "deep"]
     sources: Literal["open-web", "primary", "mixed"]
     budget: Literal["tight", "standard", "extended"]
     model: SupportedModel | None = None
+    require_plan_approval: bool | None = Field(default=None, alias="requirePlanApproval")
+    allowed_domains: list[str] | None = Field(default=None, alias="allowedDomains")
+    blocked_domains: list[str] | None = Field(default=None, alias="blockedDomains")
+
+    @field_validator("allowed_domains", "blocked_domains")
+    @classmethod
+    def validate_domains(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        normalized = normalize_domains(value)
+        return normalized or None
 
 
 def parse_run_config(configuration: dict[str, object]) -> RunConfig:
     """Read the run knobs. Evaluation harness fields stay on the stored document."""
 
+    allowed_keys = (
+        "depth",
+        "sources",
+        "budget",
+        "model",
+        "requirePlanApproval",
+        "require_plan_approval",
+        "allowedDomains",
+        "allowed_domains",
+        "blockedDomains",
+        "blocked_domains",
+    )
     picked = {
         key: configuration[key]
-        for key in ("depth", "sources", "budget", "model")
+        for key in allowed_keys
         if key in configuration and configuration[key] is not None
     }
     return RunConfig.model_validate(picked)
+
+
+def plan_approval_required(configuration: object) -> bool:
+    if not isinstance(configuration, dict):
+        return False
+    raw = configuration.get("requirePlanApproval")
+    if raw is None:
+        raw = configuration.get("require_plan_approval")
+    return raw is True
+
+
+def domain_policy_from_config(configuration: object) -> tuple[list[str], list[str]]:
+    if not isinstance(configuration, dict):
+        return [], []
+    raw_allowed = configuration.get("allowedDomains")
+    if raw_allowed is None:
+        raw_allowed = configuration.get("allowed_domains")
+    raw_blocked = configuration.get("blockedDomains")
+    if raw_blocked is None:
+        raw_blocked = configuration.get("blocked_domains")
+    allowed = normalize_domains(raw_allowed) if isinstance(raw_allowed, list) else []
+    blocked = normalize_domains(raw_blocked) if isinstance(raw_blocked, list) else []
+    return allowed, blocked
+
+
+class EditablePlanTask(BaseModel):
+    """One human-editable research task submitted at the plan approval gate."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    id: str | None = Field(default=None, pattern=_TASK_ID)
+    title: str = Field(min_length=1, max_length=300)
+    question: str = Field(min_length=1, max_length=4000)
+    dependencies: list[str] = Field(default_factory=list)
+    expected_evidence: str = Field(
+        default="a cited source bearing on the question",
+        alias="expectedEvidence",
+        min_length=1,
+        max_length=1000,
+    )
 
 
 class CreateRunRequest(BaseModel):

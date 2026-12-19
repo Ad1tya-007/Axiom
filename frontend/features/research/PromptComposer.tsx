@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@ui-sdk/react/button";
 import {
@@ -16,8 +16,24 @@ import {
   SegmentedControlItem,
 } from "@ui-sdk/react/segmented-control";
 import { Textarea } from "@ui-sdk/react/textarea";
-import { ArrowRight, ArrowUpRight, ChevronDown, Cpu, Gauge, Globe } from "lucide-react";
-import { modelOptions } from "@/lib/formatters";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  CheckSquare,
+  ChevronDown,
+  Cpu,
+  Gauge,
+  Globe,
+  Shield,
+  Square,
+} from "lucide-react";
+import { ApiError } from "@/lib/api";
+import { modelOptions, parseDomainInput } from "@/lib/formatters";
+import {
+  readPlanApprovalPreference,
+  subscribePlanApprovalPreference,
+  writePlanApprovalPreference,
+} from "@/lib/preferences";
 import type { ModelId, RunConfig } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 
@@ -47,7 +63,23 @@ export function PromptComposer() {
   const [sources, setSources] = useState<RunConfig["sources"]>("mixed");
   const [budget, setBudget] = useState<RunConfig["budget"]>("standard");
   const [model, setModel] = useState<ModelId>("gpt-4o-mini");
+  const requirePlanApproval = useSyncExternalStore(
+    subscribePlanApprovalPreference,
+    readPlanApprovalPreference,
+    () => true,
+  );
+  const [guardrailsOpen, setGuardrailsOpen] = useState(false);
+  const [allowedDomainsText, setAllowedDomainsText] = useState("");
+  const [blockedDomainsText, setBlockedDomainsText] = useState("");
   const [error, setError] = useState("");
+
+  const allowedCount = parseDomainInput(allowedDomainsText).length;
+  const blockedCount = parseDomainInput(blockedDomainsText).length;
+  const guardrailCount = allowedCount + blockedCount;
+
+  function togglePlanApproval() {
+    writePlanApprovalPreference(!requirePlanApproval);
+  }
 
   async function submit() {
     const trimmed = question.trim();
@@ -55,13 +87,28 @@ export function PromptComposer() {
       setError("Enter a question before starting research.");
       return Promise.resolve();
     }
+    const allowedDomains = parseDomainInput(allowedDomainsText);
+    const blockedDomains = parseDomainInput(blockedDomainsText);
+    const config: RunConfig = {
+      depth,
+      sources,
+      budget,
+      model,
+      requirePlanApproval,
+      ...(allowedDomains.length ? { allowedDomains } : {}),
+      ...(blockedDomains.length ? { blockedDomains } : {}),
+    };
     setError("");
     try {
-      const run = await startRun({ question: trimmed, config: { depth, sources, budget, model } });
+      const run = await startRun({ question: trimmed, config });
       setQuestion("");
       router.push(`/runs/${run.id}`);
-    } catch {
-      setError("The API did not accept the run. Nothing was stored in this browser.");
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.message) {
+        setError(caught.message);
+      } else {
+        setError("The API did not accept the run. Nothing was stored in this browser.");
+      }
     }
   }
 
@@ -171,6 +218,32 @@ export function PromptComposer() {
                 </SelectContent>
               </Select>
             </div>
+
+            <button
+              type="button"
+              className={`composer-toggle-pill${requirePlanApproval ? " is-active" : ""}`}
+              aria-pressed={requirePlanApproval}
+              onClick={togglePlanApproval}
+              title="Pause after supervisor planning so you can edit or re-plan tasks before any tools run."
+            >
+              {requirePlanApproval ? (
+                <CheckSquare aria-hidden="true" className="trigger-icon" />
+              ) : (
+                <Square aria-hidden="true" className="trigger-icon" />
+              )}
+              <span>Approve plan</span>
+            </button>
+
+            <button
+              type="button"
+              className={`composer-toggle-pill${guardrailsOpen || guardrailCount > 0 ? " is-active" : ""}`}
+              aria-expanded={guardrailsOpen}
+              onClick={() => setGuardrailsOpen((open) => !open)}
+              title="Restrict which domains researchers may fetch."
+            >
+              <Shield aria-hidden="true" className="trigger-icon" />
+              <span>{guardrailCount > 0 ? `Guardrails (${guardrailCount})` : "Guardrails"}</span>
+            </button>
           </div>
 
           <div className="composer-submit-group">
@@ -191,6 +264,31 @@ export function PromptComposer() {
             </Button>
           </div>
         </div>
+
+        {guardrailsOpen ? (
+          <div className="composer-guardrails">
+            <label className="guardrail-field">
+              <span className="meta-label">Allowed domains</span>
+              <input
+                type="text"
+                className="plan-input"
+                value={allowedDomainsText}
+                onChange={(event) => setAllowedDomainsText(event.target.value)}
+                placeholder="e.g. postgresql.org, arxiv.org"
+              />
+            </label>
+            <label className="guardrail-field">
+              <span className="meta-label">Blocked domains</span>
+              <input
+                type="text"
+                className="plan-input"
+                value={blockedDomainsText}
+                onChange={(event) => setBlockedDomainsText(event.target.value)}
+                placeholder="e.g. reddit.com, medium.com"
+              />
+            </label>
+          </div>
+        ) : null}
       </form>
 
       {error ? (

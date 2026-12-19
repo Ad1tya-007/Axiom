@@ -5,10 +5,19 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
+from app.domain.budgets import ITERATION_CAP, REPLAN_CAP, TOOL_CALL_CAPS
+from app.domain.schemas import domain_policy_from_config, parse_run_config
 from app.domain.state_machine import frontend_status
 from app.persistence.models import Approval, Evidence, ResearchRun, ResearchTask, Source
 
-_LIVE = {"CREATED", "PLANNING", "RUNNING", "SYNTHESIZING", "WAITING_APPROVAL"}
+_LIVE = {
+    "CREATED",
+    "PLANNING",
+    "WAITING_PLAN_APPROVAL",
+    "RUNNING",
+    "SYNTHESIZING",
+    "WAITING_APPROVAL",
+}
 _KIND = {"research": "research", "critic": "critic", "synthesis": "synthesis"}
 _WORKER = {
     "researcher": "Researcher",
@@ -85,6 +94,10 @@ def present_graph(
         _task_node(task, positions[task.id], sources_by_id, evidence_by_task.get(task.id, []))
         for task in tasks
     )
+    if run.status == "WAITING_PLAN_APPROVAL":
+        for node in nodes:
+            if node["kind"] == "supervisor":
+                node["state"] = "waiting_approval"
     if run.status == "WAITING_APPROVAL":
         for node in nodes:
             if node["kind"] == "critic":
@@ -272,6 +285,7 @@ def approval_payload(
     """The proposal shown while a person decides. It is not a report."""
 
     payload: dict[str, object] = {
+        "gate": "evidence",
         "status": approval.status,
         "note": approval.reviewer_instruction,
         "unresolved": unresolved,
@@ -282,6 +296,46 @@ def approval_payload(
         payload["snapshotHash"] = snapshot_hash
     if collected is not None:
         payload["collected"] = collected
+    return payload
+
+
+def plan_approval_payload(
+    approval: Approval,
+    tasks: list[ResearchTask],
+    *,
+    run: ResearchRun,
+    replan_count: int = 0,
+) -> dict[str, object]:
+    """The pre-execution plan proposal shown before researchers invoke any tools."""
+
+    allowed_domains, blocked_domains = domain_policy_from_config(dict(run.configuration))
+    payload: dict[str, object] = {
+        "gate": "plan",
+        "status": approval.status,
+        "note": approval.reviewer_instruction,
+        "unresolved": [],
+        "outline": _OUTLINE,
+        "tasks": [
+            {
+                "id": task.id,
+                "title": task.title,
+                "question": task.question,
+                "taskType": task.task_type,
+                "dependencies": list(task.dependencies),
+            }
+            for task in tasks
+        ],
+        "allowedDomains": allowed_domains,
+        "blockedDomains": blocked_domains,
+        "replanCount": replan_count,
+        "maxReplans": REPLAN_CAP,
+    }
+    plan_snapshot_hash = getattr(approval, "plan_snapshot_hash", None)
+    if plan_snapshot_hash:
+        payload["planSnapshotHash"] = plan_snapshot_hash
+    decision = getattr(approval, "decision_payload_json", None)
+    if isinstance(decision, dict) and isinstance(decision.get("diff"), dict):
+        payload["planDiff"] = decision["diff"]
     return payload
 
 
@@ -424,7 +478,15 @@ def _safe_run_config(run: ResearchRun) -> dict[str, object]:
     raw = run.configuration if isinstance(run.configuration, dict) else {}
     config = {
         key: raw[key]
-        for key in ("depth", "sources", "budget", "model")
+        for key in (
+            "depth",
+            "sources",
+            "budget",
+            "model",
+            "requirePlanApproval",
+            "allowedDomains",
+            "blockedDomains",
+        )
         if key in raw and raw[key] is not None
     }
     if run.llm_model and "model" not in config:
@@ -665,9 +727,15 @@ def present_report(run: ResearchRun, report: object, sources: list[Source]) -> d
 
 def _metrics(run: ResearchRun, *, demo_mode: bool, retries: int) -> dict[str, object]:
     estimate = None if demo_mode or run.cost_estimate is None else str(run.cost_estimate)
+    try:
+        tier = parse_run_config(dict(run.configuration)).budget
+    except Exception:
+        tier = "standard"
     return {
         "toolCalls": run.tool_call_count,
+        "toolCallCap": TOOL_CALL_CAPS.get(tier, TOOL_CALL_CAPS["standard"]),
         "iterations": run.iteration_count,
+        "iterationCap": ITERATION_CAP,
         "retries": retries,
         "promptTokens": None,
         "completionTokens": None,

@@ -15,9 +15,14 @@ from decimal import Decimal
 from sqlalchemy import func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domain.budgets import WALL_CLOCK
-from app.domain.schemas import Task as PlannedTask
-from app.domain.snapshots import compute_evidence_snapshot
+from app.domain.budgets import REPLAN_CAP, WALL_CLOCK
+from app.domain.graph_validation import validate_human_plan
+from app.domain.schemas import (
+    EditablePlanTask,
+    Task as PlannedTask,
+    plan_approval_required,
+)
+from app.domain.snapshots import compute_evidence_snapshot, compute_plan_snapshot
 from app.domain.state_machine import (
     InvalidTransition,
     RunEvent,
@@ -365,11 +370,17 @@ class ResearchRepository:
         return row
 
     async def create_approval(
-        self, *, run_id: uuid.UUID, status: str, reviewer_instruction: str
+        self,
+        *,
+        run_id: uuid.UUID,
+        status: str,
+        reviewer_instruction: str,
+        gate_type: str = "evidence",
     ) -> Approval:
         approval = Approval(
             id=uuid.uuid4(),
             run_id=run_id,
+            gate_type=gate_type,
             status=status,
             reviewer_instruction=reviewer_instruction,
             created_at=_now(),
@@ -566,7 +577,11 @@ class ResearchRepository:
     async def _approved_approval_in_tx(self, run_id: uuid.UUID) -> Approval | None:
         return await self.session.scalar(
             select(Approval)
-            .where(Approval.run_id == run_id, Approval.status == "approved")
+            .where(
+                Approval.run_id == run_id,
+                Approval.gate_type == "evidence",
+                Approval.status == "approved",
+            )
             .order_by(Approval.resolved_at.desc(), Approval.created_at.desc(), Approval.id.desc())
             .limit(1)
             .execution_options(populate_existing=True)
@@ -669,45 +684,460 @@ class ResearchRepository:
     async def store_plan(
         self, run_id: uuid.UUID, expected_version: int, tasks: list[PlannedTask]
     ) -> ResearchRun:
-        """Insert the plan and enter RUNNING in one transaction."""
+        """Insert the plan and enter RUNNING (or WAITING_PLAN_APPROVAL when enabled) in one transaction."""
+
+        from app.evaluation.runner import auto_approve_enabled
 
         async with self.session.begin():
             run = await self._lock_run(run_id)
             if run.status != RunStatus.PLANNING.value or run.version != expected_version:
                 raise TransitionConflict(run_id)
             now = _now()
+            configuration = dict(run.configuration)
+            require_plan_approval = plan_approval_required(configuration) and not auto_approve_enabled(
+                configuration
+            )
+            stored_rows: list[ResearchTask] = []
             for index, task in enumerate(tasks):
-                status = "ready" if task.task_type == "research" and not task.dependencies else "queued"
+                status = (
+                    "queued"
+                    if require_plan_approval
+                    else ("ready" if task.task_type == "research" and not task.dependencies else "queued")
+                )
+                row = ResearchTask(
+                    id=task.id,
+                    run_id=run_id,
+                    task_type=task.task_type,
+                    title=task.title,
+                    question=task.question,
+                    dependencies=list(task.dependencies),
+                    status=status,
+                    attempt_count=0,
+                    max_attempts=2,
+                    assigned_worker=task.assigned_role,
+                    input_json={
+                        "question": task.question,
+                        "dependencies": list(task.dependencies),
+                        "expected_evidence": task.expected_evidence,
+                    },
+                    created_at=now + timedelta(microseconds=index),
+                    version=1,
+                )
+                self.session.add(row)
+                stored_rows.append(row)
+            if require_plan_approval:
+                plan_snapshot = compute_plan_snapshot(stored_rows)
+                new_status = transition(run.status, RunEvent.SUBMIT_PLAN_FOR_APPROVAL)
+                run.status = new_status.value
+                run.current_phase = frontend_status(new_status).phase
+                run.version += 1
+                run.updated_at = now
                 self.session.add(
-                    ResearchTask(
-                        id=task.id,
+                    Approval(
+                        id=uuid.uuid4(),
                         run_id=run_id,
-                        task_type=task.task_type,
-                        title=task.title,
-                        question=task.question,
-                        dependencies=list(task.dependencies),
-                        status=status,
-                        attempt_count=0,
-                        max_attempts=2,
-                        assigned_worker=task.assigned_role,
-                        input_json={
-                            "question": task.question,
-                            "dependencies": list(task.dependencies),
+                        gate_type="plan",
+                        status="pending",
+                        reviewer_instruction="",
+                        plan_snapshot_hash=plan_snapshot.digest,
+                        proposed_payload_json={
+                            "tasks": [
+                                {
+                                    "id": task.id,
+                                    "taskType": task.task_type,
+                                    "title": task.title,
+                                    "question": task.question,
+                                    "dependencies": list(task.dependencies),
+                                    "expectedEvidence": task.expected_evidence,
+                                }
+                                for task in tasks
+                            ]
                         },
-                        created_at=now + timedelta(microseconds=index),
-                        version=1,
+                        created_at=now,
                     )
                 )
-            new_status = transition(run.status, RunEvent.ACCEPT_PLAN)
+                await self._append_event(
+                    run_id=run_id,
+                    event_type=RunEvent.SUBMIT_PLAN_FOR_APPROVAL.value,
+                    payload={
+                        "from": RunStatus.PLANNING.value,
+                        "to": new_status.value,
+                        "task_ids": [task.id for task in tasks],
+                        "plan_snapshot_hash": plan_snapshot.digest,
+                    },
+                    timestamp=now,
+                )
+            else:
+                new_status = transition(run.status, RunEvent.ACCEPT_PLAN)
+                run.status = new_status.value
+                run.current_phase = frontend_status(new_status).phase
+                run.started_at = now
+                run.version += 1
+                run.updated_at = now
+                await self._append_event(
+                    run_id=run_id,
+                    event_type=RunEvent.ACCEPT_PLAN.value,
+                    payload={"task_ids": [task.id for task in tasks]},
+                    timestamp=now,
+                )
+        return run
+
+    async def approve_plan_run(
+        self,
+        run_id: uuid.UUID,
+        note: str = "",
+        *,
+        expected_snapshot_hash: str | None = None,
+        edited_tasks: Sequence[EditablePlanTask] | None = None,
+        allowed_domains: list[str] | None = None,
+        blocked_domains: list[str] | None = None,
+    ) -> ResearchRun:
+        """Approve a pending plan (with optional inline edits and domain guardrails) and start execution."""
+
+        async with self.session.begin():
+            run = await self._lock_run(run_id)
+            if run.status != RunStatus.WAITING_PLAN_APPROVAL.value:
+                raise TransitionConflict(run_id)
+            approval = await self.session.scalar(
+                select(Approval)
+                .where(
+                    Approval.run_id == run_id,
+                    Approval.gate_type == "plan",
+                    Approval.status == "pending",
+                )
+                .with_for_update()
+            )
+            if approval is None:
+                raise TransitionConflict(run_id)
+            tasks = list(
+                (
+                    await self.session.scalars(
+                        select(ResearchTask)
+                        .where(ResearchTask.run_id == run_id)
+                        .order_by(ResearchTask.created_at.asc(), ResearchTask.id.asc())
+                        .with_for_update()
+                    )
+                ).all()
+            )
+            if approval.plan_snapshot_hash is not None:
+                if (
+                    expected_snapshot_hash is not None
+                    and expected_snapshot_hash != approval.plan_snapshot_hash
+                ):
+                    raise SnapshotMismatch(
+                        run_id,
+                        "Plan snapshot hash does not match the current plan.",
+                    )
+                current_snapshot = compute_plan_snapshot(tasks)
+                if current_snapshot.digest != approval.plan_snapshot_hash:
+                    raise SnapshotMismatch(
+                        run_id,
+                        "Plan changed after the plan approval gate opened.",
+                    )
+            elif expected_snapshot_hash is not None:
+                raise SnapshotMismatch(
+                    run_id,
+                    "Pending plan approval is not bound to a plan snapshot.",
+                )
+
+            now = _now()
+            pre_hash = approval.plan_snapshot_hash
+            plan_diff: dict[str, object] = {"added": [], "removed": [], "modified": []}
+            final_tasks: list[ResearchTask]
+
+            if edited_tasks is not None:
+                critic_row = await self._critic_in_tx(run_id, tasks)
+                synthesis_row = next((t for t in tasks if t.task_type == "synthesis"), None)
+                if critic_row is None or synthesis_row is None:
+                    raise TransitionConflict(run_id, "Plan is missing critic or synthesis task.")
+                used_ids = {t.id for t in tasks} | {
+                    item.id for item in edited_tasks if item.id is not None
+                }
+                next_num = 1
+                research_models: list[PlannedTask] = []
+                for item in edited_tasks:
+                    task_id = item.id
+                    if task_id is None:
+                        while f"research-{next_num}" in used_ids:
+                            next_num += 1
+                        task_id = f"research-{next_num}"
+                        used_ids.add(task_id)
+                        next_num += 1
+                    research_models.append(
+                        PlannedTask(
+                            id=task_id,
+                            task_type="research",
+                            title=item.title.strip(),
+                            question=item.question.strip(),
+                            dependencies=list(item.dependencies),
+                            expected_evidence=item.expected_evidence.strip(),
+                            assigned_role="researcher",
+                        )
+                    )
+                critic_model = PlannedTask(
+                    id=critic_row.id,
+                    task_type="critic",
+                    title=critic_row.title,
+                    question=critic_row.question,
+                    dependencies=list(critic_row.dependencies),
+                    expected_evidence=str(
+                        (critic_row.input_json or {}).get("expected_evidence")
+                        or "unsupported claims and gaps"
+                    ),
+                    assigned_role="critic",
+                )
+                synthesis_model = PlannedTask(
+                    id=synthesis_row.id,
+                    task_type="synthesis",
+                    title=synthesis_row.title,
+                    question=synthesis_row.question,
+                    dependencies=list(synthesis_row.dependencies),
+                    expected_evidence=str(
+                        (synthesis_row.input_json or {}).get("expected_evidence")
+                        or "a cited report"
+                    ),
+                    assigned_role="synthesizer",
+                )
+                validated = validate_human_plan(
+                    research_models,
+                    critic=critic_model,
+                    synthesis=synthesis_model,
+                )
+                validated_research = [t for t in validated if t.task_type == "research"]
+                validated_critic = next(t for t in validated if t.task_type == "critic")
+
+                existing_research = {t.id: t for t in tasks if t.task_type == "research"}
+                kept_ids = {t.id for t in validated_research}
+                added_ids: list[str] = []
+                removed_ids: list[str] = []
+                modified: list[dict[str, object]] = []
+
+                for old_id, old_row in existing_research.items():
+                    if old_id not in kept_ids:
+                        removed_ids.append(old_id)
+                        await self.session.delete(old_row)
+                await self.session.flush()
+
+                updated_research_rows: list[ResearchTask] = []
+                for index, item in enumerate(validated_research):
+                    status = "ready" if not item.dependencies else "queued"
+                    existing_row = existing_research.get(item.id)
+                    if existing_row is not None:
+                        before = {
+                            "title": existing_row.title,
+                            "question": existing_row.question,
+                            "dependencies": list(existing_row.dependencies),
+                        }
+                        after = {
+                            "title": item.title,
+                            "question": item.question,
+                            "dependencies": list(item.dependencies),
+                        }
+                        if before != after:
+                            modified.append({"taskId": item.id, "before": before, "after": after})
+                        existing_row.title = item.title
+                        existing_row.question = item.question
+                        existing_row.dependencies = list(item.dependencies)
+                        existing_row.status = status
+                        existing_row.input_json = {
+                            "question": item.question,
+                            "dependencies": list(item.dependencies),
+                            "expected_evidence": item.expected_evidence,
+                        }
+                        existing_row.version += 1
+                        updated_research_rows.append(existing_row)
+                    else:
+                        added_ids.append(item.id)
+                        new_row = ResearchTask(
+                            id=item.id,
+                            run_id=run_id,
+                            task_type="research",
+                            title=item.title,
+                            question=item.question,
+                            dependencies=list(item.dependencies),
+                            status=status,
+                            attempt_count=0,
+                            max_attempts=2,
+                            assigned_worker="researcher",
+                            input_json={
+                                "question": item.question,
+                                "dependencies": list(item.dependencies),
+                                "expected_evidence": item.expected_evidence,
+                            },
+                            created_at=now + timedelta(microseconds=index),
+                            version=1,
+                        )
+                        self.session.add(new_row)
+                        updated_research_rows.append(new_row)
+
+                critic_row.dependencies = list(validated_critic.dependencies)
+                critic_row.input_json = {
+                    "question": critic_row.question,
+                    "dependencies": list(validated_critic.dependencies),
+                    "expected_evidence": critic_model.expected_evidence,
+                }
+                critic_row.version += 1
+                await self.session.flush()
+                plan_diff = {"added": added_ids, "removed": removed_ids, "modified": modified}
+                final_tasks = [*updated_research_rows, critic_row, synthesis_row]
+            else:
+                for task in tasks:
+                    if task.task_type == "research" and not task.dependencies:
+                        task.status = "ready"
+                        task.version += 1
+                final_tasks = tasks
+
+            effective_snapshot = compute_plan_snapshot(final_tasks)
+            config = dict(run.configuration)
+            if allowed_domains is not None:
+                if allowed_domains:
+                    config["allowedDomains"] = list(allowed_domains)
+                else:
+                    config.pop("allowedDomains", None)
+                    config.pop("allowed_domains", None)
+            if blocked_domains is not None:
+                if blocked_domains:
+                    config["blockedDomains"] = list(blocked_domains)
+                else:
+                    config.pop("blockedDomains", None)
+                    config.pop("blocked_domains", None)
+            config.pop("planFeedback", None)
+            run.configuration = config
+
+            approval.status = "approved"
+            approval.reviewer_instruction = note
+            approval.plan_snapshot_hash = effective_snapshot.digest
+            approval.decision_payload_json = {
+                "preDecisionPlanHash": pre_hash,
+                "effectivePlanHash": effective_snapshot.digest,
+                "diff": plan_diff,
+                "allowedDomains": config.get("allowedDomains", []),
+                "blockedDomains": config.get("blockedDomains", []),
+            }
+            approval.resolved_at = now
+
+            new_status = transition(run.status, RunEvent.APPROVE_PLAN)
             run.status = new_status.value
             run.current_phase = frontend_status(new_status).phase
-            run.started_at = now
+            run.started_at = run.started_at or now
             run.version += 1
             run.updated_at = now
             await self._append_event(
                 run_id=run_id,
-                event_type=RunEvent.ACCEPT_PLAN.value,
-                payload={"task_ids": [task.id for task in tasks]},
+                event_type=RunEvent.APPROVE_PLAN.value,
+                payload={
+                    "from": RunStatus.WAITING_PLAN_APPROVAL.value,
+                    "to": new_status.value,
+                    "plan_snapshot_hash": effective_snapshot.digest,
+                    "diff": plan_diff,
+                },
+                timestamp=now,
+            )
+        return run
+
+    async def replan_run(
+        self,
+        run_id: uuid.UUID,
+        note: str,
+        *,
+        expected_snapshot_hash: str | None = None,
+    ) -> ResearchRun:
+        """Discard unexecuted planned tasks and return to PLANNING with human feedback."""
+
+        async with self.session.begin():
+            run = await self._lock_run(run_id)
+            if run.status != RunStatus.WAITING_PLAN_APPROVAL.value:
+                raise TransitionConflict(run_id)
+            prior_replans = int(
+                (
+                    await self.session.scalar(
+                        select(func.count())
+                        .select_from(Approval)
+                        .where(
+                            Approval.run_id == run_id,
+                            Approval.gate_type == "plan",
+                            Approval.status == "revised",
+                        )
+                    )
+                )
+                or 0
+            )
+            if prior_replans >= REPLAN_CAP:
+                raise TransitionConflict(
+                    run_id,
+                    f"This run already reached the maximum of {REPLAN_CAP} plan revisions.",
+                )
+            approval = await self.session.scalar(
+                select(Approval)
+                .where(
+                    Approval.run_id == run_id,
+                    Approval.gate_type == "plan",
+                    Approval.status == "pending",
+                )
+                .with_for_update()
+            )
+            if approval is None:
+                raise TransitionConflict(run_id)
+            tasks = list(
+                (
+                    await self.session.scalars(
+                        select(ResearchTask)
+                        .where(ResearchTask.run_id == run_id)
+                        .with_for_update()
+                    )
+                ).all()
+            )
+            if approval.plan_snapshot_hash is not None:
+                if (
+                    expected_snapshot_hash is not None
+                    and expected_snapshot_hash != approval.plan_snapshot_hash
+                ):
+                    raise SnapshotMismatch(
+                        run_id,
+                        "Plan snapshot hash does not match the current plan.",
+                    )
+                current_snapshot = compute_plan_snapshot(tasks)
+                if current_snapshot.digest != approval.plan_snapshot_hash:
+                    raise SnapshotMismatch(
+                        run_id,
+                        "Plan changed after the plan approval gate opened.",
+                    )
+            elif expected_snapshot_hash is not None:
+                raise SnapshotMismatch(
+                    run_id,
+                    "Pending plan approval is not bound to a plan snapshot.",
+                )
+
+            for task in tasks:
+                await self.session.delete(task)
+            await self.session.flush()
+
+            now = _now()
+            approval.status = "revised"
+            approval.reviewer_instruction = note
+            approval.decision_payload_json = {
+                "feedback": note,
+                "preDecisionPlanHash": approval.plan_snapshot_hash,
+            }
+            approval.resolved_at = now
+
+            config = dict(run.configuration)
+            config["planFeedback"] = note
+            run.configuration = config
+
+            new_status = transition(run.status, RunEvent.REPLAN)
+            run.status = new_status.value
+            run.current_phase = frontend_status(new_status).phase
+            run.version += 1
+            run.updated_at = now
+            await self._append_event(
+                run_id=run_id,
+                event_type=RunEvent.REPLAN.value,
+                payload={
+                    "from": RunStatus.WAITING_PLAN_APPROVAL.value,
+                    "to": new_status.value,
+                    "feedback": note,
+                },
                 timestamp=now,
             )
         return run
@@ -989,6 +1419,7 @@ class ResearchRepository:
                 Approval(
                     id=uuid.uuid4(),
                     run_id=run_id,
+                    gate_type="evidence",
                     status="pending",
                     reviewer_instruction="",
                     evidence_snapshot_hash=snapshot.digest,
@@ -1022,7 +1453,11 @@ class ResearchRepository:
                 raise TransitionConflict(run_id)
             approval = await self.session.scalar(
                 select(Approval)
-                .where(Approval.run_id == run_id, Approval.status == "pending")
+                .where(
+                    Approval.run_id == run_id,
+                    Approval.gate_type == "evidence",
+                    Approval.status == "pending",
+                )
                 .with_for_update()
             )
             if approval is None:
@@ -1097,13 +1532,21 @@ class ResearchRepository:
             if run.status != RunStatus.WAITING_APPROVAL.value:
                 raise TransitionConflict(run_id)
             already = await self.session.scalar(
-                select(Approval).where(Approval.run_id == run_id, Approval.status == "revised")
+                select(Approval).where(
+                    Approval.run_id == run_id,
+                    Approval.gate_type == "evidence",
+                    Approval.status == "revised",
+                )
             )
             if already is not None:
                 raise TransitionConflict(run_id, "This run was already revised.")
             approval = await self.session.scalar(
                 select(Approval)
-                .where(Approval.run_id == run_id, Approval.status == "pending")
+                .where(
+                    Approval.run_id == run_id,
+                    Approval.gate_type == "evidence",
+                    Approval.status == "pending",
+                )
                 .with_for_update()
             )
             if approval is None:
@@ -1218,7 +1661,8 @@ class ResearchRepository:
                 )
             ).all()
         )
-        latest_approval = approvals[-1] if approvals else None
+        evidence_approvals = [item for item in approvals if item.gate_type == "evidence"]
+        latest_evidence_approval = evidence_approvals[-1] if evidence_approvals else None
         pending_approval = next((item for item in approvals if item.status == "pending"), None)
         research_tasks = [task for task in tasks if task.task_type == "research"]
         critic_task = next((task for task in tasks if task.task_type == "critic"), None)
@@ -1227,12 +1671,18 @@ class ResearchRepository:
 
         if not tasks:
             target = RunStatus.CREATED
-        elif latest_approval is not None and latest_approval.status == "approved":
+        elif pending_approval is not None and pending_approval.gate_type == "plan":
+            target = RunStatus.WAITING_PLAN_APPROVAL
+        elif latest_evidence_approval is not None and latest_evidence_approval.status == "approved":
             target = RunStatus.SYNTHESIZING
             if synthesis_task is not None and synthesis_task.status != "completed":
                 _reset_task(synthesis_task, status="queued")
                 reset_task_ids.append(synthesis_task.id)
-        elif pending_approval is not None and _ready_for_gate(tasks):
+        elif (
+            pending_approval is not None
+            and pending_approval.gate_type == "evidence"
+            and _ready_for_gate(tasks)
+        ):
             target = RunStatus.WAITING_APPROVAL
         else:
             target = RunStatus.RUNNING
@@ -1392,6 +1842,12 @@ class ResearchRepository:
 
         if "from" in payload and "to" in payload:
             emit("transition", run_id=str(run_id), task_id=task_id or "")
-        if event_type in {"approve", "submit_for_approval"}:
+        if event_type in {
+            "approve",
+            "submit_for_approval",
+            "approve_plan",
+            "submit_plan_for_approval",
+            "replan",
+        }:
             emit("approval", run_id=str(run_id), task_id=task_id or "")
         return event

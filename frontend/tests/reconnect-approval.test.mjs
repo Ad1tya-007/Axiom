@@ -398,3 +398,115 @@ test("openRunEventStream replays on reopen, stops cleanly on tab close, and resu
 
   stopTab2();
 });
+
+test("WAITING_PLAN_APPROVAL hydration preserves planSnapshotHash and tasks across listRuns and SSE replay", () => {
+  const planDetailed = {
+    id: "run-plan-1",
+    question: "How does Postgres replay WAL records?",
+    status: "awaiting_review",
+    backendStatus: "WAITING_PLAN_APPROVAL",
+    phase: "Awaiting plan approval",
+    sourceCount: 0,
+    startedAt: "2026-12-19T10:00:00Z",
+    updatedAt: "2026-12-19T10:00:05Z",
+    completedAt: null,
+    durationMs: null,
+    config: {
+      depth: "survey",
+      sources: "primary",
+      budget: "standard",
+      requirePlanApproval: true,
+      allowedDomains: ["postgresql.org"],
+    },
+    hasReport: false,
+    metrics: {
+      toolCalls: 0,
+      toolCallCap: 30,
+      iterations: 0,
+      iterationCap: 6,
+      retries: 0,
+      promptTokens: null,
+      completionTokens: null,
+      costEstimate: null,
+      costLabel: "unavailable",
+    },
+    approval: {
+      gate: "plan",
+      status: "pending",
+      note: "",
+      unresolved: [],
+      outline: [{ id: "summary", label: "Executive summary" }],
+      planSnapshotHash: "b".repeat(64),
+      tasks: [
+        {
+          id: "research-1",
+          title: "WAL durability",
+          question: "How does WAL replay work?",
+          taskType: "research",
+          dependencies: [],
+        },
+      ],
+      allowedDomains: ["postgresql.org"],
+      blockedDomains: [],
+      replanCount: 0,
+      maxReplans: 2,
+    },
+  };
+
+  const listedSummary = { ...planDetailed };
+  delete listedSummary.approval;
+
+  // Same-stage listRuns summary must not clobber pending plan approval details.
+  const merged = mergeListedRuns([planDetailed], [listedSummary]);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].approval?.gate, "plan");
+  assert.equal(merged[0].approval?.planSnapshotHash, "b".repeat(64));
+  assert.equal(merged[0].approval?.tasks?.length, 1);
+
+  // Newer WAITING_PLAN_APPROVAL timestamp after a re-plan clears the stale snapshotHash.
+  const replannedSummary = {
+    ...listedSummary,
+    updatedAt: "2026-12-19T10:01:00Z",
+  };
+  const mergedReplanned = mergeListedRuns([planDetailed], [replannedSummary]);
+  assert.equal(mergedReplanned[0].approval, undefined);
+
+  // SSE replay preserves supervisor waiting_approval state while awaiting plan review.
+  let graph = {
+    runId: planDetailed.id,
+    nodes: [
+      {
+        id: "supervisor",
+        kind: "supervisor",
+        title: "Supervisor",
+        subtitle: "Plan & coordinate",
+        state: "waiting_approval",
+        worker: "Supervisor",
+        attempt: 1,
+        maxAttempts: 2,
+        durationMs: null,
+        summary: "",
+        input: {},
+        output: { taskIds: ["research-1"] },
+        sources: [],
+        position: { x: 0, y: 0 },
+      },
+    ],
+    edges: [],
+  };
+
+  graph = applyActivityToGraph(
+    graph,
+    {
+      id: "2",
+      at: "2026-12-19T10:00:05Z",
+      severity: "warning",
+      message: "Plan ready for approval.",
+      taskId: "supervisor",
+      taskLabel: "Supervisor",
+    },
+    planDetailed,
+  );
+  assert.equal(graph.nodes[0].state, "waiting_approval");
+});
+

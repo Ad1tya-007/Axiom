@@ -211,10 +211,18 @@ class Approval(Base):
         nullable=False,
     )
     status: Mapped[str] = mapped_column(String(32), nullable=False)
+    gate_type: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        server_default=text("'evidence'"),
+    )
     reviewer_instruction: Mapped[str] = mapped_column(Text, nullable=False)
+    plan_snapshot_hash: Mapped[str | None] = mapped_column(String(64))
     evidence_snapshot_hash: Mapped[str | None] = mapped_column(String(64))
     snapshot_source_ids: Mapped[list[str] | None] = mapped_column(JSONB)
     snapshot_evidence_ids: Mapped[list[str] | None] = mapped_column(JSONB)
+    proposed_payload_json: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+    decision_payload_json: Mapped[dict[str, object] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

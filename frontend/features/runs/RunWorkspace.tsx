@@ -16,6 +16,7 @@ import { ActivityTimeline } from "@/features/graph/ActivityTimeline";
 import { ApprovalPanel } from "@/features/graph/ApprovalPanel";
 import { FailedRunPanel } from "@/features/graph/FailedRunPanel";
 import { NodeInspector } from "@/features/graph/NodeInspector";
+import { PlanApprovalPanel } from "@/features/graph/PlanApprovalPanel";
 import { downloadCollectedEvidence } from "@/lib/api";
 import { formatConfig, formatDuration, formatTimestamp } from "@/lib/formatters";
 import type { GraphNode, RunStatus } from "@/lib/types";
@@ -106,6 +107,16 @@ export function RunWorkspace({ runId }: { runId: string }) {
         collected.evidence.length > 0 ||
         collected.critic !== null),
   );
+  const isPlanApproval =
+    run.backendStatus === "WAITING_PLAN_APPROVAL" ||
+    (run.status === "awaiting_review" && run.approval?.gate === "plan");
+  const allowedDomains = run.config.allowedDomains ?? [];
+  const blockedDomains = run.config.blockedDomains ?? [];
+  const hasDomainPolicy = allowedDomains.length > 0 || blockedDomains.length > 0;
+  const toolCalls = run.metrics?.toolCalls;
+  const toolCallCap = run.metrics?.toolCallCap;
+  const budgetHigh =
+    toolCalls != null && toolCallCap != null && toolCallCap > 0 && toolCalls / toolCallCap >= 0.8;
 
   function select(id: string | null) {
     setPicked({ runId, id });
@@ -141,6 +152,28 @@ export function RunWorkspace({ runId }: { runId: string }) {
               <StatusBadge status={run.status} />
               <span className="meta">{run.id}</span>
               <span className="meta">{formatConfig(run.config)}</span>
+              {toolCalls != null && toolCallCap != null ? (
+                <span className={`meta run-budget-pill${budgetHigh ? " is-warning" : ""}`}>
+                  Tools {toolCalls}/{toolCallCap}
+                </span>
+              ) : null}
+              {hasDomainPolicy ? (
+                <Tooltip>
+                  <TooltipTrigger className="meta run-policy-pill">
+                    {allowedDomains.length > 0 ? `Allow: ${allowedDomains.length}` : ""}
+                    {allowedDomains.length > 0 && blockedDomains.length > 0 ? " · " : ""}
+                    {blockedDomains.length > 0 ? `Block: ${blockedDomains.length}` : ""}
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    {[
+                      allowedDomains.length ? `Allowed: ${allowedDomains.join(", ")}` : "",
+                      blockedDomains.length ? `Blocked: ${blockedDomains.join(", ")}` : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </TooltipContent>
+                </Tooltip>
+              ) : null}
               {run.liveElapsedMs != null && run.status === "running" ? (
                 <>
                   <span className="meta"><LiveStarted baseMs={run.liveElapsedMs} /></span>
@@ -232,13 +265,22 @@ export function RunWorkspace({ runId }: { runId: string }) {
       ) : null}
       {run.status === "awaiting_review" ? (
         <div className="run-approval">
-          <ApprovalPanel
-            approval={run.approval}
-            decision={approval}
-            onDecide={(decision, note) => {
-              void workspace.recordApproval(run.id, decision, note);
-            }}
-          />
+          {isPlanApproval ? (
+            <PlanApprovalPanel
+              key={run.approval?.planSnapshotHash ?? `${run.id}-plan`}
+              approval={run.approval}
+              onApprove={(input) => workspace.approvePlanRun(run.id, input)}
+              onReplan={(note) => workspace.replanRunRequest(run.id, note)}
+            />
+          ) : (
+            <ApprovalPanel
+              approval={run.approval}
+              decision={approval}
+              onDecide={(decision, note) => {
+                void workspace.recordApproval(run.id, decision, note);
+              }}
+            />
+          )}
         </div>
       ) : null}
 

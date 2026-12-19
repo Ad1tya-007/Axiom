@@ -12,6 +12,7 @@ from enum import StrEnum
 class RunStatus(StrEnum):
     CREATED = "CREATED"
     PLANNING = "PLANNING"
+    WAITING_PLAN_APPROVAL = "WAITING_PLAN_APPROVAL"
     RUNNING = "RUNNING"
     PAUSED = "PAUSED"
     WAITING_APPROVAL = "WAITING_APPROVAL"
@@ -24,6 +25,9 @@ class RunStatus(StrEnum):
 class RunEvent(StrEnum):
     START_PLANNING = "start_planning"
     ACCEPT_PLAN = "accept_plan"
+    SUBMIT_PLAN_FOR_APPROVAL = "submit_plan_for_approval"
+    APPROVE_PLAN = "approve_plan"
+    REPLAN = "replan"
     FAIL = "fail"
     CANCEL = "cancel"
     SUBMIT_FOR_APPROVAL = "submit_for_approval"
@@ -64,8 +68,12 @@ _TRANSITIONS: dict[tuple[RunStatus, RunEvent], RunStatus] = {
     (RunStatus.CREATED, RunEvent.START_PLANNING): RunStatus.PLANNING,
     (RunStatus.CREATED, RunEvent.CANCEL): RunStatus.CANCELLED,
     (RunStatus.PLANNING, RunEvent.ACCEPT_PLAN): RunStatus.RUNNING,
+    (RunStatus.PLANNING, RunEvent.SUBMIT_PLAN_FOR_APPROVAL): RunStatus.WAITING_PLAN_APPROVAL,
     (RunStatus.PLANNING, RunEvent.FAIL): RunStatus.FAILED,
     (RunStatus.PLANNING, RunEvent.CANCEL): RunStatus.CANCELLED,
+    (RunStatus.WAITING_PLAN_APPROVAL, RunEvent.APPROVE_PLAN): RunStatus.RUNNING,
+    (RunStatus.WAITING_PLAN_APPROVAL, RunEvent.REPLAN): RunStatus.PLANNING,
+    (RunStatus.WAITING_PLAN_APPROVAL, RunEvent.CANCEL): RunStatus.CANCELLED,
     (RunStatus.RUNNING, RunEvent.SUBMIT_FOR_APPROVAL): RunStatus.WAITING_APPROVAL,
     (RunStatus.RUNNING, RunEvent.PAUSE): RunStatus.PAUSED,
     (RunStatus.RUNNING, RunEvent.FAIL): RunStatus.FAILED,
@@ -85,6 +93,7 @@ _FAILED_RESUME_TARGETS: frozenset[RunStatus] = frozenset(
     {
         RunStatus.CREATED,
         RunStatus.PLANNING,
+        RunStatus.WAITING_PLAN_APPROVAL,
         RunStatus.RUNNING,
         RunStatus.WAITING_APPROVAL,
         RunStatus.SYNTHESIZING,
@@ -94,6 +103,7 @@ _FAILED_RESUME_TARGETS: frozenset[RunStatus] = frozenset(
 _FRONTEND: dict[RunStatus, FrontendStatus] = {
     RunStatus.CREATED: FrontendStatus("queued", "Queued"),
     RunStatus.PLANNING: FrontendStatus("queued", "Planning"),
+    RunStatus.WAITING_PLAN_APPROVAL: FrontendStatus("awaiting_review", "Awaiting plan approval"),
     RunStatus.RUNNING: FrontendStatus("running", "Research"),
     RunStatus.PAUSED: FrontendStatus("paused", "Paused"),
     RunStatus.WAITING_APPROVAL: FrontendStatus("awaiting_review", "Awaiting approval"),
