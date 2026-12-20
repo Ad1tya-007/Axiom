@@ -1,8 +1,11 @@
 import { buildApprovePayload, buildRevisePayload } from "@/lib/approval-selection";
+import { buildEventsUrl } from "@/lib/sse-stream";
 import type {
   ActivityEvent,
   ApprovalDecisionOptions,
   ApprovePlanInput,
+  AuthSession,
+  AuthUser,
   EvaluationFixture,
   EvaluationRunRequest,
   EvaluationRunResponse,
@@ -13,38 +16,80 @@ import type {
   Run,
   RunConfig,
   RunTrace,
+  SseTicketResponse,
 } from "@/lib/types";
 
-export const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "http://127.0.0.1:8000";
+/** Same-origin API proxy base for browser REST, auth, and download requests. */
+export const API_BASE = "";
+
+/** Direct backend API origin for long-lived EventSource SSE streams (bypasses Vercel proxy timeout). */
+export const SSE_BASE = (process.env.NEXT_PUBLIC_API_BASE ?? "").replace(/\/+$/, "");
 
 export class ApiError extends Error {
   status: number;
+  code?: string;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
+}
+
+type UnauthorizedListener = () => void;
+const unauthorizedListeners = new Set<UnauthorizedListener>();
+
+export function subscribeUnauthorized(listener: UnauthorizedListener) {
+  unauthorizedListeners.add(listener);
+  return () => {
+    unauthorizedListeners.delete(listener);
+  };
+}
+
+function notifyUnauthorized(path: string) {
+  if (
+    path.startsWith("/api/auth/login") ||
+    path.startsWith("/api/auth/signup") ||
+    path.startsWith("/api/auth/session") ||
+    path.startsWith("/api/auth/forgot-password") ||
+    path.startsWith("/api/auth/reset-password")
+  ) {
+    return;
+  }
+  unauthorizedListeners.forEach((listener) => listener());
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
+  const hasBody = init?.body !== undefined && init?.body !== null;
   try {
     response = await fetch(`${API_BASE}${path}`, {
       ...init,
-      headers: { "content-type": "application/json", ...init?.headers },
+      credentials: "include",
+      headers: {
+        ...(hasBody ? { "content-type": "application/json" } : {}),
+        ...init?.headers,
+      },
     });
   } catch {
     throw new ApiError(0, "The API is unreachable.");
   }
   if (!response.ok) {
     let message = response.statusText || "Request failed.";
+    let code: string | undefined;
     try {
-      const body = (await response.json()) as { error?: { message?: string } };
+      const body = (await response.json()) as {
+        error?: { code?: string; message?: string };
+      };
       if (body.error?.message) message = body.error.message;
+      if (body.error?.code) code = body.error.code;
     } catch {
       /* Keep the status text. */
     }
-    throw new ApiError(response.status, message);
+    if (response.status === 401) {
+      notifyUnauthorized(path);
+    }
+    throw new ApiError(response.status, message, code);
   }
   if (response.status === 204) return undefined as T;
   const type = response.headers.get("content-type") ?? "";
@@ -53,11 +98,77 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export function getHealth() {
-  return request<HealthStatus>("/health");
+  return request<HealthStatus>("/api/health");
 }
 
-export function listRuns() {
-  return request<{ runs: Run[]; nextCursor: string | null }>("/api/runs?limit=50");
+export function getAuthSession() {
+  return request<AuthSession>("/api/auth/session");
+}
+
+export function getMe() {
+  return request<{ user: AuthUser }>("/api/auth/me");
+}
+
+export function signupWithEmail(input: {
+  email: string;
+  password: string;
+  name?: string;
+}) {
+  return request<{ user: AuthUser }>("/api/auth/signup", {
+    method: "POST",
+    body: JSON.stringify({
+      email: input.email,
+      password: input.password,
+      ...(input.name?.trim() ? { name: input.name.trim() } : {}),
+    }),
+  });
+}
+
+export function loginWithEmail(input: { email: string; password: string }) {
+  return request<{ user: AuthUser }>("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function logoutSession() {
+  return request<{ ok: boolean }>("/api/auth/logout", {
+    method: "POST",
+  });
+}
+
+export function changePassword(input: {
+  currentPassword?: string;
+  newPassword: string;
+}) {
+  return request<{ ok: boolean }>("/api/auth/change-password", {
+    method: "POST",
+    body: JSON.stringify({
+      ...(input.currentPassword ? { currentPassword: input.currentPassword } : {}),
+      newPassword: input.newPassword,
+    }),
+  });
+}
+
+export function forgotPassword(input: { email: string }) {
+  return request<{ message: string }>("/api/auth/forgot-password", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function resetPassword(input: { token: string; newPassword: string }) {
+  return request<{ ok: boolean }>("/api/auth/reset-password", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function listRuns(options?: { limit?: number; mine?: boolean }) {
+  const params = new URLSearchParams();
+  params.set("limit", String(options?.limit ?? 50));
+  if (options?.mine) params.set("mine", "true");
+  return request<{ runs: Run[]; nextCursor: string | null }>(`/api/runs?${params.toString()}`);
 }
 
 export function getRun(id: string) {
@@ -80,6 +191,12 @@ export function createRun(question: string, config: RunConfig) {
   return request<Run>("/api/runs", {
     method: "POST",
     body: JSON.stringify({ question, config }),
+  });
+}
+
+export function createEventsTicket(id: string) {
+  return request<SseTicketResponse>(`/api/runs/${id}/events-ticket`, {
+    method: "POST",
   });
 }
 
@@ -137,7 +254,9 @@ export function replanRun(id: string, note: string, planSnapshotHash?: string) {
 }
 
 export function getEvaluations(scope: EvaluationScope = "all") {
-  return request<EvaluationFixture>(`/api/evaluations/results?scope=${encodeURIComponent(scope)}`);
+  return request<EvaluationFixture>(
+    `/api/evaluations/results?scope=${encodeURIComponent(scope)}`,
+  );
 }
 
 export function runEvaluations(input: EvaluationRunRequest) {
@@ -147,60 +266,58 @@ export function runEvaluations(input: EvaluationRunRequest) {
   });
 }
 
-export async function downloadEvaluationsExport(scope: EvaluationScope = "all") {
-  const response = await fetch(
-    `${API_BASE}/api/evaluations/export?scope=${encodeURIComponent(scope)}`,
+async function downloadFile(path: string, filename: string, errorMessage: string) {
+  const response = await fetch(`${API_BASE}${path}`, {
+    credentials: "include",
+  });
+  if (!response.ok) {
+    if (response.status === 401) notifyUnauthorized(path);
+    throw new ApiError(response.status, errorMessage);
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+export function downloadEvaluationsExport(scope: EvaluationScope = "all") {
+  return downloadFile(
+    `/api/evaluations/export?scope=${encodeURIComponent(scope)}`,
+    `axiom-evaluations-${scope}.ndjson`,
+    "Evaluation results could not be exported.",
   );
-  if (!response.ok) throw new ApiError(response.status, "Evaluation results could not be exported.");
-  const blob = await response.blob();
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `axiom-evaluations-${scope}.ndjson`;
-  link.click();
-  URL.revokeObjectURL(url);
 }
 
-export async function downloadRunReport(id: string) {
-  const response = await fetch(`${API_BASE}/api/runs/${id}/report/download`);
-  if (!response.ok) throw new ApiError(response.status, "The report could not be downloaded.");
-  const blob = await response.blob();
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `axiom-${id}.md`;
-  link.click();
-  URL.revokeObjectURL(url);
+export function downloadRunReport(id: string) {
+  return downloadFile(
+    `/api/runs/${id}/report/download`,
+    `axiom-${id}.md`,
+    "The report could not be downloaded.",
+  );
 }
 
-export async function downloadCollectedEvidence(id: string, format: "md" | "json" = "md") {
+export function downloadCollectedEvidence(id: string, format: "md" | "json" = "md") {
   const query = format === "json" ? "?format=json" : "";
-  const response = await fetch(`${API_BASE}/api/runs/${id}/collected/download${query}`);
-  if (!response.ok) throw new ApiError(response.status, "Collected evidence could not be downloaded.");
-  const blob = await response.blob();
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `axiom-${id}-collected.${format}`;
-  link.click();
-  URL.revokeObjectURL(url);
+  return downloadFile(
+    `/api/runs/${id}/collected/download${query}`,
+    `axiom-${id}-collected.${format}`,
+    "Collected evidence could not be downloaded.",
+  );
 }
 
-export async function downloadRunTrace(id: string) {
-  const response = await fetch(`${API_BASE}/api/runs/${id}/trace/download`);
-  if (!response.ok) throw new ApiError(response.status, "The execution trace could not be downloaded.");
-  const blob = await response.blob();
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `axiom-${id}-trace.json`;
-  link.click();
-  URL.revokeObjectURL(url);
+export function downloadRunTrace(id: string) {
+  return downloadFile(
+    `/api/runs/${id}/trace/download`,
+    `axiom-${id}-trace.json`,
+    "The execution trace could not be downloaded.",
+  );
 }
 
-export function eventsUrl(id: string, after?: number) {
-  const query = after ? `?after=${after}` : "";
-  return `${API_BASE}/api/runs/${id}/events${query}`;
+export function eventsUrl(id: string, after?: number, ticket?: string) {
+  return buildEventsUrl(SSE_BASE, id, after, ticket);
 }
 
 export type { ActivityEvent };

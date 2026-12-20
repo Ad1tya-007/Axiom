@@ -3,6 +3,7 @@ import { Suspense, type ReactNode } from "react";
 import { Geist, Geist_Mono, Newsreader } from "next/font/google";
 import { AppPreferences } from "@/components/shell/AppPreferences";
 import { AppShell } from "@/components/shell/AppShell";
+import { AuthProvider } from "@/lib/auth";
 import { WorkspaceProvider } from "@/lib/workspace";
 import "./globals.css";
 
@@ -39,9 +40,11 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
       <body>
         <AppPreferences>
           <Suspense fallback={<div className="shell" aria-busy="true" />}>
-            <WorkspaceProvider>
-              <AppShell>{children}</AppShell>
-            </WorkspaceProvider>
+            <AuthProvider>
+              <WorkspaceProvider>
+                <AppShell>{children}</AppShell>
+              </WorkspaceProvider>
+            </AuthProvider>
           </Suspense>
         </AppPreferences>
       </body>

@@ -1,5 +1,10 @@
 import { EvaluationsScreen } from "@/features/evaluations/EvaluationsScreen";
+import { RequireAdmin } from "@/lib/auth";
 
 export default function Page() {
-  return <EvaluationsScreen />;
+  return (
+    <RequireAdmin>
+      <EvaluationsScreen />
+    </RequireAdmin>
+  );
 }

@@ -4,15 +4,18 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { usePreference } from "@ui-sdk/react/preferences";
-import { Moon, PanelLeftClose, PanelLeftOpen, Plus, Sun } from "lucide-react";
+import { LogOut, Moon, PanelLeftClose, PanelLeftOpen, Plus, Sun } from "lucide-react";
 import { Mark } from "@/components/shell/Mark";
 import { primaryNav, settingsNav } from "@/components/shell/nav";
+import { useAuth } from "@/lib/auth";
+import { getVisibleNavItems, userDisplayName, userInitials } from "@/lib/auth-helpers";
 import { sidebarPreference, themePreference } from "@/lib/preferences";
 import { useWorkspace } from "@/lib/workspace";
 
 export function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
+  const { user, isAdmin, logout } = useAuth();
   const { health } = useWorkspace();
   const { value: theme } = usePreference(themePreference);
   const { value: sidebarMode } = usePreference(sidebarPreference);
@@ -20,6 +23,9 @@ export function Sidebar() {
 
   const isDark = theme === "dark";
   const isCollapsed = sidebarMode === "collapsed";
+  const visiblePrimaryNav = getVisibleNavItems(primaryNav, user);
+  const displayName = userDisplayName(user);
+  const initials = userInitials(user);
 
   function toggleTheme() {
     themePreference.set(isDark ? "light" : "dark");
@@ -30,7 +36,7 @@ export function Sidebar() {
   }
 
   function startNewResearch() {
-    if (pathname === "/") {
+    if (pathname === "/research") {
       const input = document.getElementById("research-question");
       if (input instanceof HTMLTextAreaElement) {
         input.focus();
@@ -38,14 +44,14 @@ export function Sidebar() {
       }
       return;
     }
-    router.push("/");
+    router.push("/research");
   }
 
   return (
     <>
       <aside className="sidebar desktop-sidebar" aria-label="Primary">
         <div className="sidebar-head">
-          <Link href="/" className="brand">
+          <Link href="/research" className="brand">
             <Mark className="brand-mark" />
             <span className="brand-copy">
               <span className="brand-name">axiom</span>
@@ -74,7 +80,7 @@ export function Sidebar() {
         </button>
 
         <nav className="nav-list" aria-label="Workspace">
-          {primaryNav.map((item) => (
+          {visiblePrimaryNav.map((item) => (
             <Link
               key={item.href}
               href={item.href}
@@ -106,11 +112,38 @@ export function Sidebar() {
             <span>{isDark ? "Light mode" : "Dark mode"}</span>
           </button>
           {showDemo ? <DemoStatus /> : null}
+          {user ? (
+            <div className="sidebar-account">
+              <Link href="/settings" className="sidebar-account-link" title={user.email}>
+                <span className="account-avatar" aria-hidden="true">
+                  {initials}
+                </span>
+                <span className="sidebar-account-copy">
+                  <span className="sidebar-account-name-row">
+                    <span className="sidebar-account-name">{displayName}</span>
+                    {isAdmin ? <span className="role-pill role-pill-admin">Admin</span> : null}
+                  </span>
+                  <span className="sidebar-account-email">{user.email}</span>
+                </span>
+              </Link>
+              <Tooltip>
+                <TooltipTrigger
+                  type="button"
+                  className="icon-button sidebar-logout-btn"
+                  onClick={() => void logout()}
+                  aria-label="Sign out"
+                >
+                  <LogOut aria-hidden="true" width={14} height={14} />
+                </TooltipTrigger>
+                <TooltipContent>Sign out</TooltipContent>
+              </Tooltip>
+            </div>
+          ) : null}
         </div>
       </aside>
 
       <aside className="rail rail-sidebar" aria-label="Primary">
-        <Link href="/" aria-label="Axiom home" className="rail-brand">
+        <Link href="/research" aria-label="Axiom workspace" className="rail-brand">
           <Mark className="brand-mark" />
         </Link>
 
@@ -127,7 +160,7 @@ export function Sidebar() {
         </Tooltip>
 
         <nav className="nav-list" aria-label="Workspace">
-          {primaryNav.map((item) => (
+          {visiblePrimaryNav.map((item) => (
             <Tooltip key={item.href}>
               <TooltipTrigger
                 className="nav-link"
@@ -186,6 +219,22 @@ export function Sidebar() {
             </TooltipTrigger>
             <TooltipContent>Expand sidebar</TooltipContent>
           </Tooltip>
+
+          {user ? (
+            <Tooltip>
+              <TooltipTrigger
+                type="button"
+                className="nav-link sidebar-action-btn"
+                onClick={() => void logout()}
+                aria-label="Sign out"
+              >
+                <LogOut aria-hidden="true" />
+              </TooltipTrigger>
+              <TooltipContent>
+                Sign out ({displayName})
+              </TooltipContent>
+            </Tooltip>
+          ) : null}
 
           {showDemo ? (
             <Tooltip>

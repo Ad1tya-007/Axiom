@@ -20,13 +20,15 @@ import {
   DialogTrigger,
 } from "@ui-sdk/react/dialog";
 import { usePreference } from "@ui-sdk/react/preferences";
-import { Moon, Search, Sun } from "lucide-react";
+import { LogOut, Moon, Search, Sun } from "lucide-react";
 import { useState } from "react";
+import { useAuth } from "@/lib/auth";
 import { themePreference } from "@/lib/preferences";
 import { useWorkspace } from "@/lib/workspace";
 
 export function CommandPalette() {
   const router = useRouter();
+  const { isAdmin, logout } = useAuth();
   const { runs } = useWorkspace();
   const { value: theme } = usePreference(themePreference);
   const [open, setOpen] = useState(false);
@@ -52,14 +54,19 @@ export function CommandPalette() {
           onAction={(value) => {
             const action = String(value);
             const routes: Record<string, string> = {
-              research: "/",
+              research: "/research",
               runs: "/runs",
-              evaluations: "/evaluations",
+              ...(isAdmin ? { evaluations: "/evaluations" } : {}),
               settings: "/settings",
             };
             if (action === "toggle-theme") {
               themePreference.set(isDark ? "light" : "dark");
               setOpen(false);
+              return;
+            }
+            if (action === "sign-out") {
+              setOpen(false);
+              void logout();
               return;
             }
             if (routes[action]) go(routes[action]);
@@ -79,11 +86,15 @@ export function CommandPalette() {
               <CommandGroupLabel>Navigate</CommandGroupLabel>
               <CommandItem value="research">Research</CommandItem>
               <CommandItem value="runs">Runs</CommandItem>
-              <CommandItem value="evaluations">Evaluations</CommandItem>
+              {isAdmin ? <CommandItem value="evaluations">Evaluations</CommandItem> : null}
               <CommandItem value="settings">Settings</CommandItem>
               <CommandItem value="toggle-theme">
                 {isDark ? <Sun aria-hidden="true" width={14} height={14} /> : <Moon aria-hidden="true" width={14} height={14} />}
                 <span>{isDark ? "Switch to light mode" : "Switch to dark mode"}</span>
+              </CommandItem>
+              <CommandItem value="sign-out">
+                <LogOut aria-hidden="true" width={14} height={14} />
+                <span>Sign out</span>
               </CommandItem>
             </CommandGroup>
             {runs.length > 0 ? (

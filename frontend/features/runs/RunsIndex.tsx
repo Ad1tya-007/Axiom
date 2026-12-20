@@ -3,6 +3,11 @@
 import { useMemo, useState } from "react";
 import { Input } from "@ui-sdk/react/input";
 import {
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+} from "@ui-sdk/react/segmented-control";
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -13,6 +18,7 @@ import { ChevronDown, Search } from "lucide-react";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { RunTable } from "@/features/research/RunTable";
+import { useAuth } from "@/lib/auth";
 import type { RunStatus } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 
@@ -28,9 +34,11 @@ const filters = [
 ] as const;
 
 export function RunsIndex() {
-  const { runs } = useWorkspace();
+  const { isAdmin } = useAuth();
+  const { runs, runsMineOnly, setRunsMineOnly } = useWorkspace();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<(typeof filters)[number]["value"]>("all");
+  const [switchingScope, setSwitchingScope] = useState(false);
 
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -44,12 +52,46 @@ export function RunsIndex() {
     });
   }, [query, runs, status]);
 
+  async function handleScopeChange(value: string) {
+    const nextMine = value === "mine";
+    if (nextMine === runsMineOnly) return;
+    setSwitchingScope(true);
+    try {
+      await setRunsMineOnly(nextMine);
+    } finally {
+      setSwitchingScope(false);
+    }
+  }
+
   return (
     <div className="page">
       <div className="page-narrow stack-lg">
         <PageHeader
           title="Runs"
-          subtitle="Browse every research run, inspect execution graphs, and open synthesized reports."
+          subtitle={
+            isAdmin
+              ? "Browse workspace research runs, inspect execution graphs, and open synthesized reports."
+              : "Browse your research runs, inspect execution graphs, and open synthesized reports."
+          }
+          actions={
+            isAdmin ? (
+              <SegmentedControl
+                aria-label="Run ownership filter"
+                value={runsMineOnly ? "mine" : "all"}
+                onValueChange={(value) => {
+                  if (value) void handleScopeChange(value);
+                }}
+              >
+                <SegmentedControlIndicator />
+                <SegmentedControlItem value="all" disabled={switchingScope}>
+                  All runs
+                </SegmentedControlItem>
+                <SegmentedControlItem value="mine" disabled={switchingScope}>
+                  My runs only
+                </SegmentedControlItem>
+              </SegmentedControl>
+            ) : undefined
+          }
         />
         <div className="filters">
           <div className="field" style={{ flex: 1, minWidth: 220 }}>

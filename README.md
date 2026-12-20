@@ -111,7 +111,15 @@ AXIOM_LIVE_SMOKE=1 AXIOM_DEMO_MODE=false pytest tests/integration/test_live_smok
 
 The test skips when `AXIOM_LIVE_SMOKE` is unset. Do not put the keys in the command line of a committed file, and do not commit them.
 
-The frontend is a Next.js app deployed on Vercel at [https://use-axiom.vercel.app/](https://use-axiom.vercel.app/). Set `NEXT_PUBLIC_API_BASE` there to the public API origin.
+The frontend is a Next.js app deployed on Vercel at [https://use-axiom.vercel.app/](https://use-axiom.vercel.app/). Configure both `BACKEND_API_BASE` (server-side origin used by the same-origin `/api/*` proxy) and `NEXT_PUBLIC_API_BASE` (public API origin used directly for ticketed SSE streams) to point to the public API origin.
+
+## Authentication & RBAC
+
+- **Public routes:** `/` (editorial homepage), `/login`, `/signup`, `/forgot-password`, `/reset-password`.
+- **Authenticated workspace routes:** `/research` (research composer & recent runs), `/runs`, `/runs/[id]`, `/runs/[id]/report`, `/settings` (account details & password change).
+- **Administrator-only routes:** `/evaluations` and `/api/evaluations/*` return HTTP `403` for standard `user` accounts and are hidden from non-admin navigation.
+- **Sessions & SSE:** Browser requests go through the same-origin Next.js proxy (`/api/[...path]` and `/api/health`) using an `HttpOnly`, `SameSite=Lax` session cookie (`axiom_session`). Long-lived SSE streams (`/api/runs/{id}/events`) mint a single-use 30-second ticket via `POST /api/runs/{id}/events-ticket` and connect directly to the API origin.
+- **Admin bootstrap:** Set `ADMIN_SEED_EMAIL` and `ADMIN_SEED_PASSWORD` in your local `.env` or deployment environment variables (never commit credentials) or run `python -m app.cli seed-admin` from `backend/`. Google OAuth (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`) and password reset email delivery (`RESEND_API_KEY` + `EMAIL_FROM` or SMTP settings) are optional and configured via environment variables documented in `.env.example`.
 
 Run the API, the worker, and Postgres on a host that can keep all three up. `docker compose up -d` builds the API and worker images and starts Postgres. The host path in [docs/demo-script.md](docs/demo-script.md) is `make db`, `alembic upgrade head`, `make api`, and `make worker`. Copy the variables from `.env.example` onto that host: `DATABASE_URL`, `AXIOM_DEMO_MODE`, the provider names, both API keys, and `LLM_MODEL`. Leave `OTEL_EXPORTER_OTLP_ENDPOINT` empty unless a collector is configured.
 
@@ -157,5 +165,4 @@ The export is JSON Lines. A question that has not been run stays `not_run`. The 
 
 - External tools are at least once, not exactly once.
 - One live vendor pair: OpenAI and Tavily.
-- No authentication.
 - The default wall clock is 10 minutes.
