@@ -1,4 +1,12 @@
-import { Gauge, Search, Settings, ShieldAlert, Waypoints, type LucideIcon } from "lucide-react";
+import {
+  CreditCard,
+  Gauge,
+  Search,
+  Settings,
+  ShieldAlert,
+  Waypoints,
+  type LucideIcon,
+} from "lucide-react";
 
 export type NavItem = {
   href: string;
@@ -34,6 +42,13 @@ export const primaryNav: readonly NavItem[] = [
     icon: ShieldAlert,
     adminOnly: true,
     match: (path: string) => path.startsWith("/admin/guardrails"),
+  },
+  {
+    href: "/admin/billing",
+    label: "Billing",
+    icon: CreditCard,
+    adminOnly: true,
+    match: (path: string) => path.startsWith("/admin/billing"),
   },
 ];
 

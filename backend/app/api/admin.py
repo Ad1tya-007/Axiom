@@ -14,6 +14,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import ApiError
 from app.auth.dependencies import require_admin
+from app.billing.admin_audit import (
+    VALID_PLAN_TIERS,
+    VALID_SUBSCRIPTION_STATUSES,
+    VALID_WEBHOOK_STATUSES,
+    BillingAccountFilters,
+    WebhookEventFilters,
+    get_billing_overview,
+    query_billing_accounts,
+    query_webhook_events,
+)
 from app.core.config import get_settings
 from app.guardrails.audit import (
     VALID_DECISIONS,
@@ -201,4 +211,125 @@ async def export_guard_events(
             "Content-Disposition": 'attachment; filename="axiom-guard-events.ndjson"',
             "Cache-Control": "no-store",
         },
+    )
+
+
+def _encode_str_cursor(stamp: datetime, item_id: str) -> str:
+    raw = f"{stamp.isoformat()}|{item_id}"
+    return base64.urlsafe_b64encode(raw.encode()).decode()
+
+
+def _decode_str_cursor(value: str) -> tuple[datetime, str]:
+    try:
+        decoded = base64.urlsafe_b64decode(value.encode()).decode()
+        stamp, item_id = decoded.rsplit("|", 1)
+        if not item_id:
+            raise ValueError("empty cursor id")
+        return datetime.fromisoformat(stamp), item_id
+    except (ValueError, UnicodeError) as exc:
+        raise ApiError(422, "validation_error", "cursor is invalid.") from exc
+
+
+@router.get("/billing/overview")
+async def admin_billing_overview(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _admin: Annotated[User, Depends(require_admin)],
+) -> JSONResponse:
+    overview = await get_billing_overview(session)
+    return JSONResponse(
+        content=overview,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.get("/billing/accounts")
+async def admin_list_billing_accounts(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _admin: Annotated[User, Depends(require_admin)],
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    cursor: Annotated[str | None, Query()] = None,
+    plan_tier: Annotated[str | None, Query(alias="planTier")] = None,
+    status: Annotated[str | None, Query()] = None,
+    q: Annotated[str | None, Query(max_length=160)] = None,
+) -> JSONResponse:
+    if plan_tier is not None and plan_tier not in VALID_PLAN_TIERS:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"Unsupported planTier filter {plan_tier!r}.",
+        )
+    if status is not None and status not in VALID_SUBSCRIPTION_STATUSES:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"Unsupported status filter {status!r}.",
+        )
+    before = _decode_cursor(cursor) if cursor else None
+    cleaned_q = q.strip()[:160] if q and q.strip() else None
+    accounts, has_more = await query_billing_accounts(
+        session,
+        filters=BillingAccountFilters(
+            plan_tier=plan_tier,
+            status=status,
+            query=cleaned_q,
+        ),
+        limit=limit,
+        before=before,
+    )
+    next_cursor: str | None = None
+    if has_more and accounts:
+        last = accounts[-1]
+        if last["updatedAt"]:
+            next_cursor = _encode_cursor(
+                datetime.fromisoformat(last["updatedAt"]),
+                uuid.UUID(last["id"]),
+            )
+    return JSONResponse(
+        content={"accounts": accounts, "nextCursor": next_cursor},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.get("/billing/webhooks")
+async def admin_list_billing_webhooks(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _admin: Annotated[User, Depends(require_admin)],
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    cursor: Annotated[str | None, Query()] = None,
+    status: Annotated[str | None, Query()] = None,
+    event_type: Annotated[str | None, Query(alias="eventType", max_length=128)] = None,
+    q: Annotated[str | None, Query(max_length=160)] = None,
+    since_hours: Annotated[int | None, Query(alias="sinceHours", ge=1, le=2160)] = None,
+) -> JSONResponse:
+    if status is not None and status not in VALID_WEBHOOK_STATUSES:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"Unsupported status filter {status!r}.",
+        )
+    before = _decode_str_cursor(cursor) if cursor else None
+    cleaned_q = q.strip()[:160] if q and q.strip() else None
+    cleaned_event_type = event_type.strip() if event_type and event_type.strip() else None
+    events, has_more = await query_webhook_events(
+        session,
+        filters=WebhookEventFilters(
+            status=status,
+            event_type=cleaned_event_type,
+            query=cleaned_q,
+            since_hours=since_hours,
+        ),
+        limit=limit,
+        before=before,
+    )
+    next_cursor: str | None = None
+    if has_more and events:
+        last = events[-1]
+        if last["receivedAt"]:
+            next_cursor = _encode_str_cursor(
+                datetime.fromisoformat(last["receivedAt"]),
+                last["eventId"],
+            )
+    return JSONResponse(
+        content={"events": events, "nextCursor": next_cursor},
+        headers={"Cache-Control": "no-store"},
     )
