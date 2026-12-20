@@ -11,6 +11,7 @@ from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 _SENSITIVE = ("api_key", "apikey", "authorization", "token", "secret", "password", "ticket")
+_SENSITIVE_EXACT = frozenset({"code", "state", "code_verifier"})
 _SENSITIVE_QUERY_KEYS = (
     "api_key",
     "apikey",
@@ -28,8 +29,11 @@ _SENSITIVE_QUERY_KEYS = (
 _HEADER = re.compile(r"(?i)authorization\s*[:=]\s*\S+(?:\s+\S+)?")
 _BEARER = re.compile(r"(?i)bearer\s+\S+")
 _OPENAI_KEY = re.compile(r"\bsk-[A-Za-z0-9_\-]{6,}\b")
+_QUERY_SECRET = re.compile(
+    r"(?i)([?&](?:code|state|ticket|reset[_-]?token|token)=)([^\s&#,;'\")\}\]]+)"
+)
 _KEY_ASSIGN = re.compile(
-    r"(?i)\b(api[_-]?key|apikey|access[_-]?token|auth[_-]?token|secret|password|token)\s*([:=])\s*([^\s&,;'\")\}\]]+)"
+    r"(?i)\b(api[_-]?key|apikey|access[_-]?token|auth[_-]?token|reset[_-]?token|secret|password|token|ticket|code[_-]?verifier)\s*([:=])\s*([^\s&,;'\")\}\]]+)"
 )
 _FIELDS = (
     "run_id",
@@ -47,7 +51,7 @@ _FIELDS = (
 
 def sensitive_key(key: str) -> bool:
     folded = key.lower().replace("-", "_")
-    return any(part in folded for part in _SENSITIVE)
+    return folded in _SENSITIVE_EXACT or any(part in folded for part in _SENSITIVE)
 
 
 def redact(value: Any) -> Any:
@@ -104,6 +108,7 @@ def scrub_secrets(text: str) -> str:
     cleaned = _HEADER.sub("authorization=[redacted]", text)
     cleaned = _BEARER.sub("bearer [redacted]", cleaned)
     cleaned = _OPENAI_KEY.sub("[redacted]", cleaned)
+    cleaned = _QUERY_SECRET.sub(r"\1[redacted]", cleaned)
     cleaned = _KEY_ASSIGN.sub(r"\1\2[redacted]", cleaned)
     return cleaned
 
