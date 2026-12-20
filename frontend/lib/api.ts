@@ -1,4 +1,5 @@
 import { buildApprovePayload, buildRevisePayload } from "@/lib/approval-selection";
+import { buildGuardEventsQueryString } from "@/lib/guard-events";
 import { buildEventsUrl } from "@/lib/sse-stream";
 import type {
   ActivityEvent,
@@ -11,6 +12,8 @@ import type {
   EvaluationRunResponse,
   EvaluationScope,
   Graph,
+  GuardEventsQuery,
+  GuardEventsResponse,
   HealthStatus,
   Report,
   Run,
@@ -302,6 +305,20 @@ export function runEvaluations(input: EvaluationRunRequest) {
     method: "POST",
     body: JSON.stringify(input),
   });
+}
+
+export function getGuardEvents(query?: GuardEventsQuery) {
+  const qs = buildGuardEventsQueryString(query);
+  return request<GuardEventsResponse>(`/api/admin/guard-events${qs}`);
+}
+
+export function downloadGuardEventsExport(query?: Omit<GuardEventsQuery, "cursor">) {
+  const qs = buildGuardEventsQueryString(query);
+  return downloadFile(
+    `/api/admin/guard-events/export${qs}`,
+    "axiom-guard-events.ndjson",
+    "Guardrail audit events could not be exported.",
+  );
 }
 
 async function downloadFile(path: string, filename: string, errorMessage: string) {

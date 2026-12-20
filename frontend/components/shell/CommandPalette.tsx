@@ -56,7 +56,12 @@ export function CommandPalette() {
             const routes: Record<string, string> = {
               research: "/research",
               runs: "/runs",
-              ...(isAdmin ? { evaluations: "/evaluations" } : {}),
+              ...(isAdmin
+                ? {
+                    evaluations: "/evaluations",
+                    guardrails: "/admin/guardrails",
+                  }
+                : {}),
               settings: "/settings",
             };
             if (action === "toggle-theme") {
@@ -87,6 +92,7 @@ export function CommandPalette() {
               <CommandItem value="research">Research</CommandItem>
               <CommandItem value="runs">Runs</CommandItem>
               {isAdmin ? <CommandItem value="evaluations">Evaluations</CommandItem> : null}
+              {isAdmin ? <CommandItem value="guardrails">Guardrails Audit</CommandItem> : null}
               <CommandItem value="settings">Settings</CommandItem>
               <CommandItem value="toggle-theme">
                 {isDark ? <Sun aria-hidden="true" width={14} height={14} /> : <Moon aria-hidden="true" width={14} height={14} />}

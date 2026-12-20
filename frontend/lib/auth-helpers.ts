@@ -7,6 +7,7 @@ export const PROTECTED_PATH_PREFIXES = [
   "/research",
   "/runs",
   "/evaluations",
+  "/admin",
   "/settings",
 ] as const;
 
@@ -68,7 +69,12 @@ export function isProtectedPath(pathname: string): boolean {
 }
 
 export function isAdminPath(pathname: string): boolean {
-  return pathname === "/evaluations" || pathname.startsWith("/evaluations/");
+  return (
+    pathname === "/evaluations" ||
+    pathname.startsWith("/evaluations/") ||
+    pathname === "/admin" ||
+    pathname.startsWith("/admin/")
+  );
 }
 
 export function isPublicShellPath(pathname: string): boolean {

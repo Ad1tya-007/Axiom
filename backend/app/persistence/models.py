@@ -414,3 +414,46 @@ class ToolCall(Base):
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     committed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class PromptGuardEvent(Base):
+    __tablename__ = "prompt_guard_events"
+    __table_args__ = (
+        CheckConstraint(
+            "latency_ms >= 0",
+            name="ck_prompt_guard_events_latency_nonneg",
+        ),
+        CheckConstraint(
+            "mode IN ('enforce', 'shadow', 'off')",
+            name="ck_prompt_guard_events_mode",
+        ),
+        Index("ix_prompt_guard_events_created_at_id", "created_at", "id"),
+        Index("ix_prompt_guard_events_decision_created_at", "decision", "created_at"),
+        Index("ix_prompt_guard_events_user_id_created_at", "user_id", "created_at"),
+        Index("ix_prompt_guard_events_reason", "reason"),
+        Index("ix_prompt_guard_events_prompt_sha256", "prompt_sha256"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey(
+            "users.id",
+            name="fk_prompt_guard_events_user_id",
+            ondelete="SET NULL",
+        ),
+    )
+    decision: Mapped[str] = mapped_column(String(32), nullable=False)
+    layer: Mapped[str] = mapped_column(String(32), nullable=False)
+    reason: Mapped[str] = mapped_column(String(64), nullable=False)
+    mode: Mapped[str] = mapped_column(String(16), nullable=False)
+    confidence: Mapped[Decimal | None] = mapped_column(Numeric(5, 4))
+    model: Mapped[str | None] = mapped_column(String(64))
+    latency_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    prompt_tokens: Mapped[int | None] = mapped_column(Integer)
+    completion_tokens: Mapped[int | None] = mapped_column(Integer)
+    prompt_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    prompt_preview: Mapped[str | None] = mapped_column(String(160))
+    matched_rule: Mapped[str | None] = mapped_column(String(128))
+    error_summary: Mapped[str | None] = mapped_column(String(300))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

@@ -20,6 +20,7 @@ export const config = {
     "/research/:path*",
     "/runs/:path*",
     "/evaluations/:path*",
+    "/admin/:path*",
     "/settings/:path*",
   ],
 };

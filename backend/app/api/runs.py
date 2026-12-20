@@ -27,7 +27,7 @@ from app.domain.schemas import CreateRunRequest, EditablePlanTask
 from app.evaluation.runner import is_simulated_run
 from app.events.sse import HEARTBEAT_SECONDS, frames
 from app.guardrails.framing import sanitize_secondary_input
-from app.guardrails.service import evaluate_run_prompt
+from app.guardrails.service import evaluate_run_prompt, record_secondary_input_rejection
 from app.persistence.models import Report, ResearchRun, User
 from app.persistence.repositories import (
     InvalidApprovalDecision,
@@ -152,6 +152,26 @@ async def _require_run_access(parsed: uuid.UUID, user: User) -> ResearchRun:
     return authorize_run(run, user)
 
 
+async def _guard_secondary_input(
+    value: str,
+    *,
+    field_name: str,
+    user: User,
+) -> str:
+    try:
+        return sanitize_secondary_input(value, field_name=field_name)
+    except ApiError as exc:
+        if exc.code == "prompt_rejected":
+            await record_secondary_input_rejection(
+                value,
+                field_name=field_name,
+                user=user,
+                settings=get_settings(),
+                persist_audit=True,
+            )
+        raise
+
+
 @router.post("/runs")
 async def create_run(
     body: CreateRunRequest,
@@ -163,6 +183,7 @@ async def create_run(
         body.question,
         user=user,
         settings=settings,
+        persist_audit=True,
     )
     repo = ResearchRepository(session)
     config = body.config.model_dump(by_alias=True, exclude_none=True)
@@ -268,7 +289,7 @@ async def approve_run(
     session: Annotated[AsyncSession, Depends(get_session)],
     user: Annotated[User, Depends(require_user)],
 ) -> dict[str, object]:
-    safe_note = sanitize_secondary_input(body.note, field_name="approval note")
+    safe_note = await _guard_secondary_input(body.note, field_name="approval note", user=user)
     return await _decide(
         session,
         run_id,
@@ -288,7 +309,7 @@ async def revise_run(
     session: Annotated[AsyncSession, Depends(get_session)],
     user: Annotated[User, Depends(require_user)],
 ) -> dict[str, object]:
-    safe_note = sanitize_secondary_input(body.note, field_name="revision note")
+    safe_note = await _guard_secondary_input(body.note, field_name="revision note", user=user)
     if not safe_note:
         raise ApiError(422, "validation_error", "Revision note cannot be empty.")
     return await _decide(
@@ -312,13 +333,19 @@ async def approve_plan(
     repo = ResearchRepository(session)
     parsed = _parse_run_id(run_id)
     await _require_run_access(parsed, user)
-    safe_note = sanitize_secondary_input(body.note, field_name="plan approval note")
+    safe_note = await _guard_secondary_input(
+        body.note, field_name="plan approval note", user=user
+    )
     sanitized_tasks: list[EditablePlanTask] | None = None
     if body.tasks is not None:
         sanitized_tasks = []
         for task in body.tasks:
-            safe_title = sanitize_secondary_input(task.title, field_name="task title")
-            safe_question = sanitize_secondary_input(task.question, field_name="task question")
+            safe_title = await _guard_secondary_input(
+                task.title, field_name="task title", user=user
+            )
+            safe_question = await _guard_secondary_input(
+                task.question, field_name="task question", user=user
+            )
             if not safe_title or not safe_question:
                 raise ApiError(422, "validation_error", "Edited task title and question cannot be empty.")
             sanitized_tasks.append(
@@ -369,7 +396,9 @@ async def replan_run(
     repo = ResearchRepository(session)
     parsed = _parse_run_id(run_id)
     await _require_run_access(parsed, user)
-    safe_note = sanitize_secondary_input(body.note, field_name="re-plan feedback")
+    safe_note = await _guard_secondary_input(
+        body.note, field_name="re-plan feedback", user=user
+    )
     if not safe_note:
         raise ApiError(422, "validation_error", "Re-plan feedback cannot be empty.")
     try:

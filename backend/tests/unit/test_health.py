@@ -65,4 +65,6 @@ def test_openapi_lists_health_and_runs() -> None:
         "/api/evaluations/run",
         "/api/evaluations/results",
         "/api/evaluations/export",
+        "/api/admin/guard-events",
+        "/api/admin/guard-events/export",
     }
