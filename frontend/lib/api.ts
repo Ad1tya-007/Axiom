@@ -1,8 +1,17 @@
 import { buildApprovePayload, buildRevisePayload } from "@/lib/approval-selection";
+import {
+  buildAdminBillingAccountsQueryString,
+  buildAdminBillingWebhooksQueryString,
+} from "@/lib/admin-billing";
 import { buildGuardEventsQueryString } from "@/lib/guard-events";
 import { buildEventsUrl } from "@/lib/sse-stream";
 import type {
   ActivityEvent,
+  AdminBillingAccountsQuery,
+  AdminBillingAccountsResponse,
+  AdminBillingOverview,
+  AdminBillingWebhooksQuery,
+  AdminBillingWebhooksResponse,
   ApprovalDecisionOptions,
   ApprovePlanInput,
   AuthSession,
@@ -409,6 +418,20 @@ export function downloadGuardEventsExport(query?: Omit<GuardEventsQuery, "cursor
     "axiom-guard-events.ndjson",
     "Guardrail audit events could not be exported.",
   );
+}
+
+export function getAdminBillingOverview() {
+  return request<AdminBillingOverview>("/api/admin/billing/overview");
+}
+
+export function getAdminBillingAccounts(query: AdminBillingAccountsQuery = {}) {
+  const qs = buildAdminBillingAccountsQueryString(query);
+  return request<AdminBillingAccountsResponse>(`/api/admin/billing/accounts${qs}`);
+}
+
+export function getAdminBillingWebhooks(query: AdminBillingWebhooksQuery = {}) {
+  const qs = buildAdminBillingWebhooksQueryString(query);
+  return request<AdminBillingWebhooksResponse>(`/api/admin/billing/webhooks${qs}`);
 }
 
 async function downloadFile(path: string, filename: string, errorMessage: string) {

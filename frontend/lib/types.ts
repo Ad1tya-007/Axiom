@@ -801,3 +801,114 @@ export type CheckoutSyncResponse = {
 export type PortalResponse = {
   url: string;
 };
+
+export type AdminBillingWebhookStatus =
+  | "processing"
+  | "processed"
+  | "ignored"
+  | "failed";
+
+export type AdminBillingConfig = {
+  billingEnabled: boolean;
+  stripeApiVersion: string;
+  stripeKeyConfigured: boolean;
+  webhookSecretConfigured: boolean;
+  proMonthlyConfigured: boolean;
+  proAnnualConfigured: boolean;
+  packSmallConfigured: boolean;
+  packLargeConfigured: boolean;
+  freeMonthlyRunLimit: number;
+  proMonthlyRunLimit: number;
+  pastDueGraceDays: number;
+};
+
+export type AdminBillingOverview = {
+  accounts: {
+    totalUsers: number;
+    totalAccounts: number;
+    byPlan: Record<string, number>;
+    byStatus: Record<string, number>;
+    cancelingAtPeriodEnd: number;
+    pastDue: number;
+  };
+  credits: {
+    outstandingBalance: number;
+    totalPurchased: number;
+    totalConsumed: number;
+    totalRefunded: number;
+    totalAdminGranted: number;
+    ledgerEntryCount: number;
+  };
+  webhooks: {
+    total: number;
+    byStatus: Record<string, number>;
+    failedLast24h: number;
+    lastReceivedAt: string | null;
+  };
+  config: AdminBillingConfig;
+};
+
+export type AdminBillingAccountItem = {
+  id: string;
+  userId: string;
+  userEmail: string;
+  userName: string | null;
+  userRole: "member" | "admin";
+  planTier: BillingPlanTier;
+  billingInterval: BillingInterval | null;
+  subscriptionStatus: BillingSubscriptionStatus;
+  cancelAtPeriodEnd: boolean;
+  canceledAt: string | null;
+  paymentFailedAt: string | null;
+  currentPeriodStart: string | null;
+  currentPeriodEnd: string | null;
+  runsUsed: number;
+  runsLimit: number | null;
+  creditBalance: number;
+  stripeCustomerId: string | null;
+  stripeSubscriptionId: string | null;
+  updatedAt: string | null;
+};
+
+export type AdminBillingAccountsQuery = {
+  limit?: number;
+  cursor?: string;
+  planTier?: BillingPlanTier;
+  status?: BillingSubscriptionStatus;
+  q?: string;
+};
+
+export type AdminBillingAccountsResponse = {
+  accounts: AdminBillingAccountItem[];
+  nextCursor: string | null;
+};
+
+export type AdminBillingWebhookItem = {
+  eventId: string;
+  eventType: string;
+  apiVersion: string | null;
+  status: AdminBillingWebhookStatus;
+  stripeCreatedAt: string | null;
+  receivedAt: string | null;
+  processedAt: string | null;
+  stripeCustomerId: string | null;
+  stripeSubscriptionId: string | null;
+  userId: string | null;
+  userEmail: string | null;
+  payloadSha256: string;
+  errorSummary: string | null;
+};
+
+export type AdminBillingWebhooksQuery = {
+  limit?: number;
+  cursor?: string;
+  status?: AdminBillingWebhookStatus;
+  eventType?: string;
+  q?: string;
+  sinceHours?: number;
+};
+
+export type AdminBillingWebhooksResponse = {
+  events: AdminBillingWebhookItem[];
+  nextCursor: string | null;
+};

@@ -165,6 +165,9 @@ function breadcrumb(pathname: string, runId?: string) {
   if (pathname.startsWith("/admin/guardrails")) {
     return [{ href: "/admin/guardrails", label: "Guardrails" }];
   }
+  if (pathname.startsWith("/admin/billing")) {
+    return [{ href: "/admin/billing", label: "Billing Audit" }];
+  }
   if (pathname.startsWith("/settings")) return [{ href: "/settings", label: "Settings" }];
   return [{ href: "/research", label: "Axiom" }];
 }

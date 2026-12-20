@@ -61,6 +61,7 @@ test("proxy.ts route redirect logic protects workspace routes and allows public/
   assert.equal(isProtectedPath("/runs/run-1/report"), true);
   assert.equal(isProtectedPath("/evaluations"), true);
   assert.equal(isProtectedPath("/admin/guardrails"), true);
+  assert.equal(isProtectedPath("/admin/billing"), true);
   assert.equal(isProtectedPath("/settings"), true);
 
   assert.equal(isProtectedPath("/"), false);
@@ -150,6 +151,18 @@ test("RBAC route access and nav filtering hide /evaluations for standard users a
   );
   assert.equal(
     evaluateRouteAccess("/admin/guardrails", { status: "authenticated", user: adminUser }),
+    "allow",
+  );
+  assert.equal(
+    evaluateRouteAccess("/admin/billing", { status: "unauthenticated", user: null }),
+    "redirect_login",
+  );
+  assert.equal(
+    evaluateRouteAccess("/admin/billing", { status: "authenticated", user: regularUser }),
+    "forbidden",
+  );
+  assert.equal(
+    evaluateRouteAccess("/admin/billing", { status: "authenticated", user: adminUser }),
     "allow",
   );
 });

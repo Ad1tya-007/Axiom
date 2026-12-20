@@ -4823,6 +4823,130 @@ ol.dossier-list {
   color: var(--status-warning);
 }
 
+.plan-pill-danger {
+  border-color: color-mix(in srgb, var(--status-danger) 45%, transparent);
+  background: color-mix(in srgb, var(--status-danger) 12%, transparent);
+  color: var(--status-danger);
+}
+
+.billing-audit-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.billing-audit-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.billing-audit-kpi-val {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 30px;
+  font-weight: 500;
+  line-height: 1.1;
+  color: var(--text-primary);
+}
+
+.billing-audit-config-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.billing-audit-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.billing-audit-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.billing-audit-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.billing-audit-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  height: 34px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-default);
+  background: var(--surface-raised);
+  color: var(--text-muted);
+}
+
+.billing-audit-search input {
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13px;
+  min-width: 190px;
+}
+
+.billing-audit-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.billing-audit-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.billing-audit-table th {
+  text-align: left;
+  padding: 10px 14px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-1);
+  white-space: nowrap;
+}
+
+.billing-audit-table td {
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  vertical-align: top;
+  color: var(--text-primary);
+}
+
+.billing-audit-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.billing-audit-primary {
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.billing-audit-err {
+  color: var(--status-danger);
+  font-size: 12.5px;
+}
+
 .banner-info {
   border: 1px solid color-mix(in srgb, var(--status-info) 35%, transparent);
   background: color-mix(in srgb, var(--status-info) 10%, var(--surface-raised));
