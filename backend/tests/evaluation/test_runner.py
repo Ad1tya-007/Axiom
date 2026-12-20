@@ -118,7 +118,7 @@ async def _one_question_body() -> None:
             for _ in range(360):
                 current = await client.get(f"/api/runs/{run_id}")
                 status = current.json()["backendStatus"]
-                if status in {"COMPLETED", "FAILED", "CANCELLED", "WAITING_APPROVAL"}:
+                if status in {"COMPLETED", "FAILED", "CANCELLED"}:
                     break
                 await asyncio.sleep(0.5)
         finally:
