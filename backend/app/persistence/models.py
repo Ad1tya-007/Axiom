@@ -457,3 +457,219 @@ class PromptGuardEvent(Base):
     matched_rule: Mapped[str | None] = mapped_column(String(128))
     error_summary: Mapped[str | None] = mapped_column(String(300))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class BillingAccount(Base):
+    __tablename__ = "billing_accounts"
+    __table_args__ = (
+        CheckConstraint(
+            "plan_tier IN ('free', 'pro')",
+            name="ck_billing_accounts_plan_tier",
+        ),
+        CheckConstraint(
+            "billing_interval IS NULL OR billing_interval IN ('month', 'year')",
+            name="ck_billing_accounts_interval",
+        ),
+        CheckConstraint(
+            "subscription_status IN ('free', 'trialing', 'active', 'past_due', 'canceled', 'unpaid', 'incomplete', 'incomplete_expired', 'paused')",
+            name="ck_billing_accounts_sub_status",
+        ),
+        CheckConstraint(
+            "credit_balance >= 0",
+            name="ck_billing_accounts_credit_balance_nonneg",
+        ),
+        Index("ix_billing_accounts_plan_tier", "plan_tier"),
+        Index("ix_billing_accounts_subscription_status", "subscription_status"),
+        Index("ix_billing_accounts_updated_at_id", "updated_at", "id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", name="fk_billing_accounts_user_id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    )
+    stripe_customer_id: Mapped[str | None] = mapped_column(String(64), unique=True)
+    plan_tier: Mapped[str] = mapped_column(
+        String(32), nullable=False, server_default=text("'free'")
+    )
+    billing_interval: Mapped[str | None] = mapped_column(String(16))
+    subscription_status: Mapped[str] = mapped_column(
+        String(32), nullable=False, server_default=text("'free'")
+    )
+    stripe_subscription_id: Mapped[str | None] = mapped_column(String(64), unique=True)
+    stripe_price_id: Mapped[str | None] = mapped_column(String(64))
+    current_period_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    current_period_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancel_at_period_end: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    canceled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    payment_failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    credit_balance: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0")
+    )
+    last_stripe_event_created: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class BillingUsagePeriod(Base):
+    __tablename__ = "billing_usage_periods"
+    __table_args__ = (
+        CheckConstraint(
+            "runs_used >= 0",
+            name="ck_billing_usage_periods_runs_used_nonneg",
+        ),
+        UniqueConstraint(
+            "user_id",
+            "period_start",
+            "period_end",
+            name="uq_billing_usage_periods_user_window",
+        ),
+        Index("ix_billing_usage_periods_user_period_end", "user_id", "period_end"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", name="fk_billing_usage_periods_user_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    period_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    period_end: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    runs_used: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0")
+    )
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class BillingUsageEvent(Base):
+    __tablename__ = "billing_usage_events"
+    __table_args__ = (
+        CheckConstraint(
+            "event_type IN ('run_included', 'run_credit')",
+            name="ck_billing_usage_events_type",
+        ),
+        Index("ix_billing_usage_events_user_created_at", "user_id", "created_at"),
+        Index(
+            "uq_billing_usage_events_run_type",
+            "run_id",
+            "event_type",
+            unique=True,
+            postgresql_where=text("run_id IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", name="fk_billing_usage_events_user_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    run_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("research_runs.id", name="fk_billing_usage_events_run_id", ondelete="SET NULL"),
+    )
+    event_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    delta: Mapped[int] = mapped_column(Integer, nullable=False)
+    period_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class BillingCreditLedger(Base):
+    __tablename__ = "billing_credit_ledger"
+    __table_args__ = (
+        CheckConstraint(
+            "entry_type IN ('purchase', 'consume', 'refund', 'admin_grant')",
+            name="ck_billing_credit_ledger_entry_type",
+        ),
+        CheckConstraint(
+            "balance_after >= 0",
+            name="ck_billing_credit_ledger_balance_nonneg",
+        ),
+        Index("ix_billing_credit_ledger_user_created_at", "user_id", "created_at"),
+        Index(
+            "uq_billing_credit_ledger_checkout_entry",
+            "stripe_checkout_session_id",
+            "entry_type",
+            unique=True,
+            postgresql_where=text("stripe_checkout_session_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_billing_credit_ledger_pi_entry",
+            "stripe_payment_intent_id",
+            "entry_type",
+            unique=True,
+            postgresql_where=text(
+                "stripe_payment_intent_id IS NOT NULL AND entry_type = 'purchase'"
+            ),
+        ),
+        Index(
+            "uq_billing_credit_ledger_charge_refund",
+            "stripe_charge_id",
+            "stripe_event_id",
+            unique=True,
+            postgresql_where=text(
+                "stripe_charge_id IS NOT NULL AND stripe_event_id IS NOT NULL AND entry_type = 'refund'"
+            ),
+        ),
+        Index(
+            "uq_billing_credit_ledger_run_consume",
+            "run_id",
+            "entry_type",
+            unique=True,
+            postgresql_where=text("run_id IS NOT NULL AND entry_type = 'consume'"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", name="fk_billing_credit_ledger_user_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    entry_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    delta: Mapped[int] = mapped_column(Integer, nullable=False)
+    balance_after: Mapped[int] = mapped_column(Integer, nullable=False)
+    pack_code: Mapped[str | None] = mapped_column(String(32))
+    run_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("research_runs.id", name="fk_billing_credit_ledger_run_id", ondelete="SET NULL"),
+    )
+    stripe_checkout_session_id: Mapped[str | None] = mapped_column(String(128))
+    stripe_payment_intent_id: Mapped[str | None] = mapped_column(String(128))
+    stripe_charge_id: Mapped[str | None] = mapped_column(String(128))
+    stripe_event_id: Mapped[str | None] = mapped_column(String(128))
+    note: Mapped[str | None] = mapped_column(String(240))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class StripeWebhookEvent(Base):
+    __tablename__ = "stripe_webhook_events"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('processing', 'processed', 'ignored', 'failed')",
+            name="ck_stripe_webhook_events_status",
+        ),
+        Index("ix_stripe_webhook_events_status_received_at", "status", "received_at"),
+        Index("ix_stripe_webhook_events_type_received_at", "event_type", "received_at"),
+        Index("ix_stripe_webhook_events_received_at_id", "received_at", "event_id"),
+    )
+
+    event_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    event_type: Mapped[str] = mapped_column(String(128), nullable=False)
+    api_version: Mapped[str | None] = mapped_column(String(64))
+    stripe_created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    stripe_customer_id: Mapped[str | None] = mapped_column(String(64))
+    stripe_subscription_id: Mapped[str | None] = mapped_column(String(64))
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", name="fk_stripe_webhook_events_user_id", ondelete="SET NULL"),
+    )
+    payload_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    error_summary: Mapped[str | None] = mapped_column(String(400))
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

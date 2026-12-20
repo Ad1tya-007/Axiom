@@ -26,6 +26,15 @@ DEFAULT_PROMPT_GUARD_AUDIT_DB = True
 DEFAULT_PROMPT_GUARD_STORE_PREVIEW = True
 DEFAULT_RUN_CREATE_RATE_LIMIT = 10
 DEFAULT_RUN_CREATE_RATE_WINDOW_SECONDS = 300
+DEFAULT_BILLING_FREE_MONTHLY_RUNS = 5
+DEFAULT_BILLING_PRO_MONTHLY_RUNS = 50
+DEFAULT_BILLING_PACK_SMALL_RUNS = 20
+DEFAULT_BILLING_PACK_LARGE_RUNS = 50
+DEFAULT_BILLING_PRO_MONTHLY_PRICE_CENTS = 1900
+DEFAULT_BILLING_PRO_ANNUAL_PRICE_CENTS = 19000
+DEFAULT_BILLING_PACK_SMALL_PRICE_CENTS = 900
+DEFAULT_BILLING_PACK_LARGE_PRICE_CENTS = 1900
+DEFAULT_BILLING_PAST_DUE_GRACE_DAYS = 3
 _VALID_PROMPT_GUARD_MODES = frozenset({"enforce", "shadow", "off"})
 _VALID_PROMPT_GUARD_FAIL_MODES = frozenset({"fail_closed", "fail_open"})
 DEFAULT_CORS_ORIGINS: tuple[str, ...] = (
@@ -87,10 +96,36 @@ class Settings(BaseModel):
     prompt_guard_store_preview: bool = DEFAULT_PROMPT_GUARD_STORE_PREVIEW
     run_create_rate_limit: int = DEFAULT_RUN_CREATE_RATE_LIMIT
     run_create_rate_window_seconds: int = DEFAULT_RUN_CREATE_RATE_WINDOW_SECONDS
+    billing_enabled: bool = False
+    stripe_secret_key: SecretStr = SecretStr("")
+    stripe_webhook_secret: SecretStr = SecretStr("")
+    stripe_price_pro_monthly: str = ""
+    stripe_price_pro_annual: str = ""
+    stripe_price_pack_small: str = ""
+    stripe_price_pack_large: str = ""
+    stripe_portal_configuration_id: str = ""
+    stripe_automatic_tax: bool = False
+    billing_free_monthly_runs: int = DEFAULT_BILLING_FREE_MONTHLY_RUNS
+    billing_pro_monthly_runs: int = DEFAULT_BILLING_PRO_MONTHLY_RUNS
+    billing_pack_small_runs: int = DEFAULT_BILLING_PACK_SMALL_RUNS
+    billing_pack_large_runs: int = DEFAULT_BILLING_PACK_LARGE_RUNS
+    billing_pro_monthly_price_cents: int = DEFAULT_BILLING_PRO_MONTHLY_PRICE_CENTS
+    billing_pro_annual_price_cents: int = DEFAULT_BILLING_PRO_ANNUAL_PRICE_CENTS
+    billing_pack_small_price_cents: int = DEFAULT_BILLING_PACK_SMALL_PRICE_CENTS
+    billing_pack_large_price_cents: int = DEFAULT_BILLING_PACK_LARGE_PRICE_CENTS
+    billing_past_due_grace_days: int = DEFAULT_BILLING_PAST_DUE_GRACE_DAYS
 
     @property
     def google_oauth_enabled(self) -> bool:
         return bool(self.google_client_id and self.google_client_secret.get_secret_value())
+
+    @property
+    def stripe_api_configured(self) -> bool:
+        return bool(self.stripe_secret_key.get_secret_value())
+
+    @property
+    def stripe_webhook_configured(self) -> bool:
+        return bool(self.stripe_webhook_secret.get_secret_value())
 
 
 def _parse_bool(raw: str, *, default: bool) -> bool:
@@ -351,6 +386,62 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
             _clean(env, "RUN_CREATE_RATE_WINDOW_SECONDS"),
             default=DEFAULT_RUN_CREATE_RATE_WINDOW_SECONDS,
             minimum=1,
+        ),
+        billing_enabled=_parse_bool(_clean(env, "BILLING_ENABLED"), default=False),
+        stripe_secret_key=SecretStr(_clean(env, "STRIPE_SECRET_KEY")),
+        stripe_webhook_secret=SecretStr(_clean(env, "STRIPE_WEBHOOK_SECRET")),
+        stripe_price_pro_monthly=_clean(env, "STRIPE_PRICE_PRO_MONTHLY"),
+        stripe_price_pro_annual=_clean(env, "STRIPE_PRICE_PRO_ANNUAL"),
+        stripe_price_pack_small=_clean(env, "STRIPE_PRICE_PACK_SMALL"),
+        stripe_price_pack_large=_clean(env, "STRIPE_PRICE_PACK_LARGE"),
+        stripe_portal_configuration_id=_clean(env, "STRIPE_PORTAL_CONFIGURATION_ID"),
+        stripe_automatic_tax=_parse_bool(
+            _clean(env, "STRIPE_AUTOMATIC_TAX"), default=False
+        ),
+        billing_free_monthly_runs=_parse_int(
+            _clean(env, "BILLING_FREE_MONTHLY_RUNS"),
+            default=DEFAULT_BILLING_FREE_MONTHLY_RUNS,
+            minimum=0,
+        ),
+        billing_pro_monthly_runs=_parse_int(
+            _clean(env, "BILLING_PRO_MONTHLY_RUNS"),
+            default=DEFAULT_BILLING_PRO_MONTHLY_RUNS,
+            minimum=1,
+        ),
+        billing_pack_small_runs=_parse_int(
+            _clean(env, "BILLING_PACK_SMALL_RUNS"),
+            default=DEFAULT_BILLING_PACK_SMALL_RUNS,
+            minimum=1,
+        ),
+        billing_pack_large_runs=_parse_int(
+            _clean(env, "BILLING_PACK_LARGE_RUNS"),
+            default=DEFAULT_BILLING_PACK_LARGE_RUNS,
+            minimum=1,
+        ),
+        billing_pro_monthly_price_cents=_parse_int(
+            _clean(env, "BILLING_PRO_MONTHLY_PRICE_CENTS"),
+            default=DEFAULT_BILLING_PRO_MONTHLY_PRICE_CENTS,
+            minimum=100,
+        ),
+        billing_pro_annual_price_cents=_parse_int(
+            _clean(env, "BILLING_PRO_ANNUAL_PRICE_CENTS"),
+            default=DEFAULT_BILLING_PRO_ANNUAL_PRICE_CENTS,
+            minimum=100,
+        ),
+        billing_pack_small_price_cents=_parse_int(
+            _clean(env, "BILLING_PACK_SMALL_PRICE_CENTS"),
+            default=DEFAULT_BILLING_PACK_SMALL_PRICE_CENTS,
+            minimum=100,
+        ),
+        billing_pack_large_price_cents=_parse_int(
+            _clean(env, "BILLING_PACK_LARGE_PRICE_CENTS"),
+            default=DEFAULT_BILLING_PACK_LARGE_PRICE_CENTS,
+            minimum=100,
+        ),
+        billing_past_due_grace_days=_parse_int(
+            _clean(env, "BILLING_PAST_DUE_GRACE_DAYS"),
+            default=DEFAULT_BILLING_PAST_DUE_GRACE_DAYS,
+            minimum=0,
         ),
     )
 

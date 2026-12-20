@@ -65,6 +65,7 @@ async def evaluate_run_prompt(
     rate_limiter: SlidingWindowRateLimiter | None = None,
     persist_audit: bool = False,
     audit_writer: GuardAuditWriter | None = None,
+    pre_llm_check: Callable[[], Awaitable[None]] | None = None,
 ) -> str:
     """Validate a new run prompt before DB insertion. Returns normalized prompt."""
 
@@ -177,6 +178,10 @@ async def evaluate_run_prompt(
             return det.normalized or raw_question.strip()
 
         normalized = det.normalized
+
+        # Optional entitlement pre-check before spending Layer 2 OpenAI tokens.
+        if pre_llm_check is not None:
+            await pre_llm_check()
 
         # 3. Layer 2: Lightweight async LLM input gate.
         # In demo mode without an injected classifier, skip network sockets cleanly.

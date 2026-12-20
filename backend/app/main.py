@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 
 from app.api.admin import router as admin_router
 from app.api.auth import router as auth_router
+from app.api.billing import router as billing_router
 from app.api.errors import ApiError, api_error, validation_error
 from app.api.evaluations import router as evaluations_router
 from app.api.runs import router as runs_router
@@ -27,6 +28,7 @@ install_cors(app)
 app.add_exception_handler(ApiError, api_error)
 app.add_exception_handler(RequestValidationError, validation_error)
 app.include_router(auth_router)
+app.include_router(billing_router)
 app.include_router(admin_router)
 app.include_router(runs_router)
 app.include_router(evaluations_router)
