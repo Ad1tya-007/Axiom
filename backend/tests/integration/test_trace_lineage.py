@@ -25,6 +25,7 @@ from app.persistence.models import ResearchRun, ResearchTask
 from app.persistence.repositories import ResearchRepository
 from app.persistence.session import get_sessionmaker
 from app.tools.gateway import ToolError, ToolGateway, events_of
+from tests.auth_helpers import authenticate_client
 
 BACKEND = Path(__file__).resolve().parents[2]
 
@@ -205,6 +206,7 @@ async def _full_lineage_scenario() -> None:
     maker = get_sessionmaker()
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="user")
         # 404 on unknown run IDs
         missing_id = str(uuid.uuid4())
         assert (await client.get(f"/api/runs/{missing_id}/trace")).status_code == 404

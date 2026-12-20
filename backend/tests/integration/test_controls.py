@@ -18,6 +18,7 @@ from app.persistence import session as session_module
 from app.persistence.models import ResearchRun
 from app.persistence.repositories import ResearchRepository
 from app.persistence.session import get_sessionmaker
+from tests.auth_helpers import authenticate_client
 
 BACKEND = Path(__file__).resolve().parents[2]
 _CONFIG = {"depth": "survey", "sources": "primary", "budget": "standard"}
@@ -71,6 +72,7 @@ async def _controls_body() -> None:
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         paused = await client.post(f"/api/runs/{run_id}/pause")
         assert paused.status_code == 200
         body = paused.json()
@@ -100,6 +102,7 @@ async def _controls_body() -> None:
         assert follow is not None and follow.status == "completed"
 
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         cancelled = await client.post(f"/api/runs/{run_id}/cancel")
         assert cancelled.status_code == 200
         assert cancelled.json()["status"] == "cancelled"
@@ -117,6 +120,7 @@ async def _controls_body() -> None:
             stored.status = "WAITING_APPROVAL"
             stored.current_phase = "Awaiting approval"
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         assert (await client.post(f"/api/runs/{waiting}/pause")).status_code == 409
         created = (await client.post("/api/runs", json={"question": "Stop early.", "config": _CONFIG})).json()
         stopped = await client.post(f"/api/runs/{created['id']}/cancel")

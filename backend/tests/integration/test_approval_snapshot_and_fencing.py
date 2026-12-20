@@ -33,6 +33,7 @@ from app.persistence.repositories import (
 from app.persistence.session import get_sessionmaker
 from app.tools.gateway import ToolError, ToolGateway
 from app.worker import _drive
+from tests.auth_helpers import authenticate_client
 
 BACKEND = Path(__file__).resolve().parents[2]
 _CONFIG = {"depth": "survey", "sources": "primary", "budget": "standard"}
@@ -106,6 +107,7 @@ async def _approval_snapshot_scenario() -> None:
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         detail = (await client.get(f"/api/runs/{run_id}")).json()
         snapshot_hash = detail["approval"]["snapshotHash"]
         assert snapshot_hash == pending.evidence_snapshot_hash
@@ -144,6 +146,7 @@ async def _approval_snapshot_scenario() -> None:
             row.passage = "tampered passage after approval gate opened"
 
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         with_hash = await client.post(
             f"/api/runs/{drifted_run}/approve",
             json={"note": "ok", "snapshotHash": original_hash},
@@ -218,6 +221,7 @@ async def _pinned_synthesis_scenario() -> None:
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         presented = (await client.get(f"/api/runs/{extra_run}/report")).json()
         assert str(rogue_source_id) not in {item["id"] for item in presented["sources"]}
 
@@ -597,6 +601,7 @@ async def _revision_critic_reset_scenario() -> None:
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         revised = await client.post(
             f"/api/runs/{run_id}/revise",
             json={"note": "Fetch additional primary evidence on crash recovery bounds."},
@@ -643,6 +648,7 @@ async def _revision_critic_reset_scenario() -> None:
 
     # Approving with the first (stale) hash fails 409; approving with the second hash succeeds and synthesizes.
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         stale = await client.post(
             f"/api/runs/{run_id}/approve",
             json={"note": "stale", "snapshotHash": first_hash},

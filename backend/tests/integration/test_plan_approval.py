@@ -17,6 +17,7 @@ from app.persistence import session as session_module
 from app.persistence.repositories import ResearchRepository
 from app.persistence.session import get_sessionmaker
 from app.worker import _recover
+from tests.auth_helpers import authenticate_client
 
 BACKEND = Path(__file__).resolve().parents[2]
 
@@ -40,6 +41,7 @@ async def _plan_approval_flow() -> None:
     try:
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
+            await authenticate_client(client, role="user")
             created = await client.post(
                 "/api/runs",
                 json={
@@ -188,6 +190,7 @@ async def _replan_flow() -> None:
     try:
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
+            await authenticate_client(client, role="user")
             created = await client.post(
                 "/api/runs",
                 json={
@@ -280,6 +283,7 @@ async def _domain_guardrails_flow() -> None:
     try:
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
+            await authenticate_client(client, role="user")
             created = await client.post(
                 "/api/runs",
                 json={
@@ -338,6 +342,7 @@ async def _reconnect_parity_flow() -> None:
     try:
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
+            await authenticate_client(client, role="user")
             created = await client.post(
                 "/api/runs",
                 json={

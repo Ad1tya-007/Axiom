@@ -16,6 +16,7 @@ from app.orchestration.coordinator import plan_claimed
 from app.persistence import session as session_module
 from app.persistence.repositories import ResearchRepository
 from app.persistence.session import get_sessionmaker
+from tests.auth_helpers import authenticate_client
 
 BACKEND = Path(__file__).resolve().parents[2]
 _BODY = {
@@ -84,6 +85,7 @@ async def _scenario() -> None:
 async def _scenario_body() -> None:
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         created = await client.post("/api/runs", json=_BODY)
         assert created.status_code == 201
         body = created.json()
@@ -249,6 +251,7 @@ async def _invalid_plan_body() -> None:
     assert provider.calls == 2
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         body = (await client.get(f"/api/runs/{run_id}")).json()
     assert body["backendStatus"] == "FAILED"
     assert body["status"] == "failed"

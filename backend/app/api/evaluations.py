@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import ApiError
+from app.auth.dependencies import require_admin
 from app.domain.schemas import SupportedModel
 from app.evaluation.dataset import question_by_id
 from app.evaluation.fault_injection import UnknownFault
@@ -21,6 +22,7 @@ from app.evaluation.runner import (
     scored_fixture,
     start_suite,
 )
+from app.persistence.models import User
 from app.persistence.session import get_sessionmaker
 
 router = APIRouter(prefix="/api")
@@ -50,6 +52,7 @@ async def get_session() -> AsyncSession:
 async def run_evaluations(
     body: EvaluationRunRequest,
     session: Annotated[AsyncSession, Depends(get_session)],
+    admin: Annotated[User, Depends(require_admin)],
 ) -> JSONResponse:
     try:
         payload = await start_suite(
@@ -61,6 +64,7 @@ async def run_evaluations(
             depth=body.depth,
             budget=body.budget,
             mode=body.mode,
+            user_id=admin.id,
         )
     except UnknownFault as exc:
         raise ApiError(422, "validation_error", f"Unknown fault {exc.fault}.") from exc
@@ -77,6 +81,7 @@ async def run_evaluations(
 @router.get("/evaluations/results")
 async def evaluation_results(
     session: Annotated[AsyncSession, Depends(get_session)],
+    _admin: Annotated[User, Depends(require_admin)],
     question_id: Annotated[str | None, Query(alias="questionId")] = None,
     scope: Annotated[EvaluationScope, Query()] = "benchmarks",
 ) -> JSONResponse:
@@ -90,6 +95,7 @@ async def evaluation_results(
 @router.get("/evaluations/export")
 async def export_evaluations(
     session: Annotated[AsyncSession, Depends(get_session)],
+    _admin: Annotated[User, Depends(require_admin)],
     scope: Annotated[EvaluationScope, Query()] = "all",
 ) -> Response:
     rows = await result_rows(session, scope=scope)

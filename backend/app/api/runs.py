@@ -14,13 +14,19 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import ApiError
+from app.auth.dependencies import authorize_run, require_user
+from app.auth.sessions import (
+    consume_sse_ticket,
+    create_sse_ticket,
+    resolve_session,
+)
 from app.core.config import get_settings
 from app.core.security import normalize_domains
 from app.domain.graph_validation import InvalidPlan
 from app.domain.schemas import CreateRunRequest, EditablePlanTask
 from app.evaluation.runner import is_simulated_run
 from app.events.sse import HEARTBEAT_SECONDS, frames
-from app.persistence.models import Report, ResearchRun
+from app.persistence.models import Report, ResearchRun, User
 from app.persistence.repositories import (
     InvalidApprovalDecision,
     ResearchRepository,
@@ -134,10 +140,21 @@ def _decode_cursor(value: str) -> tuple[datetime, uuid.UUID]:
         raise ApiError(422, "validation_error", "cursor is invalid.") from exc
 
 
+async def _require_run_access(parsed: uuid.UUID, user: User) -> ResearchRun:
+    maker = get_sessionmaker()
+    async with maker() as check_session:
+        try:
+            run = await ResearchRepository(check_session).get_run(parsed)
+        except RunNotFound as exc:
+            raise ApiError(404, "not_found", "Run not found.") from exc
+    return authorize_run(run, user)
+
+
 @router.post("/runs")
 async def create_run(
     body: CreateRunRequest,
     session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_user)],
 ) -> JSONResponse:
     repo = ResearchRepository(session)
     config = body.config.model_dump(by_alias=True, exclude_none=True)
@@ -145,6 +162,7 @@ async def create_run(
         question=body.question,
         configuration=config,
         llm_model=body.config.model,
+        user_id=user.id,
     )
     payload = present_run(run, source_count=0, demo_mode=get_settings().demo_mode)
     return JSONResponse(status_code=201, content=payload)
@@ -153,12 +171,15 @@ async def create_run(
 @router.get("/runs")
 async def list_runs(
     session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_user)],
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     cursor: Annotated[str | None, Query()] = None,
+    mine: Annotated[bool, Query()] = False,
 ) -> dict[str, object]:
     before = _decode_cursor(cursor) if cursor else None
     repo = ResearchRepository(session)
-    rows = await repo.list_runs(limit=limit + 1, before=before)
+    owner_filter = user.id if (user.role != "admin" or mine) else None
+    rows = await repo.list_runs(limit=limit + 1, before=before, user_id=owner_filter)
     page = rows[:limit]
     demo_mode = get_settings().demo_mode
     runs = []
@@ -181,18 +202,18 @@ async def list_runs(
 async def read_run(
     run_id: str,
     session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_user)],
 ) -> dict[str, object]:
+    parsed = _parse_run_id(run_id)
+    run = await _require_run_access(parsed, user)
     repo = ResearchRepository(session)
-    try:
-        run = await repo.get_run(_parse_run_id(run_id))
-    except RunNotFound as exc:
-        raise ApiError(404, "not_found", "Run not found.") from exc
     return await _present_run_detail(repo, run)
 
 
-async def _control(session: AsyncSession, run_id: str, action) -> dict[str, object]:
+async def _control(session: AsyncSession, run_id: str, user: User, action) -> dict[str, object]:
     repo = ResearchRepository(session)
     parsed = _parse_run_id(run_id)
+    await _require_run_access(parsed, user)
     try:
         run = await action(repo, parsed)
     except RunNotFound as exc:
@@ -209,24 +230,27 @@ async def _control(session: AsyncSession, run_id: str, action) -> dict[str, obje
 async def pause_run(
     run_id: str,
     session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_user)],
 ) -> dict[str, object]:
-    return await _control(session, run_id, lambda repo, parsed: repo.pause_run(parsed))
+    return await _control(session, run_id, user, lambda repo, parsed: repo.pause_run(parsed))
 
 
 @router.post("/runs/{run_id}/resume")
 async def resume_run(
     run_id: str,
     session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_user)],
 ) -> dict[str, object]:
-    return await _control(session, run_id, lambda repo, parsed: repo.resume_run(parsed))
+    return await _control(session, run_id, user, lambda repo, parsed: repo.resume_run(parsed))
 
 
 @router.post("/runs/{run_id}/cancel")
 async def cancel_run(
     run_id: str,
     session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_user)],
 ) -> dict[str, object]:
-    return await _control(session, run_id, lambda repo, parsed: repo.cancel_run(parsed))
+    return await _control(session, run_id, user, lambda repo, parsed: repo.cancel_run(parsed))
 
 
 @router.post("/runs/{run_id}/approve")
@@ -234,10 +258,12 @@ async def approve_run(
     run_id: str,
     body: ApproveBody,
     session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_user)],
 ) -> dict[str, object]:
     return await _decide(
         session,
         run_id,
+        user,
         note=body.note,
         revise=False,
         snapshot_hash=body.snapshot_hash,
@@ -251,10 +277,12 @@ async def revise_run(
     run_id: str,
     body: ReviseBody,
     session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_user)],
 ) -> dict[str, object]:
     return await _decide(
         session,
         run_id,
+        user,
         note=body.note,
         revise=True,
         snapshot_hash=body.snapshot_hash,
@@ -267,9 +295,11 @@ async def approve_plan(
     run_id: str,
     body: ApprovePlanBody,
     session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_user)],
 ) -> dict[str, object]:
     repo = ResearchRepository(session)
     parsed = _parse_run_id(run_id)
+    await _require_run_access(parsed, user)
     try:
         allowed = (
             normalize_domains(body.allowed_domains)
@@ -310,9 +340,11 @@ async def replan_run(
     run_id: str,
     body: ReplanBody,
     session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_user)],
 ) -> dict[str, object]:
     repo = ResearchRepository(session)
     parsed = _parse_run_id(run_id)
+    await _require_run_access(parsed, user)
     try:
         await repo.replan_run(
             parsed,
@@ -333,6 +365,7 @@ async def replan_run(
 async def _decide(
     session: AsyncSession,
     run_id: str,
+    user: User,
     *,
     note: str,
     revise: bool,
@@ -343,6 +376,7 @@ async def _decide(
 ) -> dict[str, object]:
     repo = ResearchRepository(session)
     parsed = _parse_run_id(run_id)
+    await _require_run_access(parsed, user)
     try:
         if revise:
             await repo.revise_run(
@@ -474,14 +508,12 @@ async def _run_views(
 async def download_collected(
     run_id: str,
     session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_user)],
     format: Annotated[Literal["md", "markdown", "json"], Query()] = "md",
 ) -> Response:
     repo = ResearchRepository(session)
     parsed = _parse_run_id(run_id)
-    try:
-        run = await repo.get_run(parsed)
-    except RunNotFound as exc:
-        raise ApiError(404, "not_found", "Run not found.") from exc
+    run = await _require_run_access(parsed, user)
     collected, _unresolved = await _collected_view(repo, run.id)
     if format == "json":
         filename = f"axiom-{run.id}-collected.json"
@@ -503,8 +535,9 @@ async def download_collected(
 async def read_report(
     run_id: str,
     session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_user)],
 ) -> dict[str, object]:
-    run, report, sources, approved = await _stored_report(session, run_id)
+    run, report, sources, approved = await _stored_report(session, run_id, user)
     repo = ResearchRepository(session)
     tasks = await repo.list_tasks(run.id)
     tool_calls = await repo.list_tool_calls(run.id)
@@ -527,8 +560,9 @@ async def read_report(
 async def download_report(
     run_id: str,
     session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_user)],
 ) -> Response:
-    run, report, _sources, _approved = await _stored_report(session, run_id)
+    run, report, _sources, _approved = await _stored_report(session, run_id, user)
     filename = f"axiom-{run.id}.md"
     return Response(
         content=report.markdown,
@@ -537,13 +571,10 @@ async def download_report(
     )
 
 
-async def _stored_report(session: AsyncSession, run_id: str):
+async def _stored_report(session: AsyncSession, run_id: str, user: User):
     repo = ResearchRepository(session)
     parsed = _parse_run_id(run_id)
-    try:
-        run = await repo.get_run(parsed)
-    except RunNotFound as exc:
-        raise ApiError(404, "not_found", "Run not found.") from exc
+    run = await _require_run_access(parsed, user)
     if run.final_report_id is None:
         raise ApiError(404, "not_found", "Report not found.")
     report = await session.get(Report, run.final_report_id)
@@ -557,13 +588,12 @@ async def _stored_report(session: AsyncSession, run_id: str):
     return run, report, sources, approved
 
 
-async def _load_trace(session: AsyncSession, run_id: str) -> tuple[ResearchRun, dict[str, object]]:
+async def _load_trace(
+    session: AsyncSession, run_id: str, user: User
+) -> tuple[ResearchRun, dict[str, object]]:
     repo = ResearchRepository(session)
     parsed = _parse_run_id(run_id)
-    try:
-        run = await repo.get_run(parsed)
-    except RunNotFound as exc:
-        raise ApiError(404, "not_found", "Run not found.") from exc
+    run = await _require_run_access(parsed, user)
     tasks = await repo.list_tasks(parsed)
     tool_calls = await repo.list_tool_calls(parsed)
     sources = await repo.list_sources(parsed)
@@ -577,8 +607,9 @@ async def _load_trace(session: AsyncSession, run_id: str) -> tuple[ResearchRun, 
 async def read_trace(
     run_id: str,
     session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_user)],
 ) -> dict[str, object]:
-    _run, payload = await _load_trace(session, run_id)
+    _run, payload = await _load_trace(session, run_id, user)
     return payload
 
 
@@ -586,8 +617,9 @@ async def read_trace(
 async def download_trace(
     run_id: str,
     session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_user)],
 ) -> Response:
-    run, payload = await _load_trace(session, run_id)
+    run, payload = await _load_trace(session, run_id, user)
     filename = f"axiom-{run.id}-trace.json"
     body = json.dumps(payload, indent=2)
     return Response(
@@ -601,13 +633,11 @@ async def download_trace(
 async def read_graph(
     run_id: str,
     session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_user)],
 ) -> dict[str, object]:
     repo = ResearchRepository(session)
     parsed = _parse_run_id(run_id)
-    try:
-        run = await repo.get_run(parsed)
-    except RunNotFound as exc:
-        raise ApiError(404, "not_found", "Run not found.") from exc
+    run = await _require_run_access(parsed, user)
     return present_graph(
         run,
         await repo.list_tasks(parsed),
@@ -617,20 +647,59 @@ async def read_graph(
     )
 
 
+@router.post("/runs/{run_id}/events-ticket")
+async def create_run_events_ticket(
+    run_id: str,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_user)],
+) -> JSONResponse:
+    parsed = _parse_run_id(run_id)
+    await _require_run_access(parsed, user)
+    raw_ticket, expires_in = await create_sse_ticket(
+        session,
+        user_id=user.id,
+        run_id=parsed,
+    )
+    return JSONResponse(
+        content={"ticket": raw_ticket, "expiresIn": expires_in},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @router.get("/runs/{run_id}/events")
 async def read_events(
     run_id: str,
     request: Request,
     after: Annotated[int | None, Query()] = None,
     once: Annotated[bool, Query()] = False,
+    ticket: Annotated[str | None, Query()] = None,
 ) -> StreamingResponse:
-    parsed = _parse_run_id(run_id)
     maker = get_sessionmaker()
-    async with maker() as session:
+    settings = get_settings()
+
+    if ticket is not None:
         try:
-            await ResearchRepository(session).get_run(parsed)
-        except RunNotFound as exc:
-            raise ApiError(404, "not_found", "Run not found.") from exc
+            parsed = uuid.UUID(run_id)
+        except ValueError as exc:
+            raise ApiError(
+                401, "unauthorized", "Invalid or expired stream ticket."
+            ) from exc
+        async with maker() as auth_session:
+            user = await consume_sse_ticket(
+                auth_session, raw_ticket=ticket, run_id=parsed
+            )
+        if user is None:
+            raise ApiError(401, "unauthorized", "Invalid or expired stream ticket.")
+    else:
+        raw_cookie = request.cookies.get(settings.session_cookie_name)
+        async with maker() as auth_session:
+            resolved = await resolve_session(auth_session, raw_cookie)
+        if resolved is None:
+            raise ApiError(401, "unauthorized", "Authentication required.")
+        _, user = resolved
+        parsed = _parse_run_id(run_id)
+
+    await _require_run_access(parsed, user)
     header = request.headers.get("last-event-id")
     start = max(0, after or 0)
     if header:

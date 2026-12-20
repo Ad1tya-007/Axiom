@@ -122,9 +122,11 @@ def test_install_cors_honors_configured_origins_and_regex() -> None:
 
     prod = client.get("/ping", headers={"Origin": "https://use-axiom.vercel.app"})
     assert prod.headers.get("access-control-allow-origin") == "https://use-axiom.vercel.app"
+    assert prod.headers.get("access-control-allow-credentials") == "true"
 
     preview = client.get("/ping", headers={"Origin": "https://use-axiom-pr-46.vercel.app"})
     assert preview.headers.get("access-control-allow-origin") == "https://use-axiom-pr-46.vercel.app"
+    assert preview.headers.get("access-control-allow-credentials") == "true"
 
     blocked = client.get("/ping", headers={"Origin": "https://evil.example.com"})
     assert "access-control-allow-origin" not in blocked.headers

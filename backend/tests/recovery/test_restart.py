@@ -90,19 +90,20 @@ async def _api() -> None:
     worker = None
     try:
         await _wait_health(port)
-        run_id = await _post_run(port)
+        cookie = await _signup_cookie(port)
+        run_id = await _post_run(port, cookie)
         env["AXIOM_RUN_ID"] = run_id
         worker = _worker(env)
-        await _wait_status(port, run_id, {"RUNNING", "WAITING_APPROVAL", "COMPLETED"})
+        await _wait_status(port, run_id, {"RUNNING", "WAITING_APPROVAL", "COMPLETED"}, cookie)
         worker.kill()
         worker.wait(timeout=10)
         worker = None
-        status = await _get_status(port, run_id)
+        status = await _get_status(port, run_id, cookie)
         api.kill()
         api.wait(timeout=10)
         api = _api_process(port, env)
         await _wait_health(port)
-        again = await _get_status(port, run_id)
+        again = await _get_status(port, run_id, cookie)
         assert again == status
     finally:
         if api.poll() is None:
@@ -230,7 +231,28 @@ async def _wait_health(port: str) -> None:
     raise AssertionError("api did not start")
 
 
-async def _post_run(port: str) -> str:
+async def _signup_cookie(port: str) -> str:
+    import json
+    import urllib.request
+    import uuid
+
+    body = json.dumps(
+        {
+            "email": f"restart-{uuid.uuid4().hex[:10]}@example.test",
+            "password": "correct-horse-battery-staple",
+        }
+    ).encode()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}/api/auth/signup",
+        data=body,
+        headers={"content-type": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=10) as response:
+        set_cookie = response.headers.get("Set-Cookie", "")
+        return set_cookie.split(";", 1)[0]
+
+
+async def _post_run(port: str, cookie: str) -> str:
     import json
     import urllib.request
 
@@ -238,25 +260,29 @@ async def _post_run(port: str) -> str:
     request = urllib.request.Request(
         f"http://127.0.0.1:{port}/api/runs",
         data=body,
-        headers={"content-type": "application/json"},
+        headers={"content-type": "application/json", "Cookie": cookie},
     )
     with urllib.request.urlopen(request, timeout=10) as response:
         return json.load(response)["id"]
 
 
-async def _get_status(port: str, run_id: str) -> str:
+async def _get_status(port: str, run_id: str, cookie: str) -> str:
     import json
     import urllib.request
 
-    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/runs/{run_id}", timeout=10) as response:
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}/api/runs/{run_id}",
+        headers={"Cookie": cookie},
+    )
+    with urllib.request.urlopen(request, timeout=10) as response:
         return json.load(response)["backendStatus"]
 
 
-async def _wait_status(port: str, run_id: str, statuses: set[str]) -> str:
+async def _wait_status(port: str, run_id: str, statuses: set[str], cookie: str) -> str:
     deadline = time.time() + 60
     while time.time() < deadline:
         try:
-            status = await _get_status(port, run_id)
+            status = await _get_status(port, run_id, cookie)
         except Exception:
             await asyncio.sleep(0.2)
             continue

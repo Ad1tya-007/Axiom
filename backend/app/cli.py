@@ -45,12 +45,32 @@ def main(argv: list[str] | None = None) -> int:
     crash.add_argument("--after", required=True, choices=["checkpoint", "tool-return"])
     traces = commands.add_parser("traces", help="Print spans for one run in timestamp order.")
     traces.add_argument("--run-id", required=True)
+    commands.add_parser(
+        "seed-admin",
+        help="Idempotently seed the admin account from ADMIN_SEED_EMAIL and ADMIN_SEED_PASSWORD.",
+    )
     args = parser.parse_args(argv)
     if args.command == "crash-test":
         return asyncio.run(_crash_test(args.run_id, args.after))
     if args.command == "traces":
         return _traces(args.run_id)
+    if args.command == "seed-admin":
+        return asyncio.run(_seed_admin())
     return 2
+
+
+async def _seed_admin() -> int:
+    from app.auth.seed import ensure_seeded_admin
+
+    status = await ensure_seeded_admin(get_sessionmaker())
+    if status == "skipped":
+        print(
+            "ADMIN_SEED_EMAIL and ADMIN_SEED_PASSWORD must both be set.",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"admin_seed={status}")
+    return 0
 
 
 def _traces(run_id: str) -> int:

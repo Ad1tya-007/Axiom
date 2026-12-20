@@ -26,6 +26,7 @@ from app.persistence.models import ResearchRun, ToolCall
 from app.persistence.repositories import ResearchRepository
 from app.persistence.session import get_sessionmaker
 from app.worker import _drive
+from tests.auth_helpers import authenticate_client
 
 BACKEND = Path(__file__).resolve().parents[2]
 _CONFIG = {"depth": "survey", "sources": "primary", "budget": "standard"}
@@ -139,6 +140,7 @@ async def _failed_synthesis_scenario() -> None:
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         detail = (await client.get(f"/api/runs/{run_id}")).json()
         assert detail["backendStatus"] == "FAILED"
         assert detail["status"] == "failed"
@@ -206,6 +208,7 @@ async def _failed_synthesis_scenario() -> None:
         assert len(await repo.list_evidence(run_id)) == len(before_evidence)
 
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         assert (await client.get(f"/api/runs/{run_id}/report")).status_code == 200
         assert (await client.post(f"/api/runs/{run_id}/resume")).status_code == 409
 
@@ -284,6 +287,7 @@ async def _failed_research_scenario() -> None:
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         detail = (await client.get(f"/api/runs/{run_id}")).json()
         assert detail["backendStatus"] == "FAILED"
         assert len(detail["collected"]["sources"]) == len(first_sources)
@@ -359,6 +363,7 @@ async def _failed_planning_scenario(monkeypatch) -> None:
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         detail = (await client.get(f"/api/runs/{run_id}")).json()
         assert detail["backendStatus"] == "FAILED"
         assert detail["collected"] == {"findings": [], "sources": [], "evidence": [], "critic": None}
@@ -427,6 +432,7 @@ async def _pending_approval_and_wall_clock_scenario() -> None:
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         resumed = await client.post(f"/api/runs/{run_id}/resume")
         assert resumed.status_code == 200
         body = resumed.json()
@@ -483,6 +489,7 @@ async def _repeated_tick_failure_resume(monkeypatch) -> None:
     monkeypatch.undo()
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         resumed = await client.post(f"/api/runs/{run_id}/resume")
         assert resumed.status_code == 200
         assert resumed.json()["backendStatus"] == "SYNTHESIZING"

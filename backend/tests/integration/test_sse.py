@@ -18,6 +18,7 @@ from app.persistence import session as session_module
 from app.persistence.models import ExecutionEvent
 from app.persistence.repositories import ResearchRepository
 from app.persistence.session import get_sessionmaker
+from tests.auth_helpers import authenticate_client
 
 BACKEND = Path(__file__).resolve().parents[2]
 _CONFIG = {"depth": "survey", "sources": "primary", "budget": "standard"}
@@ -49,6 +50,7 @@ async def _stream_body() -> None:
     run_id = await _running_run()
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         missing = await client.get("/api/runs/not-a-uuid/events")
         assert missing.status_code == 404
         assert "text/event-stream" not in missing.headers.get("content-type", "")

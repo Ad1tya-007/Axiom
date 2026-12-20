@@ -21,6 +21,7 @@ from app.persistence.models import Evidence, Report
 from app.persistence.repositories import ResearchRepository
 from app.persistence.session import get_sessionmaker
 from app.worker import _drive
+from tests.auth_helpers import authenticate_client
 
 BACKEND = Path(__file__).resolve().parents[2]
 _CONFIG = {"depth": "survey", "sources": "primary", "budget": "standard"}
@@ -99,6 +100,7 @@ async def _source_exclusion_and_steering_scenario() -> None:
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         # Stale snapshot hash must still fail 409 even when exclusions are supplied.
         stale = await client.post(
             f"/api/runs/{run_id}/approve",
@@ -237,6 +239,7 @@ async def _source_exclusion_and_steering_scenario() -> None:
         assert set(report.citation_map.keys()) == expected_included_source_ids
 
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         presented = (await client.get(f"/api/runs/{run_id}/report")).json()
         presented_ids = {item["id"] for item in presented["sources"]}
         assert excluded_source_id not in presented_ids
@@ -266,6 +269,7 @@ async def _evidence_exclusion_and_drift_scenario() -> None:
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         res = await client.post(
             f"/api/runs/{run_id}/approve",
             json={
@@ -348,6 +352,7 @@ async def _targeted_revision_scenario() -> None:
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         # Stale snapshot hash on /revise returns 409.
         stale = await client.post(
             f"/api/runs/{run_id}/revise",
@@ -441,6 +446,7 @@ async def _targeted_revision_scenario() -> None:
         assert second_hash != first_hash
 
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         approved = await client.post(
             f"/api/runs/{run_id}/approve",
             json={"note": "Approved after targeted revision", "snapshotHash": second_hash},
@@ -457,6 +463,7 @@ async def _targeted_revision_scenario() -> None:
     # Backwards-compatible default revision when targetTaskIds and snapshotHash are omitted.
     default_run = await _gated_run("Default revision remains backwards-compatible.")
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         default_res = await client.post(
             f"/api/runs/{default_run}/revise",
             json={"note": "Fetch primary specification details."},
