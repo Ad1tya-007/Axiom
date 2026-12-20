@@ -18,6 +18,14 @@ DEFAULT_DATABASE_URL = "postgresql+asyncpg://axiom:axiom@localhost:5432/axiom"
 DEFAULT_APP_PUBLIC_URL = "http://localhost:3000"
 DEFAULT_SESSION_COOKIE_NAME = "axiom_session"
 DEFAULT_SESSION_TTL_DAYS = 14
+DEFAULT_PROMPT_GUARD_MODE = "enforce"
+DEFAULT_PROMPT_GUARD_FAIL_MODE = "fail_closed"
+DEFAULT_PROMPT_GUARD_MODEL = "gpt-4o-mini"
+DEFAULT_PROMPT_GUARD_TIMEOUT_SECONDS = 5.0
+DEFAULT_RUN_CREATE_RATE_LIMIT = 10
+DEFAULT_RUN_CREATE_RATE_WINDOW_SECONDS = 300
+_VALID_PROMPT_GUARD_MODES = frozenset({"enforce", "shadow", "off"})
+_VALID_PROMPT_GUARD_FAIL_MODES = frozenset({"fail_closed", "fail_open"})
 DEFAULT_CORS_ORIGINS: tuple[str, ...] = (
     "http://localhost:3000",
     "http://127.0.0.1:3000",
@@ -69,6 +77,12 @@ class Settings(BaseModel):
     smtp_username: str = ""
     smtp_password: SecretStr = SecretStr("")
     smtp_use_tls: bool = True
+    prompt_guard_mode: str = DEFAULT_PROMPT_GUARD_MODE
+    prompt_guard_fail_mode: str = DEFAULT_PROMPT_GUARD_FAIL_MODE
+    prompt_guard_model: str = DEFAULT_PROMPT_GUARD_MODEL
+    prompt_guard_timeout_seconds: float = DEFAULT_PROMPT_GUARD_TIMEOUT_SECONDS
+    run_create_rate_limit: int = DEFAULT_RUN_CREATE_RATE_LIMIT
+    run_create_rate_window_seconds: int = DEFAULT_RUN_CREATE_RATE_WINDOW_SECONDS
 
     @property
     def google_oauth_enabled(self) -> bool:
@@ -90,6 +104,21 @@ def _parse_int(raw: str, *, default: int, minimum: int = 1) -> int:
     except ValueError:
         return default
     return max(minimum, parsed)
+
+
+def _parse_float(raw: str, *, default: float, minimum: float = 0.5) -> float:
+    try:
+        parsed = float(raw.strip())
+    except ValueError:
+        return default
+    if parsed != parsed or parsed in {float("inf"), float("-inf")}:
+        return default
+    return max(minimum, parsed)
+
+
+def _parse_choice(raw: str, *, valid: frozenset[str], default: str) -> str:
+    folded = raw.strip().lower()
+    return folded if folded in valid else default
 
 
 def _is_local_url(url: str) -> bool:
@@ -285,6 +314,32 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         smtp_username=_clean(env, "SMTP_USERNAME"),
         smtp_password=SecretStr(_clean(env, "SMTP_PASSWORD")),
         smtp_use_tls=_parse_bool(_clean(env, "SMTP_USE_TLS"), default=True),
+        prompt_guard_mode=_parse_choice(
+            _clean(env, "PROMPT_GUARD_MODE"),
+            valid=_VALID_PROMPT_GUARD_MODES,
+            default=DEFAULT_PROMPT_GUARD_MODE,
+        ),
+        prompt_guard_fail_mode=_parse_choice(
+            _clean(env, "PROMPT_GUARD_FAIL_MODE"),
+            valid=_VALID_PROMPT_GUARD_FAIL_MODES,
+            default=DEFAULT_PROMPT_GUARD_FAIL_MODE,
+        ),
+        prompt_guard_model=_clean(env, "PROMPT_GUARD_MODEL") or DEFAULT_PROMPT_GUARD_MODEL,
+        prompt_guard_timeout_seconds=_parse_float(
+            _clean(env, "PROMPT_GUARD_TIMEOUT_SECONDS"),
+            default=DEFAULT_PROMPT_GUARD_TIMEOUT_SECONDS,
+            minimum=0.5,
+        ),
+        run_create_rate_limit=_parse_int(
+            _clean(env, "RUN_CREATE_RATE_LIMIT"),
+            default=DEFAULT_RUN_CREATE_RATE_LIMIT,
+            minimum=0,
+        ),
+        run_create_rate_window_seconds=_parse_int(
+            _clean(env, "RUN_CREATE_RATE_WINDOW_SECONDS"),
+            default=DEFAULT_RUN_CREATE_RATE_WINDOW_SECONDS,
+            minimum=1,
+        ),
     )
 
 

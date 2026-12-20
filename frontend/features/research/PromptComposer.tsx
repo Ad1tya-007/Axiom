@@ -17,6 +17,7 @@ import {
 } from "@ui-sdk/react/segmented-control";
 import { Textarea } from "@ui-sdk/react/textarea";
 import {
+  AlertCircle,
   ArrowRight,
   ArrowUpRight,
   CheckSquare,
@@ -25,15 +26,20 @@ import {
   Gauge,
   Globe,
   Shield,
+  Sparkles,
   Square,
 } from "lucide-react";
-import { ApiError } from "@/lib/api";
 import { modelOptions, parseDomainInput } from "@/lib/formatters";
 import {
   readPlanApprovalPreference,
   subscribePlanApprovalPreference,
   writePlanApprovalPreference,
 } from "@/lib/preferences";
+import {
+  formatRejectionFeedback,
+  validateComposerPrompt,
+  type PromptFeedback,
+} from "@/lib/prompt-guard";
 import type { ModelId, RunConfig } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 
@@ -71,7 +77,7 @@ export function PromptComposer() {
   const [guardrailsOpen, setGuardrailsOpen] = useState(false);
   const [allowedDomainsText, setAllowedDomainsText] = useState("");
   const [blockedDomainsText, setBlockedDomainsText] = useState("");
-  const [error, setError] = useState("");
+  const [feedback, setFeedback] = useState<PromptFeedback | null>(null);
 
   const allowedCount = parseDomainInput(allowedDomainsText).length;
   const blockedCount = parseDomainInput(blockedDomainsText).length;
@@ -82,11 +88,12 @@ export function PromptComposer() {
   }
 
   async function submit() {
-    const trimmed = question.trim();
-    if (!trimmed) {
-      setError("Enter a question before starting research.");
+    const clientIssue = validateComposerPrompt(question);
+    if (clientIssue) {
+      setFeedback(clientIssue);
       return Promise.resolve();
     }
+    const trimmed = question.trim();
     const allowedDomains = parseDomainInput(allowedDomainsText);
     const blockedDomains = parseDomainInput(blockedDomainsText);
     const config: RunConfig = {
@@ -98,23 +105,19 @@ export function PromptComposer() {
       ...(allowedDomains.length ? { allowedDomains } : {}),
       ...(blockedDomains.length ? { blockedDomains } : {}),
     };
-    setError("");
+    setFeedback(null);
     try {
       const run = await startRun({ question: trimmed, config });
       setQuestion("");
       router.push(`/runs/${run.id}`);
     } catch (caught) {
-      if (caught instanceof ApiError && caught.message) {
-        setError(caught.message);
-      } else {
-        setError("The API did not accept the run. Nothing was stored in this browser.");
-      }
+      setFeedback(formatRejectionFeedback(caught));
     }
   }
 
   function applyStarter(prompt: string) {
     setQuestion(prompt);
-    setError("");
+    setFeedback(null);
     const input = document.getElementById("research-question");
     if (input instanceof HTMLTextAreaElement) {
       input.focus();
@@ -135,7 +138,7 @@ export function PromptComposer() {
           value={question}
           onValueChange={(value) => {
             setQuestion(value);
-            if (error) setError("");
+            if (feedback) setFeedback(null);
           }}
           onKeyDown={(event) => {
             if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
@@ -145,8 +148,8 @@ export function PromptComposer() {
           }}
           placeholder="Ask anything to research deeply…"
           rows={3}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={error ? "composer-error" : "composer-hint"}
+          aria-invalid={feedback ? true : undefined}
+          aria-describedby={feedback ? "composer-error" : "composer-hint"}
         />
 
         <div className="composer-row">
@@ -291,10 +294,33 @@ export function PromptComposer() {
         ) : null}
       </form>
 
-      {error ? (
-        <p id="composer-error" role="alert" className="composer-error">
-          {error}
-        </p>
+      {feedback ? (
+        <div
+          id="composer-error"
+          role="alert"
+          className={`composer-feedback composer-feedback--${feedback.tone}`}
+        >
+          <div className="composer-feedback-head">
+            <AlertCircle aria-hidden="true" className="composer-feedback-icon" />
+            <div className="composer-feedback-body">
+              <strong className="composer-feedback-title">{feedback.title}</strong>
+              <p className="composer-feedback-message">{feedback.message}</p>
+            </div>
+          </div>
+          {feedback.suggestion ? (
+            <div className="composer-feedback-suggestion">
+              <span className="composer-suggestion-text">{feedback.suggestion}</span>
+              <button
+                type="button"
+                className="composer-suggestion-btn"
+                onClick={() => applyStarter(feedback.suggestion!)}
+              >
+                <Sparkles aria-hidden="true" />
+                <span>Use suggested question</span>
+              </button>
+            </div>
+          ) : null}
+        </div>
       ) : (
         <p id="composer-hint" className="composer-hint">
           Stronger models such as gpt-4.1 or gpt-4o produce deeper research plans and cited reports, with higher cost and latency. Press ⌘↵ to submit.
