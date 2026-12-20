@@ -1,15 +1,18 @@
-"""Authentication endpoints: session, signup, login, logout, and password rotation."""
+"""Authentication endpoints: session, signup, login, logout, password rotation, OAuth, and reset."""
 
 from __future__ import annotations
 
+import hmac
+import json
+import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,6 +22,18 @@ from app.auth.dependencies import (
     get_optional_auth,
     require_auth,
     require_user,
+)
+from app.auth.email import EmailDeliveryError, send_password_reset_email
+from app.auth.oauth import (
+    OAUTH_TX_COOKIE_NAME,
+    OAuthFlowError,
+    build_google_authorize_url,
+    clear_oauth_tx_cookie,
+    create_oauth_transaction,
+    fetch_google_identity,
+    resolve_or_create_google_user,
+    set_oauth_tx_cookie,
+    verify_oauth_tx,
 )
 from app.auth.passwords import (
     hash_password,
@@ -31,23 +46,37 @@ from app.auth.sessions import (
     clear_session_cookie,
     client_ip,
     create_session,
+    generate_opaque_token,
+    hash_token,
     revoke_session_by_id,
     revoke_user_sessions,
     set_session_cookie,
     verify_csrf_origin,
 )
-from app.core.config import get_settings
-from app.persistence.models import OAuthAccount, User
+from app.core.config import Settings, get_settings
+from app.persistence.models import OAuthAccount, PasswordResetToken, User
 from app.persistence.session import get_sessionmaker
 
 router = APIRouter(prefix="/api/auth")
 
+_LOGGER = logging.getLogger("axiom.auth")
 _NO_STORE = {"Cache-Control": "no-store"}
 _SIGNUP_IP_LIMIT = 30
 _SIGNUP_WINDOW_SECONDS = 900
 _LOGIN_IP_LIMIT = 40
 _LOGIN_EMAIL_LIMIT = 12
 _LOGIN_WINDOW_SECONDS = 300
+_OAUTH_IP_LIMIT = 30
+_OAUTH_WINDOW_SECONDS = 900
+_FORGOT_IP_LIMIT = 5
+_FORGOT_WINDOW_SECONDS = 900
+_FORGOT_COOLDOWN_SECONDS = 60
+_RESET_IP_LIMIT = 20
+_RESET_WINDOW_SECONDS = 900
+_RESET_TOKEN_TTL_MINUTES = 30
+FORGOT_PASSWORD_MESSAGE = (
+    "If an account exists for that email, a password reset link has been sent."
+)
 
 
 class SignupBody(BaseModel):
@@ -73,6 +102,23 @@ class ChangePasswordBody(BaseModel):
         alias="currentPassword",
         max_length=1024,
     )
+    new_password: str = Field(
+        alias="newPassword",
+        min_length=1,
+        max_length=1024,
+    )
+
+
+class ForgotPasswordBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    email: str = Field(min_length=1, max_length=320)
+
+
+class ResetPasswordBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    token: str = Field(min_length=1, max_length=512)
     new_password: str = Field(
         alias="newPassword",
         min_length=1,
@@ -313,4 +359,248 @@ async def change_password(
     )
     response = JSONResponse(status_code=200, content={"ok": True}, headers=_NO_STORE)
     set_session_cookie(response, raw_token, settings)
+    return response
+
+
+def _oauth_error_redirect(error_code: str, settings: Settings) -> RedirectResponse:
+    response = RedirectResponse(
+        url=f"/login?error={error_code}",
+        status_code=302,
+        headers=_NO_STORE,
+    )
+    clear_oauth_tx_cookie(response, settings)
+    return response
+
+
+@router.get("/google/start")
+async def google_oauth_start(
+    request: Request,
+    next: str | None = None,
+) -> RedirectResponse:
+    settings = get_settings()
+    if not settings.google_oauth_enabled:
+        raise ApiError(
+            503,
+            "google_oauth_disabled",
+            "Google sign-in is not configured.",
+        )
+
+    ip = client_ip(request) or "unknown"
+    _enforce_rate_limit(
+        f"oauth_start:ip:{ip}",
+        limit=_OAUTH_IP_LIMIT,
+        window_seconds=_OAUTH_WINDOW_SECONDS,
+    )
+
+    tx = create_oauth_transaction(next_path=next)
+    authorize_url = build_google_authorize_url(tx, settings)
+    response = RedirectResponse(
+        url=authorize_url,
+        status_code=302,
+        headers=_NO_STORE,
+    )
+    set_oauth_tx_cookie(response, tx, settings)
+    return response
+
+
+@router.get("/google/callback")
+async def google_oauth_callback(
+    request: Request,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+) -> RedirectResponse:
+    settings = get_settings()
+    if not settings.google_oauth_enabled:
+        raise ApiError(
+            503,
+            "google_oauth_disabled",
+            "Google sign-in is not configured.",
+        )
+
+    ip = client_ip(request) or "unknown"
+    _enforce_rate_limit(
+        f"oauth_callback:ip:{ip}",
+        limit=_OAUTH_IP_LIMIT,
+        window_seconds=_OAUTH_WINDOW_SECONDS,
+    )
+
+    raw_tx = request.cookies.get(OAUTH_TX_COOKIE_NAME)
+    if error or not code or not state or not raw_tx:
+        return _oauth_error_redirect("oauth_failed", settings)
+
+    try:
+        tx = verify_oauth_tx(raw_tx, settings)
+        if not hmac.compare_digest(tx.state, state):
+            raise OAuthFlowError("oauth_failed")
+        identity = await fetch_google_identity(code=code, tx=tx, settings=settings)
+        user = await resolve_or_create_google_user(db, identity)
+    except OAuthFlowError as exc:
+        return _oauth_error_redirect(exc.code, settings)
+
+    _user_session, raw_token = await create_session(
+        db, user_id=user.id, request=request, settings=settings
+    )
+    response = RedirectResponse(
+        url=tx.next_path,
+        status_code=302,
+        headers=_NO_STORE,
+    )
+    clear_oauth_tx_cookie(response, settings)
+    set_session_cookie(response, raw_token, settings)
+    return response
+
+
+@router.post("/forgot-password")
+async def forgot_password(
+    body: ForgotPasswordBody,
+    request: Request,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> JSONResponse:
+    ip = client_ip(request) or "unknown"
+    _enforce_rate_limit(
+        f"forgot:ip:{ip}",
+        limit=_FORGOT_IP_LIMIT,
+        window_seconds=_FORGOT_WINDOW_SECONDS,
+    )
+
+    non_enumerating = JSONResponse(
+        status_code=200,
+        content={"message": FORGOT_PASSWORD_MESSAGE},
+        headers=_NO_STORE,
+    )
+
+    try:
+        email = normalize_email(body.email)
+    except ValueError:
+        return non_enumerating
+
+    user = await db.scalar(select(User).where(User.email == email))
+    if user is None or not user.is_active:
+        return non_enumerating
+
+    now = datetime.now(timezone.utc)
+    latest_created_at = await db.scalar(
+        select(PasswordResetToken.created_at)
+        .where(PasswordResetToken.user_id == user.id)
+        .order_by(PasswordResetToken.created_at.desc())
+        .limit(1)
+    )
+    if (
+        latest_created_at is not None
+        and (now - latest_created_at).total_seconds() < _FORGOT_COOLDOWN_SECONDS
+    ):
+        return non_enumerating
+
+    await db.execute(
+        update(PasswordResetToken)
+        .where(
+            PasswordResetToken.user_id == user.id,
+            PasswordResetToken.used_at.is_(None),
+        )
+        .values(used_at=now)
+    )
+
+    raw_token = generate_opaque_token()
+    db.add(
+        PasswordResetToken(
+            id=uuid.uuid4(),
+            user_id=user.id,
+            token_hash=hash_token(raw_token),
+            expires_at=now + timedelta(minutes=_RESET_TOKEN_TTL_MINUTES),
+            used_at=None,
+            created_at=now,
+        )
+    )
+    await db.commit()
+
+    settings = get_settings()
+    reset_url = f"{settings.app_public_url}/reset-password?token={raw_token}"
+    try:
+        await send_password_reset_email(
+            to_email=user.email,
+            reset_url=reset_url,
+            settings=settings,
+        )
+    except EmailDeliveryError:
+        _LOGGER.warning(
+            json.dumps(
+                {"event": "auth.password_reset_email", "status": "delivery_failed"},
+                sort_keys=True,
+            )
+        )
+
+    return non_enumerating
+
+
+@router.post("/reset-password")
+async def reset_password(
+    body: ResetPasswordBody,
+    request: Request,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> JSONResponse:
+    ip = client_ip(request) or "unknown"
+    _enforce_rate_limit(
+        f"reset:ip:{ip}",
+        limit=_RESET_IP_LIMIT,
+        window_seconds=_RESET_WINDOW_SECONDS,
+    )
+
+    try:
+        validate_password(body.new_password)
+    except ValueError as exc:
+        raise ApiError(422, "validation_error", str(exc)) from exc
+
+    raw_token = body.token.strip()
+    if not raw_token or len(raw_token) > 256:
+        raise ApiError(
+            400,
+            "invalid_reset_token",
+            "Reset link is invalid or has expired.",
+        )
+
+    new_hash = await hash_password(body.new_password)
+    now = datetime.now(timezone.utc)
+    token_hash = hash_token(raw_token)
+
+    result = await db.execute(
+        update(PasswordResetToken)
+        .where(
+            PasswordResetToken.token_hash == token_hash,
+            PasswordResetToken.used_at.is_(None),
+            PasswordResetToken.expires_at > now,
+        )
+        .values(used_at=now)
+        .returning(PasswordResetToken.user_id)
+    )
+    user_id = result.scalar_one_or_none()
+    if user_id is None:
+        await db.rollback()
+        raise ApiError(
+            400,
+            "invalid_reset_token",
+            "Reset link is invalid or has expired.",
+        )
+
+    user = await db.get(User, user_id)
+    if user is None or not user.is_active:
+        await db.rollback()
+        raise ApiError(
+            400,
+            "invalid_reset_token",
+            "Reset link is invalid or has expired.",
+        )
+
+    user.password_hash = new_hash
+    user.password_changed_at = now
+    user.updated_at = now
+    if user.email_verified_at is None:
+        user.email_verified_at = now
+    await revoke_user_sessions(db, user.id, commit=False)
+    await db.commit()
+
+    settings = get_settings()
+    response = JSONResponse(status_code=200, content={"ok": True}, headers=_NO_STORE)
+    clear_session_cookie(response, settings)
     return response

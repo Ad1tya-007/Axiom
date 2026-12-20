@@ -27,6 +27,37 @@ def test_authorization_in_the_message_is_scrubbed() -> None:
     assert ("super-" "secret-token") not in line
 
 
+def test_auth_callback_and_reset_secrets_are_redacted_in_logs() -> None:
+    secret_code = "oauth-auth-code-9911"
+    secret_state = "oauth-csrf-state-8822"
+    secret_reset = "reset-secret-token-7733"
+    secret_ticket = "sse-ticket-secret-6644"
+
+    record = logging.LogRecord(
+        "axiom",
+        logging.INFO,
+        __file__,
+        1,
+        (
+            f"GET /api/auth/google/callback?code={secret_code}&state={secret_state} "
+            f"reset_token={secret_reset} ticket={secret_ticket}"
+        ),
+        (),
+        None,
+    )
+    record.fields = {
+        "code": secret_code,
+        "state": secret_state,
+        "reset_token": secret_reset,
+        "ticket": secret_ticket,
+        "status": "ok",
+    }
+    line = render_log(record)
+    for secret in (secret_code, secret_state, secret_reset, secret_ticket):
+        assert secret not in line
+    assert '"status": "ok"' in line
+
+
 def test_present_trace_redacts_secrets_and_omits_prompts_and_raw_html() -> None:
     import json
     from datetime import datetime, timezone
