@@ -61,3 +61,36 @@ test("formatRejectionFeedback maps injection blocks, 503 fail-closed, and 429 ra
   assert.equal(limited.tone, "rate_limit");
   assert.equal(limited.retryAfter, 45);
 });
+
+test("formatRejectionFeedback maps 402 quota, feature gate, and past_due errors to billing tone", () => {
+  const quota = formatRejectionFeedback({
+    status: 402,
+    code: "quota_exceeded",
+    message: "You have used all 5 Free runs.",
+    upgradePath: "/pricing",
+    requiredPlan: "pro",
+  });
+  assert.equal(quota.tone, "billing");
+  assert.equal(quota.title, "Run quota reached");
+  assert.equal(quota.actionHref, "/pricing");
+  assert.match(quota.actionLabel ?? "", /Upgrade|credits/i);
+
+  const feature = formatRejectionFeedback({
+    status: 402,
+    code: "plan_feature_required",
+    message: "Model gpt-4.1 requires Pro.",
+    upgradePath: "/pricing",
+  });
+  assert.equal(feature.tone, "billing");
+  assert.equal(feature.title, "Pro plan required");
+
+  const pastDue = formatRejectionFeedback({
+    status: 402,
+    code: "payment_past_due",
+    message: "Payment past due.",
+    upgradePath: "/settings?section=billing",
+  });
+  assert.equal(pastDue.tone, "billing");
+  assert.equal(pastDue.title, "Subscription payment past due");
+  assert.equal(pastDue.actionHref, "/settings?section=billing");
+});

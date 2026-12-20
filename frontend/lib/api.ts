@@ -7,6 +7,11 @@ import type {
   ApprovePlanInput,
   AuthSession,
   AuthUser,
+  BillingCatalog,
+  BillingSummary,
+  CheckoutRequest,
+  CheckoutResponse,
+  CheckoutSyncResponse,
   EvaluationFixture,
   EvaluationRunRequest,
   EvaluationRunResponse,
@@ -15,6 +20,7 @@ import type {
   GuardEventsQuery,
   GuardEventsResponse,
   HealthStatus,
+  PortalResponse,
   Report,
   Run,
   RunConfig,
@@ -33,6 +39,16 @@ export type ApiErrorMeta = {
   layer?: string;
   suggestion?: string;
   retryAfter?: number;
+  plan?: string;
+  feature?: string;
+  requested?: string;
+  runsUsed?: number;
+  runsLimit?: number;
+  creditBalance?: number;
+  periodEnd?: string;
+  requiredPlan?: string;
+  upgradePath?: string;
+  portalPath?: string;
 };
 
 export class ApiError extends Error {
@@ -42,6 +58,16 @@ export class ApiError extends Error {
   layer?: string;
   suggestion?: string;
   retryAfter?: number;
+  plan?: string;
+  feature?: string;
+  requested?: string;
+  runsUsed?: number;
+  runsLimit?: number;
+  creditBalance?: number;
+  periodEnd?: string;
+  requiredPlan?: string;
+  upgradePath?: string;
+  portalPath?: string;
 
   constructor(status: number, message: string, code?: string, meta?: ApiErrorMeta) {
     super(message);
@@ -51,6 +77,16 @@ export class ApiError extends Error {
     this.layer = meta?.layer;
     this.suggestion = meta?.suggestion;
     this.retryAfter = meta?.retryAfter;
+    this.plan = meta?.plan;
+    this.feature = meta?.feature;
+    this.requested = meta?.requested;
+    this.runsUsed = meta?.runsUsed;
+    this.runsLimit = meta?.runsLimit;
+    this.creditBalance = meta?.creditBalance;
+    this.periodEnd = meta?.periodEnd;
+    this.requiredPlan = meta?.requiredPlan;
+    this.upgradePath = meta?.upgradePath;
+    this.portalPath = meta?.portalPath;
   }
 }
 
@@ -112,6 +148,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
           layer?: string;
           suggestion?: string;
           retryAfter?: number;
+          plan?: string;
+          feature?: string;
+          requested?: string;
+          runsUsed?: number;
+          runsLimit?: number;
+          creditBalance?: number;
+          periodEnd?: string;
+          requiredPlan?: string;
+          upgradePath?: string;
+          portalPath?: string;
         };
       };
       if (body.error?.message) message = body.error.message;
@@ -124,6 +170,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       if (typeof body.error?.retryAfter === "number" && Number.isFinite(body.error.retryAfter)) {
         meta.retryAfter = body.error.retryAfter;
       }
+      if (typeof body.error?.plan === "string") meta.plan = body.error.plan;
+      if (typeof body.error?.feature === "string") meta.feature = body.error.feature;
+      if (typeof body.error?.requested === "string") meta.requested = body.error.requested;
+      if (typeof body.error?.runsUsed === "number") meta.runsUsed = body.error.runsUsed;
+      if (typeof body.error?.runsLimit === "number") meta.runsLimit = body.error.runsLimit;
+      if (typeof body.error?.creditBalance === "number") meta.creditBalance = body.error.creditBalance;
+      if (typeof body.error?.periodEnd === "string") meta.periodEnd = body.error.periodEnd;
+      if (typeof body.error?.requiredPlan === "string") meta.requiredPlan = body.error.requiredPlan;
+      if (typeof body.error?.upgradePath === "string") meta.upgradePath = body.error.upgradePath;
+      if (typeof body.error?.portalPath === "string") meta.portalPath = body.error.portalPath;
     } catch {
       /* Keep the status text. */
     }
@@ -310,6 +366,40 @@ export function runEvaluations(input: EvaluationRunRequest) {
 export function getGuardEvents(query?: GuardEventsQuery) {
   const qs = buildGuardEventsQueryString(query);
   return request<GuardEventsResponse>(`/api/admin/guard-events${qs}`);
+}
+
+export function getBillingPlans() {
+  return request<BillingCatalog>("/api/billing/plans");
+}
+
+export function getBillingSummary() {
+  return request<BillingSummary>("/api/billing/summary");
+}
+
+export function createBillingCheckout(
+  input: CheckoutRequest,
+  options?: { idempotencyKey?: string },
+) {
+  return request<CheckoutResponse>("/api/billing/checkout", {
+    method: "POST",
+    headers: options?.idempotencyKey
+      ? { "Idempotency-Key": options.idempotencyKey }
+      : undefined,
+    body: JSON.stringify(input),
+  });
+}
+
+export function syncBillingCheckout(sessionId: string) {
+  return request<CheckoutSyncResponse>("/api/billing/checkout/sync", {
+    method: "POST",
+    body: JSON.stringify({ sessionId }),
+  });
+}
+
+export function createBillingPortal() {
+  return request<PortalResponse>("/api/billing/portal", {
+    method: "POST",
+  });
 }
 
 export function downloadGuardEventsExport(query?: Omit<GuardEventsQuery, "cursor">) {

@@ -697,3 +697,107 @@ export type GuardEventsQuery = {
   q?: string;
   sinceHours?: number | null;
 };
+
+export type BillingPlanTier = "free" | "pro";
+export type BillingInterval = "month" | "year";
+export type BillingPackCode = "pack_small" | "pack_large";
+
+export type BillingSubscriptionStatus =
+  | "free"
+  | "trialing"
+  | "active"
+  | "past_due"
+  | "canceled"
+  | "unpaid"
+  | "incomplete"
+  | "incomplete_expired"
+  | "paused";
+
+export type BillingPlanCatalogItem = {
+  tier: BillingPlanTier;
+  name: string;
+  description: string;
+  monthlyRuns: number;
+  monthlyPriceCents: number;
+  annualPriceCents: number;
+  annualSavingsPercent: number;
+  allowedModels: ModelId[];
+  allowedBudgets: RunConfig["budget"][];
+  allowedDepths: RunConfig["depth"][];
+  monthlyAvailable: boolean;
+  annualAvailable: boolean;
+  features: string[];
+};
+
+export type BillingPackCatalogItem = {
+  code: BillingPackCode;
+  name: string;
+  runs: number;
+  priceCents: number;
+  currency: string;
+  available: boolean;
+  neverExpires: boolean;
+};
+
+export type BillingCatalog = {
+  billingEnabled: boolean;
+  currency: string;
+  plans: BillingPlanCatalogItem[];
+  packs: BillingPackCatalogItem[];
+};
+
+export type BillingUsage = {
+  runsUsed: number;
+  runsLimit: number | null;
+  remainingIncluded: number | null;
+  creditBalance: number;
+  totalAvailable: number | null;
+  unlimited: boolean;
+  periodStart: string;
+  periodEnd: string;
+};
+
+export type BillingEntitlements = {
+  allowedModels: ModelId[];
+  allowedBudgets: RunConfig["budget"][];
+  allowedDepths: RunConfig["depth"][];
+};
+
+export type BillingSummary = {
+  billingEnabled: boolean;
+  planTier: BillingPlanTier;
+  effectiveTier: "free" | "pro" | "admin" | "unlimited";
+  billingInterval: BillingInterval | null;
+  subscriptionStatus: BillingSubscriptionStatus;
+  cancelAtPeriodEnd: boolean;
+  canceledAt: string | null;
+  currentPeriodStart: string;
+  currentPeriodEnd: string;
+  paymentFailedAt: string | null;
+  pastDueGraceActive: boolean;
+  pastDueBlocked: boolean;
+  graceEndsAt: string | null;
+  canManageBilling: boolean;
+  usage: BillingUsage;
+  entitlements: BillingEntitlements;
+};
+
+export type CheckoutRequest =
+  | { kind: "subscription"; plan: "pro"; interval: BillingInterval }
+  | { kind: "pack"; packCode: BillingPackCode };
+
+export type CheckoutResponse = {
+  url: string;
+  sessionId: string;
+};
+
+export type CheckoutSyncResponse = {
+  synced: boolean;
+  mode: string;
+  creditsGranted: number;
+  summary: BillingSummary;
+};
+
+export type PortalResponse = {
+  url: string;
+};

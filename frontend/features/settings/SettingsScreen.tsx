@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { Suspense, useState, type FormEvent } from "react";
 import { usePreference } from "@ui-sdk/react/preferences";
 import {
   SegmentedControl,
@@ -9,6 +9,7 @@ import {
 } from "@ui-sdk/react/segmented-control";
 import { KeyRound, LogOut, ShieldCheck } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { BillingSection } from "@/features/settings/BillingSection";
 import { changePassword } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import {
@@ -257,6 +258,12 @@ export function SettingsScreen() {
               </form>
             </div>
           </section>
+        ) : null}
+
+        {user ? (
+          <Suspense fallback={null}>
+            <BillingSection />
+          </Suspense>
         ) : null}
 
         <section className="panel panel-pad">

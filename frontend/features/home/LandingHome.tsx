@@ -15,6 +15,7 @@ import {
   Workflow,
 } from "lucide-react";
 import { Mark } from "@/components/shell/Mark";
+import { PricingCatalogSection } from "@/features/billing/PricingCatalogSection";
 import { useAuth } from "@/lib/auth";
 import { themePreference } from "@/lib/preferences";
 
@@ -111,6 +112,7 @@ export function LandingHome() {
             <a href="#workflow">Workflow</a>
             <a href="#gates">Approval gates</a>
             <a href="#traceability">Traceability</a>
+            <a href="#pricing">Pricing</a>
           </nav>
 
           <div className="landing-nav-actions">
@@ -287,6 +289,12 @@ export function LandingHome() {
                 </article>
               ))}
             </div>
+          </div>
+        </section>
+
+        <section id="pricing" className="landing-pillars-section" aria-label="Pricing">
+          <div className="landing-container">
+            <PricingCatalogSection compact />
           </div>
         </section>
 

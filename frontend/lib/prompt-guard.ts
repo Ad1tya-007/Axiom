@@ -1,11 +1,19 @@
-export type PromptFeedbackTone = "guidance" | "blocked" | "rate_limit" | "service";
+export type PromptFeedbackTone =
+  | "guidance"
+  | "blocked"
+  | "rate_limit"
+  | "service"
+  | "billing";
 
 export type PromptFeedback = {
   title: string;
   message: string;
+  code?: string;
   reason?: string;
   suggestion?: string;
   retryAfter?: number;
+  actionLabel?: string;
+  actionHref?: string;
   tone: PromptFeedbackTone;
 };
 
@@ -42,6 +50,8 @@ type ErrorLike = {
   reason?: string;
   suggestion?: string;
   retryAfter?: number;
+  upgradePath?: string;
+  requiredPlan?: string;
 };
 
 export function formatRejectionFeedback(caught: unknown): PromptFeedback {
@@ -57,10 +67,50 @@ export function formatRejectionFeedback(caught: unknown): PromptFeedback {
     typeof err.retryAfter === "number" && Number.isFinite(err.retryAfter) && err.retryAfter > 0
       ? err.retryAfter
       : undefined;
+  const upgradePath =
+    typeof err.upgradePath === "string" && err.upgradePath.startsWith("/")
+      ? err.upgradePath
+      : undefined;
   const fallbackMessage =
     typeof err.message === "string" && err.message.trim()
       ? err.message.trim()
       : "The API did not accept the run. Nothing was stored in this browser.";
+
+  if (
+    status === 402 ||
+    code === "quota_exceeded" ||
+    code === "plan_feature_required" ||
+    code === "payment_past_due"
+  ) {
+    if (code === "payment_past_due") {
+      return {
+        title: "Subscription payment past due",
+        message: fallbackMessage,
+        code,
+        actionLabel: "Update payment method",
+        actionHref: upgradePath ?? "/settings?section=billing",
+        tone: "billing",
+      };
+    }
+    if (code === "plan_feature_required") {
+      return {
+        title: "Pro plan required",
+        message: fallbackMessage,
+        code,
+        actionLabel: "Upgrade to Pro",
+        actionHref: upgradePath ?? "/pricing",
+        tone: "billing",
+      };
+    }
+    return {
+      title: "Run quota reached",
+      message: fallbackMessage,
+      code: code ?? "quota_exceeded",
+      actionLabel: err.requiredPlan === "pack" ? "Buy top-up credits" : "Upgrade or buy credits",
+      actionHref: upgradePath ?? "/pricing",
+      tone: "billing",
+    };
+  }
 
   if (status === 429 || code === "rate_limited") {
     return {
