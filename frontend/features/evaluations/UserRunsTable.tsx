@@ -46,7 +46,7 @@ export function UserRunsTable({
       <div className="panel panel-pad">
         <p className="body-copy" style={{ margin: 0 }}>
           No user research runs have been recorded yet.{" "}
-          <Link href="/" style={{ color: "var(--signal)", textDecoration: "underline" }}>
+          <Link href="/research" style={{ color: "var(--signal)", textDecoration: "underline" }}>
             Start a research run
           </Link>{" "}
           to score real questions automatically.

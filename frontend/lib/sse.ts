@@ -1,4 +1,4 @@
-import { eventsUrl } from "@/lib/api";
+import { createEventsTicket, eventsUrl } from "@/lib/api";
 import {
   openRunEventStream,
   type EventStreamHandlers,
@@ -10,5 +10,12 @@ export function subscribeRunEvents(
   handlers: EventStreamHandlers,
   options?: Omit<EventStreamOptions, "EventSourceImpl">,
 ) {
-  return openRunEventStream((after) => eventsUrl(runId, after), handlers, options);
+  return openRunEventStream(
+    async (after) => {
+      const { ticket } = await createEventsTicket(runId);
+      return eventsUrl(runId, after, ticket);
+    },
+    handlers,
+    options,
+  );
 }

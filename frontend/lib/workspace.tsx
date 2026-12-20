@@ -1,6 +1,14 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import {
   ApiError,
   approvePlan,
@@ -19,6 +27,7 @@ import {
   reviseRun,
   runEvaluations,
 } from "@/lib/api";
+import { onSessionCleared, useAuth } from "@/lib/auth";
 import { subscribeRunEvents } from "@/lib/sse";
 import {
   applyActivityToGraph,
@@ -47,7 +56,9 @@ import type {
 } from "@/lib/types";
 
 type Cache = {
+  ownerId: string | null;
   runs: Run[];
+  runsMineOnly: boolean;
   graphs: Record<string, Graph>;
   reports: Record<string, Report>;
   traces: Record<string, RunTrace>;
@@ -64,6 +75,7 @@ type Cache = {
 
 type Workspace = {
   runs: Run[];
+  runsMineOnly: boolean;
   evaluations: EvaluationFixture;
   evaluationScope: EvaluationScope;
   health: HealthStatus | null;
@@ -79,13 +91,17 @@ type Workspace = {
   approvalFor: (id: string) => ApprovalDecision | undefined;
   watchRun: (id: string) => () => void;
   startRun: (input: { question: string; config: RunConfig }) => Promise<Run>;
+  setRunsMineOnly: (mine: boolean) => Promise<void>;
   recordApproval: (
     id: string,
     decision: ApprovalDecision["decision"],
     note: string,
     options?: ApprovalDecisionOptions,
   ) => Promise<void>;
-  approvePlanRun: (id: string, input: Omit<ApprovePlanInput, "planSnapshotHash">) => Promise<boolean>;
+  approvePlanRun: (
+    id: string,
+    input: Omit<ApprovePlanInput, "planSnapshotHash">,
+  ) => Promise<boolean>;
   replanRunRequest: (id: string, note: string) => Promise<boolean>;
   previewControl: (id: string, status: RunStatus, note?: string) => Promise<void>;
   setEvaluationScope: (scope: EvaluationScope) => Promise<void>;
@@ -115,25 +131,32 @@ const emptyEvaluations: EvaluationFixture = {
   },
 };
 
+function createEmptyCache(ownerId: string | null = null): Cache {
+  return {
+    ownerId,
+    runs: [],
+    runsMineOnly: false,
+    graphs: {},
+    reports: {},
+    traces: {},
+    activity: {},
+    missing: {},
+    disconnected: {},
+    evaluations: null,
+    evaluationScope: "all",
+    health: null,
+    decisions: {},
+    notice: "",
+    loadError: "",
+  };
+}
+
 const listeners = new Set<() => void>();
-let cache: Cache = {
-  runs: [],
-  graphs: {},
-  reports: {},
-  traces: {},
-  activity: {},
-  missing: {},
-  disconnected: {},
-  evaluations: null,
-  evaluationScope: "all",
-  health: null,
-  decisions: {},
-  notice: "",
-  loadError: "",
-};
+let cache: Cache = createEmptyCache(null);
 const elapsedSeeds = new Map<string, number>();
 const refreshInFlight = new Map<string, Promise<void>>();
 const refreshQueued = new Map<string, Promise<void>>();
+let activeSessionEpoch = 0;
 
 function emit() {
   listeners.forEach((listener) => listener());
@@ -141,6 +164,15 @@ function emit() {
 
 function update(patch: Partial<Cache>) {
   cache = { ...cache, ...patch };
+  emit();
+}
+
+export function resetWorkspaceCache(nextOwnerId: string | null = null) {
+  activeSessionEpoch += 1;
+  elapsedSeeds.clear();
+  refreshInFlight.clear();
+  refreshQueued.clear();
+  cache = createEmptyCache(nextOwnerId);
   emit();
 }
 
@@ -182,12 +214,14 @@ function patchNode(runId: string, event: ActivityEvent) {
 }
 
 async function runRefresh(id: string) {
+  const epoch = activeSessionEpoch;
   try {
     const [run, graph, trace] = await Promise.all([
       getRun(id),
       getGraph(id),
       getTrace(id).catch(() => null),
     ]);
+    if (epoch !== activeSessionEpoch) return;
     const cached = cache.runs.find((item) => item.id === run.id);
     if (isStaleRunUpdate(cached, run)) {
       return;
@@ -205,14 +239,19 @@ async function runRefresh(id: string) {
     if (run.hasReport && !cache.reports[id]) {
       try {
         const report = await getReport(id);
+        if (epoch !== activeSessionEpoch) return;
         update({ reports: { ...cache.reports, [id]: report } });
       } catch (error) {
         if (!(error instanceof ApiError) || error.status !== 404) throw error;
       }
     }
   } catch (error) {
+    if (epoch !== activeSessionEpoch) return;
     if (error instanceof ApiError && error.status === 404) {
       update({ missing: { ...cache.missing, [id]: true } });
+      return;
+    }
+    if (error instanceof ApiError && error.status === 401) {
       return;
     }
     update({ loadError: error instanceof Error ? error.message : "The API is unreachable." });
@@ -238,25 +277,27 @@ function refreshRun(id: string): Promise<void> {
   return promise;
 }
 
-const actions = {
+const baseActions = {
   watchRun(id: string) {
+    const epoch = activeSessionEpoch;
     void refreshRun(id);
     let eventRefreshTimer: number | null = null;
     const scheduleEventRefresh = () => {
-      if (eventRefreshTimer !== null) return;
+      if (eventRefreshTimer !== null || epoch !== activeSessionEpoch) return;
       eventRefreshTimer = window.setTimeout(() => {
         eventRefreshTimer = null;
-        void refreshRun(id);
+        if (epoch === activeSessionEpoch) void refreshRun(id);
       }, 50);
     };
     const timer = window.setInterval(() => {
-      void refreshRun(id);
+      if (epoch === activeSessionEpoch) void refreshRun(id);
     }, 1500);
     const existingEvents = cache.activity[id] ?? [];
     const stopEvents = subscribeRunEvents(
       id,
       {
         onEvent: (event) => {
+          if (epoch !== activeSessionEpoch) return;
           const current = cache.activity[id] ?? [];
           const next = mergeActivityEvents(current, event);
           if (next === current) return;
@@ -265,11 +306,15 @@ const actions = {
           scheduleEventRefresh();
         },
         onOpen: () => {
+          if (epoch !== activeSessionEpoch) return;
           const disconnected = { ...cache.disconnected };
           delete disconnected[id];
           update({ disconnected });
         },
-        onDisconnect: () => update({ disconnected: { ...cache.disconnected, [id]: true } }),
+        onDisconnect: () => {
+          if (epoch !== activeSessionEpoch) return;
+          update({ disconnected: { ...cache.disconnected, [id]: true } });
+        },
       },
       {
         after: lastActivitySequence(existingEvents),
@@ -290,6 +335,22 @@ const actions = {
     rememberRun(run);
     update({ notice: "" });
     return run;
+  },
+  async setRunsMineOnly(mine: boolean) {
+    const epoch = activeSessionEpoch;
+    update({ runsMineOnly: mine });
+    try {
+      const listed = await listRuns({ mine });
+      if (epoch !== activeSessionEpoch) return;
+      update({
+        runs: listed.runs.map(withClock),
+        loadError: "",
+      });
+    } catch (error) {
+      if (epoch !== activeSessionEpoch) return;
+      if (error instanceof ApiError && error.status === 401) return;
+      update({ loadError: error instanceof Error ? error.message : "The API is unreachable." });
+    }
   },
   async recordApproval(
     id: string,
@@ -376,99 +437,168 @@ const actions = {
       update({ notice: error instanceof Error ? error.message : "That control was rejected." });
     }
   },
-  async refreshEvaluations(scope?: EvaluationScope) {
-    const target = scope ?? cache.evaluationScope;
-    try {
-      const evaluations = await getEvaluations(target);
-      update({ evaluations, evaluationScope: target, loadError: "" });
-    } catch (error) {
-      update({ loadError: error instanceof Error ? error.message : "The API is unreachable." });
-    }
-  },
-  async setEvaluationScope(scope: EvaluationScope) {
-    update({ evaluationScope: scope });
-    await actions.refreshEvaluations(scope);
-  },
-  async runBenchmarks(input: EvaluationRunRequest) {
-    const response = await runEvaluations({ autoApprove: true, ...input });
-    const count = Object.keys(response.runIds).length;
-    const modeLabel = response.mode === "demo" ? "simulated" : "live";
-    update({
-      notice: `Started ${count} ${modeLabel} benchmark ${count === 1 ? "run" : "runs"}.`,
-    });
-    const [listed, evaluations] = await Promise.all([
-      listRuns(),
-      getEvaluations(cache.evaluationScope),
-    ]);
-    update({
-      runs: mergeListedRuns(cache.runs, listed.runs).map(withClock),
-      evaluations,
-      loadError: "",
-    });
-    return response;
-  },
-  async exportEvaluations(scope?: EvaluationScope) {
-    const target = scope ?? cache.evaluationScope;
-    try {
-      await downloadEvaluationsExport(target);
-      update({ notice: "Exported evaluation results." });
-    } catch (error) {
-      update({ notice: error instanceof Error ? error.message : "Export failed." });
-    }
-  },
   announce(message: string) {
     update({ notice: message });
   },
 };
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
+  const { status, user, isAdmin } = useAuth();
   const snapshot = useSyncExternalStore(subscribe, readCache, readCache);
 
   useEffect(() => {
+    return onSessionCleared(() => {
+      resetWorkspaceCache(null);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (status === "loading") return;
+    if (status !== "authenticated" || !user) {
+      if (cache.ownerId !== null || cache.runs.length > 0 || cache.evaluations !== null) {
+        resetWorkspaceCache(null);
+      }
+      return;
+    }
+
+    if (cache.ownerId !== user.id) {
+      resetWorkspaceCache(user.id);
+    }
+
+    const epoch = activeSessionEpoch;
     let stop = false;
     void (async () => {
       try {
-        const [health, listed, evaluations] = await Promise.all([
+        const [health, listed] = await Promise.all([
           getHealth(),
-          listRuns(),
-          getEvaluations(cache.evaluationScope),
+          listRuns({ mine: isAdmin ? cache.runsMineOnly : false }),
         ]);
-        if (stop) return;
+        if (stop || epoch !== activeSessionEpoch) return;
         update({
+          ownerId: user.id,
           health,
+          runs: mergeListedRuns(cache.runs, listed.runs).map(withClock),
+          loadError: "",
+        });
+      } catch (error) {
+        if (stop || epoch !== activeSessionEpoch) return;
+        if (error instanceof ApiError && error.status === 401) return;
+        update({
+          loadError: error instanceof Error ? error.message : "The API is unreachable.",
+        });
+      }
+    })();
+
+    return () => {
+      stop = true;
+    };
+  }, [isAdmin, status, user]);
+
+  const refreshEvaluations = useCallback(
+    async (scope?: EvaluationScope) => {
+      if (!isAdmin) return;
+      const epoch = activeSessionEpoch;
+      const target = scope ?? cache.evaluationScope;
+      try {
+        const evaluations = await getEvaluations(target);
+        if (epoch !== activeSessionEpoch) return;
+        update({ evaluations, evaluationScope: target, loadError: "" });
+      } catch (error) {
+        if (epoch !== activeSessionEpoch) return;
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) return;
+        update({ loadError: error instanceof Error ? error.message : "The API is unreachable." });
+      }
+    },
+    [isAdmin],
+  );
+
+  const setEvaluationScope = useCallback(
+    async (scope: EvaluationScope) => {
+      if (!isAdmin) return;
+      update({ evaluationScope: scope });
+      await refreshEvaluations(scope);
+    },
+    [isAdmin, refreshEvaluations],
+  );
+
+  const runBenchmarks = useCallback(
+    async (input: EvaluationRunRequest): Promise<EvaluationRunResponse> => {
+      if (!isAdmin) {
+        throw new ApiError(403, "Administrator access is required to run benchmarks.");
+      }
+      const epoch = activeSessionEpoch;
+      const response = await runEvaluations({ autoApprove: true, ...input });
+      const count = Object.keys(response.runIds).length;
+      const modeLabel = response.mode === "demo" ? "simulated" : "live";
+      update({
+        notice: `Started ${count} ${modeLabel} benchmark ${count === 1 ? "run" : "runs"}.`,
+      });
+      const [listed, evaluations] = await Promise.all([
+        listRuns({ mine: cache.runsMineOnly }),
+        getEvaluations(cache.evaluationScope),
+      ]);
+      if (epoch === activeSessionEpoch) {
+        update({
           runs: mergeListedRuns(cache.runs, listed.runs).map(withClock),
           evaluations,
           loadError: "",
         });
-      } catch (error) {
-        if (!stop) update({ loadError: error instanceof Error ? error.message : "The API is unreachable." });
       }
-    })();
-    return () => {
-      stop = true;
-    };
-  }, []);
+      return response;
+    },
+    [isAdmin],
+  );
+
+  const exportEvaluations = useCallback(
+    async (scope?: EvaluationScope) => {
+      if (!isAdmin) return;
+      const target = scope ?? cache.evaluationScope;
+      try {
+        await downloadEvaluationsExport(target);
+        update({ notice: "Exported evaluation results." });
+      } catch (error) {
+        update({ notice: error instanceof Error ? error.message : "Export failed." });
+      }
+    },
+    [isAdmin],
+  );
 
   const value = useMemo<Workspace>(() => {
-    const evaluations = snapshot.evaluations ?? emptyEvaluations;
+    const owned = status === "authenticated" && Boolean(user) && snapshot.ownerId === user?.id;
+    const runs = owned ? snapshot.runs.map(withClock) : [];
+    const evaluations = owned && isAdmin && snapshot.evaluations ? snapshot.evaluations : emptyEvaluations;
     return {
-      ...actions,
-      runs: snapshot.runs.map(withClock),
+      ...baseActions,
+      runs,
+      runsMineOnly: owned ? snapshot.runsMineOnly : false,
       evaluations,
       evaluationScope: snapshot.evaluationScope,
-      health: snapshot.health,
-      notice: snapshot.notice,
-      loadError: snapshot.loadError,
-      getRun: (id) => snapshot.runs.find((run) => run.id === id),
-      getGraph: (id) => snapshot.graphs[id],
-      getTrace: (id) => snapshot.traces[id],
-      getActivity: (id) => snapshot.activity[id] ?? [],
-      getReport: (id) => snapshot.reports[id],
-      isMissing: (id) => Boolean(snapshot.missing[id]),
-      isDisconnected: (id) => Boolean(snapshot.disconnected[id]),
-      approvalFor: (id) => snapshot.decisions[id],
+      health: owned ? snapshot.health : null,
+      notice: owned ? snapshot.notice : "",
+      loadError: owned ? snapshot.loadError : "",
+      getRun: (id) => (owned ? snapshot.runs.find((run) => run.id === id) : undefined),
+      getGraph: (id) => (owned ? snapshot.graphs[id] : undefined),
+      getTrace: (id) => (owned ? snapshot.traces[id] : undefined),
+      getActivity: (id) => (owned ? snapshot.activity[id] ?? [] : []),
+      getReport: (id) => (owned ? snapshot.reports[id] : undefined),
+      isMissing: (id) => (owned ? Boolean(snapshot.missing[id]) : false),
+      isDisconnected: (id) => (owned ? Boolean(snapshot.disconnected[id]) : false),
+      approvalFor: (id) => (owned ? snapshot.decisions[id] : undefined),
+      setEvaluationScope,
+      refreshEvaluations,
+      runBenchmarks,
+      exportEvaluations,
     };
-  }, [snapshot]);
+  }, [
+    exportEvaluations,
+    isAdmin,
+    refreshEvaluations,
+    runBenchmarks,
+    setEvaluationScope,
+    snapshot,
+    status,
+    user,
+  ]);
 
   useEffect(() => {
     if (!snapshot.notice) return;

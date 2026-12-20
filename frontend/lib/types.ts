@@ -599,3 +599,26 @@ export type ControlPreview = {
   status: RunStatus;
   note: string;
 };
+
+export type UserRole = "user" | "admin";
+
+export type AuthUser = {
+  id: string;
+  email: string;
+  name: string | null;
+  role: UserRole;
+  hasPassword: boolean;
+  providers: string[];
+  createdAt: string;
+};
+
+export type AuthSession = {
+  authenticated: boolean;
+  user: AuthUser | null;
+  googleOAuthEnabled: boolean;
+};
+
+export type SseTicketResponse = {
+  ticket: string;
+  expiresIn: number;
+};
