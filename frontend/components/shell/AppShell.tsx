@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { Sidebar } from "@/components/shell/Sidebar";
 import { TopBar } from "@/components/shell/TopBar";
+import { ToastViewport } from "@/components/ui/ToastViewport";
 import { RequireAuth } from "@/lib/auth";
 import { isPublicShellPath } from "@/lib/auth-helpers";
 import { cx } from "@/lib/cx";
@@ -34,6 +35,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             {children}
           </main>
         </div>
+        <ToastViewport />
       </div>
     </RequireAuth>
   );

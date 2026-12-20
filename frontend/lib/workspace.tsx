@@ -1,5 +1,6 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import {
   createContext,
   useCallback,
@@ -28,7 +29,13 @@ import {
   runEvaluations,
 } from "@/lib/api";
 import { onSessionCleared, useAuth } from "@/lib/auth";
+import {
+  hasActiveRuns,
+  hasNonTerminalRuns,
+  RunStatusTracker,
+} from "@/lib/run-notifications";
 import { subscribeRunEvents } from "@/lib/sse";
+import { toastStore } from "@/lib/toast-store";
 import {
   applyActivityToGraph,
   isStaleRunUpdate,
@@ -151,12 +158,19 @@ function createEmptyCache(ownerId: string | null = null): Cache {
   };
 }
 
+const BACKGROUND_POLL_INTERVAL_MS = 4500;
+const FOCUS_REFRESH_COOLDOWN_MS = 1000;
+
 const listeners = new Set<() => void>();
 let cache: Cache = createEmptyCache(null);
 const elapsedSeeds = new Map<string, number>();
 const refreshInFlight = new Map<string, Promise<void>>();
 const refreshQueued = new Map<string, Promise<void>>();
+const runStatusTracker = new RunStatusTracker();
 let activeSessionEpoch = 0;
+let activePathname = "";
+let listPollInFlight: Promise<void> | null = null;
+let lastListPollAtMs = 0;
 
 function emit() {
   listeners.forEach((listener) => listener());
@@ -167,11 +181,54 @@ function update(patch: Partial<Cache>) {
   emit();
 }
 
+function currentPathname(): string {
+  if (typeof window !== "undefined") return window.location.pathname;
+  return activePathname;
+}
+
+function emitRunTransitions(runs: readonly Run[]) {
+  if (!runStatusTracker.isHydrated()) {
+    for (const run of runs) {
+      runStatusTracker.recordSilent(run);
+    }
+    return;
+  }
+  const { notifications, resolvedRunIds } = runStatusTracker.observe(runs, {
+    pathname: currentPathname(),
+    ownerId: cache.ownerId,
+  });
+  for (const runId of resolvedRunIds) {
+    toastStore.dismissByRun(runId, {
+      onlyStatuses: ["WAITING_PLAN_APPROVAL", "WAITING_APPROVAL"],
+    });
+  }
+  for (const item of notifications) {
+    toastStore.push({
+      dedupeKey: item.dedupeKey,
+      runId: item.runId,
+      runStatus: item.status,
+      kind: item.kind,
+      title: item.title,
+      description: item.description,
+      meta: item.meta,
+      durationMs: item.durationMs,
+      action: {
+        label: item.actionLabel,
+        href: item.actionHref,
+      },
+    });
+  }
+}
+
 export function resetWorkspaceCache(nextOwnerId: string | null = null) {
   activeSessionEpoch += 1;
   elapsedSeeds.clear();
   refreshInFlight.clear();
   refreshQueued.clear();
+  listPollInFlight = null;
+  lastListPollAtMs = 0;
+  runStatusTracker.reset(nextOwnerId);
+  toastStore.clear();
   cache = createEmptyCache(nextOwnerId);
   emit();
 }
@@ -228,7 +285,9 @@ async function runRefresh(id: string) {
     }
     const missing = { ...cache.missing };
     delete missing[run.id];
-    const runs = upsertRun(cache.runs, withClock(run));
+    const clocked = withClock(run);
+    const runs = upsertRun(cache.runs, clocked);
+    emitRunTransitions([clocked]);
     update({
       runs,
       missing,
@@ -274,6 +333,34 @@ function refreshRun(id: string): Promise<void> {
     refreshInFlight.delete(id);
   });
   refreshInFlight.set(id, promise);
+  return promise;
+}
+
+function pollRunsList(mine: boolean, options?: { minIntervalMs?: number }): Promise<void> {
+  if (listPollInFlight) return listPollInFlight;
+  const minInterval = options?.minIntervalMs ?? 0;
+  if (minInterval > 0 && Date.now() - lastListPollAtMs < minInterval) {
+    return Promise.resolve();
+  }
+  const epoch = activeSessionEpoch;
+  lastListPollAtMs = Date.now();
+  const promise = (async () => {
+    try {
+      const listed = await listRuns({ mine });
+      if (epoch !== activeSessionEpoch) return;
+      const nextRuns = mergeListedRuns(cache.runs, listed.runs).map(withClock);
+      emitRunTransitions(nextRuns);
+      update({ runs: nextRuns, loadError: "" });
+    } catch (error) {
+      if (epoch !== activeSessionEpoch) return;
+      if (error instanceof ApiError && error.status === 401) return;
+    }
+  })().finally(() => {
+    if (listPollInFlight === promise) {
+      listPollInFlight = null;
+    }
+  });
+  listPollInFlight = promise;
   return promise;
 }
 
@@ -333,6 +420,7 @@ const baseActions = {
   async startRun({ question, config }: { question: string; config: RunConfig }) {
     const run = await createRun(question, config);
     rememberRun(run);
+    runStatusTracker.recordSilent(run);
     update({ notice: "" });
     return run;
   },
@@ -342,8 +430,10 @@ const baseActions = {
     try {
       const listed = await listRuns({ mine });
       if (epoch !== activeSessionEpoch) return;
+      const nextRuns = listed.runs.map(withClock);
+      emitRunTransitions(nextRuns);
       update({
-        runs: listed.runs.map(withClock),
+        runs: nextRuns,
         loadError: "",
       });
     } catch (error) {
@@ -372,6 +462,7 @@ const baseActions = {
               targetTaskIds: options?.targetTaskIds,
             });
       rememberRun(run);
+      emitRunTransitions([run]);
       update({
         decisions: {
           ...cache.decisions,
@@ -398,6 +489,7 @@ const baseActions = {
       };
       const run = await approvePlan(id, payload);
       rememberRun(run);
+      emitRunTransitions([run]);
       update({ notice: "Plan approved. Starting research." });
       await refreshRun(id);
       return true;
@@ -415,6 +507,7 @@ const baseActions = {
     try {
       const run = await replanRun(id, note, planSnapshotHash);
       rememberRun(run);
+      emitRunTransitions([run]);
       update({ notice: "Re-plan requested." });
       await refreshRun(id);
       return true;
@@ -432,6 +525,12 @@ const baseActions = {
     try {
       const run = await postControl(id, action);
       rememberRun(run);
+      if (action === "pause" || action === "cancel") {
+        runStatusTracker.recordSilent(run);
+        toastStore.dismissByRun(id);
+      } else {
+        emitRunTransitions([run]);
+      }
       await refreshRun(id);
     } catch (error) {
       update({ notice: error instanceof Error ? error.message : "That control was rejected." });
@@ -443,8 +542,13 @@ const baseActions = {
 };
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
   const { status, user, isAdmin } = useAuth();
   const snapshot = useSyncExternalStore(subscribe, readCache, readCache);
+
+  useEffect(() => {
+    activePathname = pathname;
+  }, [pathname]);
 
   useEffect(() => {
     return onSessionCleared(() => {
@@ -474,10 +578,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           listRuns({ mine: isAdmin ? cache.runsMineOnly : false }),
         ]);
         if (stop || epoch !== activeSessionEpoch) return;
+        const nextRuns = mergeListedRuns(cache.runs, listed.runs).map(withClock);
+        runStatusTracker.seed(nextRuns, user.id);
+        lastListPollAtMs = Date.now();
         update({
           ownerId: user.id,
           health,
-          runs: mergeListedRuns(cache.runs, listed.runs).map(withClock),
+          runs: nextRuns,
           loadError: "",
         });
       } catch (error) {
@@ -493,6 +600,65 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       stop = true;
     };
   }, [isAdmin, status, user]);
+
+  const owned = status === "authenticated" && Boolean(user) && snapshot.ownerId === user?.id;
+  const hasActive = owned && hasActiveRuns(snapshot.runs);
+  const hasNonTerminal = owned && hasNonTerminalRuns(snapshot.runs);
+  const pollMineOnly = isAdmin ? snapshot.runsMineOnly : false;
+
+  useEffect(() => {
+    if (!owned || !hasActive) return;
+
+    let intervalId: number | null = null;
+    const stopInterval = () => {
+      if (intervalId !== null) {
+        window.clearInterval(intervalId);
+        intervalId = null;
+      }
+    };
+    const startInterval = () => {
+      if (intervalId !== null || document.visibilityState === "hidden") return;
+      intervalId = window.setInterval(() => {
+        if (document.visibilityState === "hidden") {
+          stopInterval();
+          return;
+        }
+        void pollRunsList(pollMineOnly);
+      }, BACKGROUND_POLL_INTERVAL_MS);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        stopInterval();
+      } else {
+        void pollRunsList(pollMineOnly, { minIntervalMs: FOCUS_REFRESH_COOLDOWN_MS });
+        startInterval();
+      }
+    };
+
+    startInterval();
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      stopInterval();
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [hasActive, owned, pollMineOnly]);
+
+  useEffect(() => {
+    if (!owned || !hasNonTerminal) return;
+
+    const handleReturn = () => {
+      if (document.visibilityState === "hidden") return;
+      void pollRunsList(pollMineOnly, { minIntervalMs: FOCUS_REFRESH_COOLDOWN_MS });
+    };
+
+    window.addEventListener("focus", handleReturn);
+    document.addEventListener("visibilitychange", handleReturn);
+    return () => {
+      window.removeEventListener("focus", handleReturn);
+      document.removeEventListener("visibilitychange", handleReturn);
+    };
+  }, [hasNonTerminal, owned, pollMineOnly]);
 
   const refreshEvaluations = useCallback(
     async (scope?: EvaluationScope) => {
@@ -538,8 +704,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         getEvaluations(cache.evaluationScope),
       ]);
       if (epoch === activeSessionEpoch) {
+        const nextRuns = mergeListedRuns(cache.runs, listed.runs).map(withClock);
+        emitRunTransitions(nextRuns);
         update({
-          runs: mergeListedRuns(cache.runs, listed.runs).map(withClock),
+          runs: nextRuns,
           evaluations,
           loadError: "",
         });
@@ -564,7 +732,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<Workspace>(() => {
-    const owned = status === "authenticated" && Boolean(user) && snapshot.ownerId === user?.id;
     const runs = owned ? snapshot.runs.map(withClock) : [];
     const evaluations = owned && isAdmin && snapshot.evaluations ? snapshot.evaluations : emptyEvaluations;
     return {
@@ -592,12 +759,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }, [
     exportEvaluations,
     isAdmin,
+    owned,
     refreshEvaluations,
     runBenchmarks,
     setEvaluationScope,
     snapshot,
-    status,
-    user,
   ]);
 
   useEffect(() => {
