@@ -1,12 +1,14 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { usePreference } from "@ui-sdk/react/preferences";
 import { LogOut, Moon, PanelLeftClose, PanelLeftOpen, Plus, Sun } from "lucide-react";
 import { Mark } from "@/components/shell/Mark";
 import { primaryNav, settingsNav } from "@/components/shell/nav";
+import { getBillingSummary } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { getVisibleNavItems, userDisplayName, userInitials } from "@/lib/auth-helpers";
 import { sidebarPreference, themePreference } from "@/lib/preferences";
@@ -17,6 +19,25 @@ export function Sidebar() {
   const router = useRouter();
   const { user, isAdmin, logout } = useAuth();
   const { health } = useWorkspace();
+  const [proBadge, setProBadge] = useState(false);
+
+  useEffect(() => {
+    if (!user || isAdmin) return;
+    let active = true;
+    getBillingSummary()
+      .then((sum) => {
+        if (!active) return;
+        setProBadge(Boolean(sum.billingEnabled && sum.planTier === "pro"));
+      })
+      .catch(() => {
+        if (active) setProBadge(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAdmin, user]);
+
+  const showProBadge = Boolean(user && !isAdmin && proBadge);
   const { value: theme } = usePreference(themePreference);
   const { value: sidebarMode } = usePreference(sidebarPreference);
   const showDemo = health?.demoMode !== false;
@@ -121,7 +142,11 @@ export function Sidebar() {
                 <span className="sidebar-account-copy">
                   <span className="sidebar-account-name-row">
                     <span className="sidebar-account-name">{displayName}</span>
-                    {isAdmin ? <span className="role-pill role-pill-admin">Admin</span> : null}
+                    {isAdmin ? (
+                      <span className="role-pill role-pill-admin">Admin</span>
+                    ) : showProBadge ? (
+                      <span className="plan-pill plan-pill-pro">Pro</span>
+                    ) : null}
                   </span>
                   <span className="sidebar-account-email">{user.email}</span>
                 </span>

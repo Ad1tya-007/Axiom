@@ -13,6 +13,7 @@ export const PROTECTED_PATH_PREFIXES = [
 
 export const PUBLIC_SHELL_PATHS = [
   "/",
+  "/pricing",
   "/login",
   "/signup",
   "/forgot-password",

@@ -4795,6 +4795,334 @@ ol.dossier-list {
   justify-content: center;
 }
 
+/* Billing, pricing, and quota surfaces */
+.plan-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-default);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.plan-pill-pro {
+  border-color: color-mix(in srgb, var(--signal) 42%, transparent);
+  background: var(--signal-soft);
+  color: var(--signal);
+}
+
+.plan-pill-warning {
+  border-color: color-mix(in srgb, var(--status-warning) 45%, transparent);
+  background: color-mix(in srgb, var(--status-warning) 12%, transparent);
+  color: var(--status-warning);
+}
+
+.banner-info {
+  border: 1px solid color-mix(in srgb, var(--status-info) 35%, transparent);
+  background: color-mix(in srgb, var(--status-info) 10%, var(--surface-raised));
+  color: var(--text-primary);
+}
+
+.pricing-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.pricing-head-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.pricing-interval-wrap {
+  flex-shrink: 0;
+}
+
+.pricing-save-pill {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--signal-soft);
+  color: var(--signal);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.pricing-tiers-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+}
+
+.pricing-card {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.pricing-card-featured {
+  border-color: color-mix(in srgb, var(--signal) 45%, var(--border-default));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--signal) 14%, transparent), var(--shadow-card);
+}
+
+.pricing-badge-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pricing-tier-name {
+  margin: 6px 0 0;
+  font-family: var(--font-serif);
+  font-size: 26px;
+  font-weight: 500;
+  line-height: 1.15;
+  color: var(--text-primary);
+}
+
+.pricing-price-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.pricing-amount {
+  font-family: var(--font-serif);
+  font-size: 38px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--text-primary);
+}
+
+.pricing-feature-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  flex: 1;
+}
+
+.pricing-feature-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13.5px;
+  color: var(--text-secondary);
+}
+
+.pricing-feature-list li svg {
+  color: var(--signal);
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+
+.pricing-card-foot {
+  padding-top: 6px;
+}
+
+.pricing-cta-btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.pricing-packs-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pricing-packs-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.pricing-pack-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-1);
+}
+
+.pricing-pack-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.pricing-pack-name {
+  font-size: 14px;
+  color: var(--text-primary);
+}
+
+.pricing-pack-price {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--signal);
+}
+
+.billing-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.billing-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.billing-alert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-default);
+  background: var(--surface-1);
+}
+
+.billing-alert-warning {
+  border-color: color-mix(in srgb, var(--status-warning) 45%, transparent);
+  background: color-mix(in srgb, var(--status-warning) 10%, var(--surface-raised));
+  color: var(--text-primary);
+}
+
+.billing-alert-warning svg {
+  color: var(--status-warning);
+  flex-shrink: 0;
+}
+
+.billing-alert-info {
+  border-color: color-mix(in srgb, var(--status-info) 38%, transparent);
+  background: color-mix(in srgb, var(--status-info) 9%, var(--surface-raised));
+}
+
+.billing-meters-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.billing-meter-card {
+  padding: 12px 14px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-1);
+}
+
+.billing-meter-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.billing-meter-value {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  color: var(--text-primary);
+}
+
+.billing-progress-track {
+  margin-top: 8px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.billing-progress-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--signal);
+  transition: width 200ms ease;
+}
+
+.billing-progress-fill.is-full {
+  background: var(--status-warning);
+}
+
+.billing-actions-panel {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.billing-upgrade-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.billing-btn-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.composer-feedback--billing {
+  border-color: color-mix(in srgb, var(--signal) 42%, var(--border-default));
+  background: color-mix(in srgb, var(--signal) 7%, var(--surface-raised));
+}
+
+.composer-hint-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.composer-quota-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-default);
+  background: var(--surface-1);
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.composer-quota-pill:hover {
+  border-color: var(--signal);
+  color: var(--signal);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

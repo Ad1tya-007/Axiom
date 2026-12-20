@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import Link from "next/link";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@ui-sdk/react/button";
 import {
@@ -29,6 +30,13 @@ import {
   Sparkles,
   Square,
 } from "lucide-react";
+import { getBillingSummary } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import {
+  isBudgetLockedForBilling,
+  isModelLockedForBilling,
+  remainingRunsCopy,
+} from "@/lib/billing";
 import { modelOptions, parseDomainInput } from "@/lib/formatters";
 import {
   readPlanApprovalPreference,
@@ -40,7 +48,7 @@ import {
   validateComposerPrompt,
   type PromptFeedback,
 } from "@/lib/prompt-guard";
-import type { ModelId, RunConfig } from "@/lib/types";
+import type { BillingSummary, ModelId, RunConfig } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 
 const budgets = [
@@ -63,6 +71,7 @@ const starterPrompts = [
 
 export function PromptComposer() {
   const router = useRouter();
+  const { status: authStatus } = useAuth();
   const { startRun } = useWorkspace();
   const [question, setQuestion] = useState("");
   const [depth, setDepth] = useState<RunConfig["depth"]>("standard");
@@ -78,6 +87,24 @@ export function PromptComposer() {
   const [allowedDomainsText, setAllowedDomainsText] = useState("");
   const [blockedDomainsText, setBlockedDomainsText] = useState("");
   const [feedback, setFeedback] = useState<PromptFeedback | null>(null);
+  const [billingSummary, setBillingSummary] = useState<BillingSummary | null>(null);
+
+  useEffect(() => {
+    if (authStatus !== "authenticated") return;
+    let active = true;
+    getBillingSummary()
+      .then((data) => {
+        if (active) setBillingSummary(data);
+      })
+      .catch(() => {
+        /* Non-blocking: composer works normally if billing summary is unavailable. */
+      });
+    return () => {
+      active = false;
+    };
+  }, [authStatus]);
+
+  const usagePill = remainingRunsCopy(billingSummary);
 
   const allowedCount = parseDomainInput(allowedDomainsText).length;
   const blockedCount = parseDomainInput(blockedDomainsText).length;
@@ -197,7 +224,9 @@ export function PromptComposer() {
                 <SelectContent>
                   {budgets.map((option) => (
                     <SelectItem key={option.value} value={option.value}>
-                      {option.label}
+                      {isBudgetLockedForBilling(option.value, billingSummary)
+                        ? `${option.label} · Pro`
+                        : option.label}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -215,7 +244,9 @@ export function PromptComposer() {
                 <SelectContent>
                   {modelOptions.map((option) => (
                     <SelectItem key={option.value} value={option.value}>
-                      {option.label}
+                      {isModelLockedForBilling(option.value, billingSummary)
+                        ? `${option.label} · Pro`
+                        : option.label}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -320,11 +351,29 @@ export function PromptComposer() {
               </button>
             </div>
           ) : null}
+          {feedback.tone === "billing" && feedback.actionHref ? (
+            <div className="composer-feedback-suggestion">
+              <span className="composer-suggestion-text">
+                Your draft question is preserved above so you can continue right after updating your plan.
+              </span>
+              <Link href={feedback.actionHref} className="btn btn-primary btn-sm">
+                {feedback.actionLabel ?? "Upgrade plan"}
+                <ArrowRight aria-hidden="true" width={13} height={13} />
+              </Link>
+            </div>
+          ) : null}
         </div>
       ) : (
-        <p id="composer-hint" className="composer-hint">
-          Stronger models such as gpt-4.1 or gpt-4o produce deeper research plans and cited reports, with higher cost and latency. Press ⌘↵ to submit.
-        </p>
+        <div className="composer-hint-row">
+          <p id="composer-hint" className="composer-hint" style={{ margin: 0 }}>
+            Stronger models such as gpt-4.1 or gpt-4o produce deeper research plans and cited reports, with higher cost and latency. Press ⌘↵ to submit.
+          </p>
+          {usagePill ? (
+            <Link href="/settings#billing" className="composer-quota-pill">
+              {usagePill}
+            </Link>
+          ) : null}
+        </div>
       )}
 
       <div className="starter-strip" aria-label="Suggested research questions">

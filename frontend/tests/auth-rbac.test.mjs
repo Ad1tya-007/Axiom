@@ -64,12 +64,14 @@ test("proxy.ts route redirect logic protects workspace routes and allows public/
   assert.equal(isProtectedPath("/settings"), true);
 
   assert.equal(isProtectedPath("/"), false);
+  assert.equal(isProtectedPath("/pricing"), false);
   assert.equal(isProtectedPath("/login"), false);
   assert.equal(isProtectedPath("/signup"), false);
   assert.equal(isProtectedPath("/forgot-password"), false);
   assert.equal(isProtectedPath("/reset-password"), false);
 
   assert.equal(isPublicShellPath("/"), true);
+  assert.equal(isPublicShellPath("/pricing"), true);
   assert.equal(isPublicShellPath("/login"), true);
   assert.equal(isPublicShellPath("/research"), false);
 
