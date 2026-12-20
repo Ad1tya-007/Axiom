@@ -22,6 +22,8 @@ DEFAULT_PROMPT_GUARD_MODE = "enforce"
 DEFAULT_PROMPT_GUARD_FAIL_MODE = "fail_closed"
 DEFAULT_PROMPT_GUARD_MODEL = "gpt-4o-mini"
 DEFAULT_PROMPT_GUARD_TIMEOUT_SECONDS = 5.0
+DEFAULT_PROMPT_GUARD_AUDIT_DB = True
+DEFAULT_PROMPT_GUARD_STORE_PREVIEW = True
 DEFAULT_RUN_CREATE_RATE_LIMIT = 10
 DEFAULT_RUN_CREATE_RATE_WINDOW_SECONDS = 300
 _VALID_PROMPT_GUARD_MODES = frozenset({"enforce", "shadow", "off"})
@@ -81,6 +83,8 @@ class Settings(BaseModel):
     prompt_guard_fail_mode: str = DEFAULT_PROMPT_GUARD_FAIL_MODE
     prompt_guard_model: str = DEFAULT_PROMPT_GUARD_MODEL
     prompt_guard_timeout_seconds: float = DEFAULT_PROMPT_GUARD_TIMEOUT_SECONDS
+    prompt_guard_audit_db: bool = DEFAULT_PROMPT_GUARD_AUDIT_DB
+    prompt_guard_store_preview: bool = DEFAULT_PROMPT_GUARD_STORE_PREVIEW
     run_create_rate_limit: int = DEFAULT_RUN_CREATE_RATE_LIMIT
     run_create_rate_window_seconds: int = DEFAULT_RUN_CREATE_RATE_WINDOW_SECONDS
 
@@ -329,6 +333,14 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
             _clean(env, "PROMPT_GUARD_TIMEOUT_SECONDS"),
             default=DEFAULT_PROMPT_GUARD_TIMEOUT_SECONDS,
             minimum=0.5,
+        ),
+        prompt_guard_audit_db=_parse_bool(
+            _clean(env, "PROMPT_GUARD_AUDIT_DB"),
+            default=DEFAULT_PROMPT_GUARD_AUDIT_DB,
+        ),
+        prompt_guard_store_preview=_parse_bool(
+            _clean(env, "PROMPT_GUARD_STORE_PREVIEW"),
+            default=DEFAULT_PROMPT_GUARD_STORE_PREVIEW,
         ),
         run_create_rate_limit=_parse_int(
             _clean(env, "RUN_CREATE_RATE_LIMIT"),

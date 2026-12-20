@@ -622,3 +622,78 @@ export type SseTicketResponse = {
   ticket: string;
   expiresIn: number;
 };
+
+export type GuardEventDecision =
+  | "allow"
+  | "reject"
+  | "shadow_reject"
+  | "error_reject"
+  | "error_allow";
+
+export type GuardEventLayer =
+  | "rate_limit"
+  | "deterministic"
+  | "llm_gate"
+  | "secondary_input"
+  | "demo_skip";
+
+export type GuardEventItem = {
+  id: string;
+  createdAt: string;
+  userId: string | null;
+  userEmail: string | null;
+  userName: string | null;
+  decision: GuardEventDecision | string;
+  layer: GuardEventLayer | string;
+  reason: string;
+  mode: "enforce" | "shadow" | "off" | string;
+  confidence: number | null;
+  model: string | null;
+  latencyMs: number;
+  promptTokens: number | null;
+  completionTokens: number | null;
+  promptSha256: string;
+  promptPreview: string | null;
+  matchedRule: string | null;
+  errorSummary: string | null;
+};
+
+export type GuardEventSummary = {
+  totalEvents: number;
+  allowedCount: number;
+  rejectedCount: number;
+  shadowRejectedCount: number;
+  errorCount: number;
+  avgLatencyMs: number;
+  topReasons: { reason: string; count: number }[];
+  byLayer: { layer: string; count: number }[];
+};
+
+export type GuardEventConfig = {
+  mode: string;
+  failMode: string;
+  model: string;
+  auditDbEnabled: boolean;
+  storePreviewEnabled: boolean;
+  rateLimit: number;
+  rateWindowSeconds: number;
+};
+
+export type GuardEventsResponse = {
+  events: GuardEventItem[];
+  nextCursor: string | null;
+  summary: GuardEventSummary;
+  config: GuardEventConfig;
+};
+
+export type GuardEventsQuery = {
+  limit?: number;
+  cursor?: string | null;
+  decision?: GuardEventDecision | "";
+  layer?: GuardEventLayer | "";
+  reason?: string;
+  mode?: "enforce" | "shadow" | "off" | "";
+  userId?: string;
+  q?: string;
+  sinceHours?: number | null;
+};
