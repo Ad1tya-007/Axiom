@@ -17,6 +17,7 @@ from app.main import app
 from app.persistence import session as session_module
 from app.persistence.repositories import ResearchRepository
 from app.persistence.session import get_sessionmaker
+from tests.auth_helpers import authenticate_client
 
 BACKEND = Path(__file__).resolve().parents[2]
 _TERMINAL = {"COMPLETED", "FAILED", "CANCELLED"}
@@ -66,6 +67,7 @@ async def _fault(fault: str) -> None:
 async def _body(fault: str) -> None:
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         created = await client.post(
             "/api/evaluations/run",
             json={"questionIds": ["b01"], "autoApprove": True, "fault": fault},

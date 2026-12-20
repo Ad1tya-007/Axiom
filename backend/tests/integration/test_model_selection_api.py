@@ -23,6 +23,7 @@ from app.persistence import session as session_module
 from app.persistence.repositories import ResearchRepository
 from app.persistence.session import get_sessionmaker
 from app.worker import _drive
+from tests.auth_helpers import authenticate_client
 
 BACKEND = Path(__file__).resolve().parents[2]
 _KEY = "sk-test-not-real"
@@ -63,6 +64,7 @@ def test_create_run_persists_model_and_rejects_invalid_model() -> None:
 async def _api_persistence() -> None:
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         created = await client.post(
             "/api/runs",
             json={
@@ -244,6 +246,7 @@ async def _live_pipeline(monkeypatch) -> None:
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         report = (await client.get(f"/api/runs/{run_id}/report")).json()
         download = await client.get(f"/api/runs/{run_id}/report/download")
     assert download.status_code == 200

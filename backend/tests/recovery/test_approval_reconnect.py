@@ -96,6 +96,13 @@ async def _reconnect_scenario_body() -> None:
         await _wait_health(base_url)
 
         async with httpx.AsyncClient(base_url=base_url, timeout=15.0) as tab1:
+            email = f"reconnect-{uuid.uuid4().hex[:10]}@example.test"
+            password = "correct-horse-battery-staple"
+            signed_up = await tab1.post(
+                "/api/auth/signup",
+                json={"email": email, "password": password, "name": "Reconnect Tester"},
+            )
+            assert signed_up.status_code == 201
             created = await tab1.post(
                 "/api/runs",
                 json={
@@ -181,6 +188,11 @@ async def _reconnect_scenario_body() -> None:
 
         # Tab 2 opens fresh (new HTTP client, empty memory) after the worker has restarted.
         async with httpx.AsyncClient(base_url=base_url, timeout=15.0) as tab2:
+            logged_in = await tab2.post(
+                "/api/auth/login",
+                json={"email": email, "password": password},
+            )
+            assert logged_in.status_code == 200
             after_detail = (await tab2.get(f"/api/runs/{run_id}")).json()
             after_graph = (await tab2.get(f"/api/runs/{run_id}/graph")).json()
             after_events = await _read_live_sse_until(

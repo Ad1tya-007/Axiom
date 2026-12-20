@@ -15,6 +15,7 @@ from app.orchestration.coordinator import plan_claimed, run_research
 from app.persistence import session as session_module
 from app.persistence.repositories import ResearchRepository
 from app.persistence.session import get_sessionmaker
+from tests.auth_helpers import authenticate_client
 
 BACKEND = Path(__file__).resolve().parents[2]
 _CONFIG = {"depth": "survey", "sources": "primary", "budget": "standard"}
@@ -56,6 +57,7 @@ async def _gate_body() -> None:
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         detail = (await client.get(f"/api/runs/{run_id}")).json()
         assert detail["backendStatus"] == "WAITING_APPROVAL"
         assert detail["status"] == "awaiting_review"
@@ -92,6 +94,7 @@ async def _gate_body() -> None:
     async with maker() as session:
         assert await ResearchRepository(session).submit_for_approval(second) is not None
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         revised = await client.post(
             f"/api/runs/{second}/revise",
             json={"note": "Fetch the primary note that defines the replay bound."},

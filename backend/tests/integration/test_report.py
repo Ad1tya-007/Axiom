@@ -19,6 +19,7 @@ from app.persistence import session as session_module
 from app.persistence.models import Report, ResearchRun
 from app.persistence.repositories import ResearchRepository
 from app.persistence.session import get_sessionmaker
+from tests.auth_helpers import authenticate_client
 
 BACKEND = Path(__file__).resolve().parents[2]
 _CONFIG = {"depth": "survey", "sources": "primary", "budget": "standard"}
@@ -52,6 +53,7 @@ async def _report_body() -> None:
     run_id = await _approved("How does Postgres replay a WAL record after a crash?")
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         missing = await client.get(f"/api/runs/{run_id}/report")
         assert missing.status_code == 404
         maker = get_sessionmaker()
@@ -89,6 +91,7 @@ async def _report_body() -> None:
 
     waiting = await _researched("A run that has not been approved")
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         assert (await client.get(f"/api/runs/{waiting}/report")).status_code == 404
 
 

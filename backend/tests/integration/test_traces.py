@@ -13,6 +13,7 @@ from httpx import ASGITransport, AsyncClient
 
 from app.main import app
 from app.persistence import session as session_module
+from tests.auth_helpers import authenticate_client
 
 BACKEND = Path(__file__).resolve().parents[2]
 _REQUIRED = ("run.create", "plan.validate", "tool.web_search", "checkpoint.save", "transition", "report.validate")
@@ -36,6 +37,7 @@ async def _body() -> None:
 async def _run() -> None:
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         created = await client.post(
             "/api/evaluations/run",
             json={"questionIds": ["b01"], "autoApprove": True},
@@ -63,6 +65,15 @@ async def _run() -> None:
                 if status in {"COMPLETED", "FAILED", "CANCELLED"}:
                     break
                 await asyncio.sleep(0.3)
+            if status == "COMPLETED":
+                span_file = BACKEND / "traces" / f"{run_id}.jsonl"
+                flush_deadline = time.time() + 5
+                while time.time() < flush_deadline:
+                    if span_file.exists() and '"checkpoint.save"' in span_file.read_text(
+                        encoding="utf-8"
+                    ):
+                        break
+                    await asyncio.sleep(0.1)
         finally:
             if worker.poll() is None:
                 worker.terminate()

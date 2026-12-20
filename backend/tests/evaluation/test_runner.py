@@ -16,6 +16,7 @@ from app.evaluation.dataset import QUESTIONS, SUITE_VERSION
 from app.evaluation.runner import auto_approve_enabled, select_questions
 from app.main import app
 from app.persistence import session as session_module
+from tests.auth_helpers import authenticate_client
 
 BACKEND = Path(__file__).resolve().parents[2]
 
@@ -71,6 +72,7 @@ async def _one_question() -> None:
 async def _one_question_body() -> None:
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         before = await client.get("/api/evaluations/results")
         assert before.status_code == 200
         body = before.json()
@@ -116,7 +118,7 @@ async def _one_question_body() -> None:
             for _ in range(360):
                 current = await client.get(f"/api/runs/{run_id}")
                 status = current.json()["backendStatus"]
-                if status in {"COMPLETED", "FAILED", "CANCELLED", "WAITING_APPROVAL"}:
+                if status in {"COMPLETED", "FAILED", "CANCELLED"}:
                     break
                 await asyncio.sleep(0.5)
         finally:

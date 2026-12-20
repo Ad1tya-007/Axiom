@@ -21,6 +21,7 @@ from app.evaluation.cost import (
 from app.evaluation.runner import USER_SUITE_VERSION, is_explicitly_simulated, is_simulated_run
 from app.main import app
 from app.persistence import session as session_module
+from tests.auth_helpers import authenticate_client
 
 BACKEND = Path(__file__).resolve().parents[2]
 
@@ -110,6 +111,7 @@ async def _e2e_body() -> None:
 async def _run_scenarios() -> None:
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
         # 1. Start a normal user research run and drive it through approval to COMPLETED.
         created = await client.post(
             "/api/runs",

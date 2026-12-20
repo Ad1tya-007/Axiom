@@ -16,6 +16,11 @@ from asyncpg.exceptions import CheckViolationError, UniqueViolationError
 
 BACKEND = Path(__file__).resolve().parents[2]
 REQUIRED_TABLES = {
+    "users",
+    "oauth_accounts",
+    "user_sessions",
+    "password_reset_tokens",
+    "sse_tickets",
     "research_runs",
     "research_tasks",
     "sources",
@@ -61,6 +66,7 @@ async def _assert_constraints() -> None:
         await _exercise(connection, _null_canonical_urls_are_allowed)
         await _exercise(connection, _confidence_label_is_fixed)
         await _exercise(connection, _tool_status_is_closed)
+        await _auth_constraints(connection)
     finally:
         await connection.close()
 
@@ -237,3 +243,51 @@ async def _tool_status_is_closed(
             run_id,
             str(uuid.uuid4()),
         )
+
+
+async def _auth_constraints(connection: asyncpg.Connection) -> None:
+    transaction = connection.transaction()
+    await transaction.start()
+    try:
+        user_id = uuid.uuid4()
+        email = f"constraint-{user_id.hex[:8]}@example.test"
+        await connection.execute(
+            """
+            INSERT INTO users (id, email, role, is_active, created_at, updated_at)
+            VALUES ($1, $2, 'user', true, now(), now())
+            """,
+            user_id,
+            email,
+        )
+        with pytest.raises(UniqueViolationError):
+            await connection.execute(
+                """
+                INSERT INTO users (id, email, role, is_active, created_at, updated_at)
+                VALUES ($1, $2, 'user', true, now(), now())
+                """,
+                uuid.uuid4(),
+                email,
+            )
+    finally:
+        await transaction.rollback()
+
+    for bad_email, bad_role in [
+        ("UPPER@example.test", "user"),
+        ("lower@example.test", "superadmin"),
+    ]:
+        tx = connection.transaction()
+        await tx.start()
+        try:
+            with pytest.raises(CheckViolationError):
+                await connection.execute(
+                    """
+                    INSERT INTO users (id, email, role, is_active, created_at, updated_at)
+                    VALUES ($1, $2, $3, true, now(), now())
+                    """,
+                    uuid.uuid4(),
+                    bad_email,
+                    bad_role,
+                )
+        finally:
+            await tx.rollback()
+

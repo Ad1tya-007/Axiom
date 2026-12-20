@@ -11,6 +11,7 @@ def install_cors(app: object, settings: Settings | None = None) -> None:
         CORSMiddleware,
         allow_origins=list(resolved.cors_origins),
         allow_origin_regex=resolved.cors_origin_regex,
+        allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
     )

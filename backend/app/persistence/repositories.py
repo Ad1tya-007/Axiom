@@ -159,6 +159,7 @@ class ResearchRepository:
         question: str,
         configuration: dict[str, object],
         llm_model: str | None = None,
+        user_id: uuid.UUID | None = None,
     ) -> ResearchRun:
         now = _now()
         chosen_model = llm_model
@@ -167,6 +168,7 @@ class ResearchRepository:
             chosen_model = candidate or None
         run = ResearchRun(
             id=uuid.uuid4(),
+            user_id=user_id,
             question=question,
             status=RunStatus.CREATED.value,
             configuration=configuration,
@@ -528,11 +530,17 @@ class ResearchRepository:
         return int(count or 0)
 
     async def list_runs(
-        self, *, limit: int, before: tuple[datetime, uuid.UUID] | None = None
+        self,
+        *,
+        limit: int,
+        before: tuple[datetime, uuid.UUID] | None = None,
+        user_id: uuid.UUID | None = None,
     ) -> list[ResearchRun]:
         statement = select(ResearchRun).order_by(
             ResearchRun.created_at.desc(), ResearchRun.id.desc()
         )
+        if user_id is not None:
+            statement = statement.where(ResearchRun.user_id == user_id)
         if before is not None:
             created_at, run_id = before
             statement = statement.where(

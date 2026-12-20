@@ -111,6 +111,7 @@ async def start_suite(
     depth: str = "survey",
     budget: str = "standard",
     mode: str = "auto",
+    user_id: uuid.UUID | None = None,
 ) -> dict[str, object]:
     """Create one research run per question through the normal run path."""
 
@@ -149,6 +150,7 @@ async def start_suite(
             question=item.question,
             configuration=configuration,
             llm_model=model,
+            user_id=user_id,
         )
         run_ids[item.id] = str(run.id)
     return {

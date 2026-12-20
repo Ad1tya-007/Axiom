@@ -10,8 +10,21 @@ import sys
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-_SENSITIVE = ("api_key", "apikey", "authorization", "token", "secret", "password")
-_SENSITIVE_QUERY_KEYS = ("api_key", "apikey", "authorization", "token", "secret", "password", "key", "auth")
+_SENSITIVE = ("api_key", "apikey", "authorization", "token", "secret", "password", "ticket")
+_SENSITIVE_QUERY_KEYS = (
+    "api_key",
+    "apikey",
+    "authorization",
+    "token",
+    "secret",
+    "password",
+    "key",
+    "auth",
+    "ticket",
+    "code",
+    "state",
+    "reset_token",
+)
 _HEADER = re.compile(r"(?i)authorization\s*[:=]\s*\S+(?:\s+\S+)?")
 _BEARER = re.compile(r"(?i)bearer\s+\S+")
 _OPENAI_KEY = re.compile(r"\bsk-[A-Za-z0-9_\-]{6,}\b")

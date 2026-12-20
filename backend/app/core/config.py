@@ -15,6 +15,9 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from pydantic import BaseModel, ConfigDict, SecretStr
 
 DEFAULT_DATABASE_URL = "postgresql+asyncpg://axiom:axiom@localhost:5432/axiom"
+DEFAULT_APP_PUBLIC_URL = "http://localhost:3000"
+DEFAULT_SESSION_COOKIE_NAME = "axiom_session"
+DEFAULT_SESSION_TTL_DAYS = 14
 DEFAULT_CORS_ORIGINS: tuple[str, ...] = (
     "http://localhost:3000",
     "http://127.0.0.1:3000",
@@ -47,6 +50,51 @@ class Settings(BaseModel):
     otel_exporter_otlp_endpoint: str
     demo_mode: bool
     absent_api_keys: tuple[str, ...]
+    app_public_url: str = DEFAULT_APP_PUBLIC_URL
+    axiom_env: str = "development"
+    session_secret: SecretStr = SecretStr("")
+    session_cookie_name: str = DEFAULT_SESSION_COOKIE_NAME
+    session_cookie_secure: bool = False
+    session_ttl_days: int = DEFAULT_SESSION_TTL_DAYS
+    admin_seed_email: str = ""
+    admin_seed_password: SecretStr = SecretStr("")
+    admin_seed_name: str = "Admin"
+    admin_seed_reset_password: bool = False
+    google_client_id: str = ""
+    google_client_secret: SecretStr = SecretStr("")
+    resend_api_key: SecretStr = SecretStr("")
+    email_from: str = ""
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: SecretStr = SecretStr("")
+    smtp_use_tls: bool = True
+
+    @property
+    def google_oauth_enabled(self) -> bool:
+        return bool(self.google_client_id and self.google_client_secret.get_secret_value())
+
+
+def _parse_bool(raw: str, *, default: bool) -> bool:
+    folded = raw.strip().lower()
+    if folded in {"true", "1", "yes"}:
+        return True
+    if folded in {"false", "0", "no"}:
+        return False
+    return default
+
+
+def _parse_int(raw: str, *, default: int, minimum: int = 1) -> int:
+    try:
+        parsed = int(raw.strip())
+    except ValueError:
+        return default
+    return max(minimum, parsed)
+
+
+def _is_local_url(url: str) -> bool:
+    lower = url.lower()
+    return lower.startswith(("http://localhost", "http://127.0.0.1"))
 
 
 def _clean(environ: Mapping[str, str], name: str) -> str:
@@ -189,6 +237,19 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
     cors_origins = parse_cors_origins(_clean(env, "CORS_ORIGINS"))
     cors_origin_regex = _clean(env, "CORS_ORIGIN_REGEX") or None
 
+    app_public_url = (_clean(env, "APP_PUBLIC_URL") or DEFAULT_APP_PUBLIC_URL).rstrip("/")
+    default_env = "development" if _is_local_url(app_public_url) else "production"
+    axiom_env = (_clean(env, "AXIOM_ENV") or default_env).lower()
+    session_cookie_secure = _parse_bool(
+        _clean(env, "SESSION_COOKIE_SECURE"),
+        default=app_public_url.lower().startswith("https://"),
+    )
+    session_ttl_days = _parse_int(
+        _clean(env, "SESSION_TTL_DAYS"),
+        default=DEFAULT_SESSION_TTL_DAYS,
+        minimum=1,
+    )
+
     return Settings(
         database_url=database_url,
         database_connect_args=database_connect_args,
@@ -203,6 +264,27 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         otel_exporter_otlp_endpoint=_clean(env, "OTEL_EXPORTER_OTLP_ENDPOINT"),
         demo_mode=demo_mode,
         absent_api_keys=absent_api_keys,
+        app_public_url=app_public_url,
+        axiom_env=axiom_env,
+        session_secret=SecretStr(_clean(env, "SESSION_SECRET")),
+        session_cookie_name=_clean(env, "SESSION_COOKIE_NAME") or DEFAULT_SESSION_COOKIE_NAME,
+        session_cookie_secure=session_cookie_secure,
+        session_ttl_days=session_ttl_days,
+        admin_seed_email=_clean(env, "ADMIN_SEED_EMAIL").lower(),
+        admin_seed_password=SecretStr(_clean(env, "ADMIN_SEED_PASSWORD")),
+        admin_seed_name=_clean(env, "ADMIN_SEED_NAME") or "Admin",
+        admin_seed_reset_password=_parse_bool(
+            _clean(env, "ADMIN_SEED_RESET_PASSWORD"), default=False
+        ),
+        google_client_id=_clean(env, "GOOGLE_CLIENT_ID"),
+        google_client_secret=SecretStr(_clean(env, "GOOGLE_CLIENT_SECRET")),
+        resend_api_key=SecretStr(_clean(env, "RESEND_API_KEY")),
+        email_from=_clean(env, "EMAIL_FROM"),
+        smtp_host=_clean(env, "SMTP_HOST"),
+        smtp_port=_parse_int(_clean(env, "SMTP_PORT"), default=587, minimum=1),
+        smtp_username=_clean(env, "SMTP_USERNAME"),
+        smtp_password=SecretStr(_clean(env, "SMTP_PASSWORD")),
+        smtp_use_tls=_parse_bool(_clean(env, "SMTP_USE_TLS"), default=True),
     )
 
 
