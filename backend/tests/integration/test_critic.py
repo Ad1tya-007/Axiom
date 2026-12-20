@@ -61,7 +61,8 @@ async def _demo_body() -> None:
     assert isinstance(output["unresolved"], list)
     assert output["revision_pending"] is False
     assert "untrusted" in system_prompt().lower()
-    assert output["messages"][0]["content"] == system_prompt()
+    assert output["messages"][0]["content"].startswith(system_prompt().rstrip())
+    assert "Security boundary (nonce=" in output["messages"][0]["content"]
     assert "Untrusted page text" not in output["messages"][0]["content"]
     assert "Untrusted page text" in output["messages"][1]["content"]
     assert {node["id"]: node["state"] for node in graph["nodes"]}["critic"] == "completed"

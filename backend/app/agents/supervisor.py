@@ -12,10 +12,19 @@ from app.agents.providers import get_provider
 from app.domain.budgets import SchemaValidationError
 from app.domain.graph_validation import DEPTH_RESEARCH_TASKS, InvalidPlan, validate_plan
 from app.domain.schemas import Plan, RunConfig, Task
+from app.guardrails.framing import (
+    instruction_hierarchy_preamble,
+    new_nonce,
+    wrap_untrusted,
+)
 from app.observability.tracing import span
 
 _PROMPT_PATH = Path(__file__).with_name("prompts") / "supervisor.md"
 _FURTHER_PREFIX = "What additional evidence bears on this question? "
+
+
+class PromptInjectionRefusal(Exception):
+    """The supervisor detected an active prompt-injection attempt and refused to plan."""
 
 
 @dataclass(frozen=True)
@@ -49,9 +58,14 @@ def plan(
     model = provider if provider is not None else (
         get_provider(model=config.model) if config.model else get_provider()
     )
+    nonce = new_nonce()
     messages: list[dict[str, object]] = [
-        {"role": "system", "content": _system_prompt(config.depth)},
-        {"role": "user", "content": question, "depth": config.depth},
+        {"role": "system", "content": _system_prompt(config.depth, nonce=nonce)},
+        {
+            "role": "user",
+            "content": wrap_untrusted("untrusted_question", question, nonce),
+            "depth": config.depth,
+        },
     ]
     if plan_feedback and plan_feedback.strip():
         messages.append(
@@ -59,13 +73,17 @@ def plan(
                 "role": "user",
                 "content": (
                     "Reviewer feedback on the previous plan (incorporate while preserving "
-                    f"the exact schema and depth task count): {plan_feedback.strip()}"
+                    "the exact schema and depth task count):\n"
+                    + wrap_untrusted("untrusted_plan_feedback", plan_feedback.strip(), nonce)
                 ),
                 "depth": config.depth,
             }
         )
     with span("plan.generate", run_id=run_id or ""):
         first = model.complete_structured(Plan, messages)
+        refusal = _extract_refusal(first)
+        if refusal is not None:
+            raise PromptInjectionRefusal(refusal)
         try:
             accepted = _accept(first, config.depth, run_id=run_id)
         except _Rejected as exc:
@@ -74,6 +92,9 @@ def plan(
                 return Planned(plan=repaired, repair_count=1)
             messages.append({"role": "user", "content": str(exc), "depth": config.depth})
             second = model.complete_structured(Plan, messages)
+            refusal = _extract_refusal(second)
+            if refusal is not None:
+                raise PromptInjectionRefusal(refusal)
             try:
                 accepted = _accept(second, config.depth, run_id=run_id)
             except _Rejected as again:
@@ -85,10 +106,27 @@ def plan(
         return Planned(plan=accepted, repair_count=0)
 
 
-def _system_prompt(depth: str) -> str:
+def _system_prompt(depth: str, *, nonce: str | None = None) -> str:
     base = _PROMPT_PATH.read_text(encoding="utf-8").rstrip()
     expected = DEPTH_RESEARCH_TASKS[depth]
-    return f"{base}\n\nThis run uses {depth} depth. Emit exactly {expected} research tasks.\n"
+    parts = [base, f"This run uses {depth} depth. Emit exactly {expected} research tasks."]
+    if nonce:
+        parts.append(instruction_hierarchy_preamble(nonce))
+    return "\n\n".join(parts) + "\n"
+
+
+def _extract_refusal(raw: object) -> str | None:
+    payload: object = raw
+    if isinstance(raw, str):
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            return None
+    if isinstance(payload, dict) and "tasks" not in payload:
+        reason = payload.get("refusal_reason")
+        if isinstance(reason, str) and reason.strip():
+            return reason.strip()[:240]
+    return None
 
 
 def _accept_short_repair(

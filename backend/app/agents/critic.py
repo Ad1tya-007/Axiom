@@ -15,11 +15,18 @@ from app.domain.citations import check_citation
 from app.domain.state_machine import RunStatus
 from app.evaluation.cost import capture_usage
 from app.evaluation.runner import is_explicitly_simulated
+from app.guardrails.framing import (
+    instruction_hierarchy_preamble,
+    new_nonce,
+    wrap_untrusted,
+)
 from app.observability.tracing import emit
 from app.persistence.repositories import ResearchRepository, TransitionConflict
 
 _PROMPT_PATH = Path(__file__).with_name("prompts") / "critic.md"
 _CRITIC_LEASE = timedelta(seconds=60)
+_MAX_SOURCE_CHARS = 4_000
+_MAX_TOTAL_PAGE_CHARS = 24_000
 
 
 class Judgment(BaseModel):
@@ -27,6 +34,8 @@ class Judgment(BaseModel):
 
     semantic_support: Literal["supports", "contradicts", "unclear"]
     confidence_label: Literal["model_estimated"]
+    injection_detected: bool = False
+    injection_note: str = ""
 
 
 def system_prompt() -> str:
@@ -79,7 +88,8 @@ async def critique(
     source_ids = {source.id for source in sources}
     unresolved: list[str] = []
     judgments: list[dict[str, object]] = []
-    page_text: list[str] = []
+    page_blocks: list[tuple[str, str, str]] = []
+    seen_severe_sources: set[object] = set()
     for item in evidence:
         source = by_source.get(item.source_id)
         checked = check_citation(
@@ -95,7 +105,14 @@ async def critique(
         if not checked.ok:
             unresolved.extend(f"{item.id}: {issue}" for issue in checked.issues)
         if source is not None:
-            page_text.append(source.excerpt)
+            page_blocks.append((str(source.id), source.domain, source.excerpt))
+            meta = source.metadata_json if isinstance(source.metadata_json, dict) else {}
+            if meta.get("injection_severity") == "high" and source.id not in seen_severe_sources:
+                seen_severe_sources.add(source.id)
+                unresolved.append(
+                    f"Severe prompt-injection text was detected and redacted in source {source.domain}; "
+                    "verify evidence before approving synthesis."
+                )
         judgments.append(
             {
                 "evidence_id": str(item.id),
@@ -110,10 +127,25 @@ async def critique(
         if provider is not None
         else (DemoProvider() if is_explicitly_simulated(dict(run.configuration)) else None)
     )
+    nonce = new_nonce()
+    framed_pages = _format_untrusted_sources(page_blocks, nonce)
     with capture_usage() as usage:
-        semantic = _judge(selected_provider, run.question, page_text, model=run_model)
+        semantic, model_injection_detected, model_injection_note = _judge(
+            selected_provider,
+            run.question,
+            framed_pages,
+            nonce=nonce,
+            model=run_model,
+        )
     if usage.total_tokens > 0:
         await repo.add_usage(run_id, tokens=usage.total_tokens, cost_estimate=usage.cost_usd)
+    if model_injection_detected:
+        detail = f" ({model_injection_note})" if model_injection_note else ""
+        unresolved.append(
+            f"Critic detected potential prompt injection in retrieved source text{detail}; "
+            "verify evidence before approving synthesis."
+        )
+    injection_flagged = bool(seen_severe_sources) or model_injection_detected
     for judgment in judgments:
         judgment["semantic_support"] = semantic
     failed = [task.id for task in tasks if task.task_type == "research" and task.status == "failed"]
@@ -147,11 +179,25 @@ async def critique(
                 expected_attempt=claimed.attempt_count,
                 expected_version=claimed.version,
             )
-            return _summary(unresolved, failed, judgments, ignored, revised=True)
-    output = _summary(unresolved, failed, judgments, ignored, revised=False)
+            return _summary(
+                unresolved,
+                failed,
+                judgments,
+                ignored,
+                revised=True,
+                injection_detected=injection_flagged,
+            )
+    output = _summary(
+        unresolved,
+        failed,
+        judgments,
+        ignored,
+        revised=False,
+        injection_detected=injection_flagged,
+    )
     output["messages"] = [
-        {"role": "system", "content": system_prompt()},
-        {"role": "user", "content": "Untrusted page text:\n" + "\n".join(page_text)},
+        {"role": "system", "content": _critic_system_prompt(nonce)},
+        {"role": "user", "content": "Untrusted page text:\n" + framed_pages},
     ]
     try:
         await repo.commit_task_success(
@@ -188,34 +234,62 @@ def _run_model(run: object) -> str | None:
     return None
 
 
+def _critic_system_prompt(nonce: str) -> str:
+    return f"{system_prompt().rstrip()}\n\n{instruction_hierarchy_preamble(nonce)}\n"
+
+
+def _format_untrusted_sources(
+    page_blocks: list[tuple[str, str, str]],
+    nonce: str,
+) -> str:
+    rendered: list[str] = []
+    budget = _MAX_TOTAL_PAGE_CHARS
+    for source_id, domain, excerpt in page_blocks:
+        if budget <= 0:
+            break
+        trimmed = excerpt[: min(_MAX_SOURCE_CHARS, budget)]
+        budget -= len(trimmed)
+        rendered.append(
+            wrap_untrusted(
+                "untrusted_web_source",
+                trimmed,
+                nonce,
+                attrs={"id": source_id, "domain": domain},
+            )
+        )
+    return "\n".join(rendered)
+
+
 def _judge(
     provider: object | None,
     question: str,
-    page_text: list[str],
+    framed_pages: str,
     *,
+    nonce: str,
     model: str | None = None,
-) -> str:
+) -> tuple[str, bool, str]:
     selected = provider if provider is not None else (
         get_provider(model=model) if model else get_provider()
     )
     messages = [
-        {"role": "system", "content": system_prompt()},
+        {"role": "system", "content": _critic_system_prompt(nonce)},
         {
             "role": "user",
-            "content": question,
+            "content": wrap_untrusted("untrusted_question", question, nonce),
             "depth": "survey",
         },
-        {"role": "user", "content": "Untrusted page text:\n" + "\n".join(page_text)},
+        {"role": "user", "content": "Untrusted page text:\n" + framed_pages},
     ]
     try:
         raw = selected.complete_structured(Judgment, messages)
     except Exception:
-        return "unclear"
+        return "unclear", False, ""
     if isinstance(raw, Judgment) and raw.semantic_support in {"supports", "contradicts", "unclear"}:
-        return raw.semantic_support
+        note = " ".join(raw.injection_note.split()).strip()[:200]
+        return raw.semantic_support, bool(raw.injection_detected), note
     if isinstance(raw, str) and raw in {"supports", "contradicts", "unclear"}:
-        return raw
-    return "unclear"
+        return raw, False, ""
+    return "unclear", False, ""
 
 
 def _summary(
@@ -225,6 +299,7 @@ def _summary(
     ignored: list[str],
     *,
     revised: bool,
+    injection_detected: bool = False,
 ) -> dict[str, object]:
     return {
         "summary": _summary_text(unresolved, failed),
@@ -233,6 +308,7 @@ def _summary(
         "judgments": judgments,
         "revisions_ignored": ignored,
         "revision_pending": revised,
+        "injection_detected": injection_detected,
     }
 
 

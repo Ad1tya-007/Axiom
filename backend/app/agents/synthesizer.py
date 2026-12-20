@@ -19,6 +19,12 @@ from app.domain.snapshots import compute_evidence_snapshot
 from app.domain.state_machine import RunStatus
 from app.evaluation.cost import capture_usage
 from app.evaluation.runner import is_simulated_run
+from app.guardrails.content_guard import find_report_safety_violations
+from app.guardrails.framing import (
+    instruction_hierarchy_preamble,
+    new_nonce,
+    wrap_untrusted,
+)
 from app.observability.tracing import span
 from app.persistence.models import Evidence, Source
 from app.persistence.repositories import ResearchRepository, SnapshotMismatch
@@ -228,6 +234,13 @@ def compose_draft(
                 sources=sources,
                 evidence=evidence,
             )
+            safety_violations = find_report_safety_violations(
+                markdown=draft.markdown,
+                blocks=draft.blocks,
+                limitations=draft.limitations,
+            )
+            if safety_violations:
+                raise ReportValidationError("; ".join(safety_violations))
         except ReportValidationError as exc:
             error = _safe_report_error(exc)
             last = ReportValidationError(error)
@@ -585,20 +598,26 @@ def _messages(
         prefix = f"Claim: {claim} | " if claim else ""
         passages.append(f"- {prefix}{passage} {_cite(source_id)}{tag}")
     outline = "\n".join(f"{index}. {item['id']} — {item['label']}" for index, item in enumerate(_OUTLINE, 1))
+    nonce = new_nonce()
     sections = []
     if question.strip():
-        sections.extend(["Research question:", question.strip()])
+        sections.extend(
+            [
+                "Research question:",
+                wrap_untrusted("untrusted_question", question.strip(), nonce),
+            ]
+        )
     if source_lines:
         sections.extend(
             [
                 "Stored sources (copy the exact {{...}} citation token verbatim; do not invent IDs or use placeholders):",
-                "\n".join(source_lines),
+                wrap_untrusted("untrusted_sources", "\n".join(source_lines), nonce),
             ]
         )
     sections.extend(
         [
             "Accepted evidence:",
-            "\n".join(passages) or "None.",
+            wrap_untrusted("untrusted_evidence", "\n".join(passages) or "None.", nonce),
             "Unresolved issues:",
             "\n".join(issues) or "None.",
         ]
@@ -607,7 +626,11 @@ def _messages(
         sections.extend(
             [
                 "Reviewer synthesis guidance (apply only within the bounds of accepted evidence — never invent claims or citations):",
-                reviewer_instruction.strip()[:2000],
+                wrap_untrusted(
+                    "untrusted_reviewer_guidance",
+                    reviewer_instruction.strip()[:2000],
+                    nonce,
+                ),
             ]
         )
     sections.extend(
@@ -628,7 +651,10 @@ def _messages(
             )
         sections.extend(["Validation errors:", "\n".join(repair_lines)])
     return [
-        {"role": "system", "content": system_prompt()},
+        {
+            "role": "system",
+            "content": f"{system_prompt().rstrip()}\n\n{instruction_hierarchy_preamble(nonce)}\n",
+        },
         {"role": "user", "content": "\n".join(sections)},
     ]
 

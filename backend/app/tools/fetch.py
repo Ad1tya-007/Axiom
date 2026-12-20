@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import hashlib
-import hashlib
+import re
+import unicodedata
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from html.parser import HTMLParser
@@ -29,6 +30,34 @@ Resolver = Callable[[str, int], list[str]]
 Transport = Callable[[str, float], "HttpResponse"]
 _MAX_REDIRECTS = 3
 _TIMEOUT_SECONDS = 10.0
+MAX_EXTRACTED_TEXT_CHARS = 20_000
+_SKIP_TAGS = frozenset(
+    {"script", "style", "noscript", "template", "iframe", "svg", "object", "embed"}
+)
+_VOID_TAGS = frozenset(
+    {
+        "area",
+        "base",
+        "br",
+        "col",
+        "embed",
+        "hr",
+        "img",
+        "input",
+        "link",
+        "meta",
+        "param",
+        "source",
+        "track",
+        "wbr",
+    }
+)
+_HIDDEN_STYLE = re.compile(
+    r"(?i)(?:display\s*:\s*none|visibility\s*:\s*hidden|"
+    r"opacity\s*:\s*0(?:\.0+)?(?:\s*;|\s*$)|"
+    r"font-size\s*:\s*0(?:px|em|rem|%)?(?:\s*;|\s*$))"
+)
+_INVISIBLE_TEXT = re.compile(r"[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
 
 
 @dataclass(frozen=True)
@@ -52,33 +81,75 @@ class FetchResult:
     error_message: str | None = None
 
 
+def _is_hidden_attrs(attrs: list[tuple[str, str | None]]) -> bool:
+    for raw_key, raw_val in attrs:
+        key = raw_key.lower()
+        val = (raw_val or "").strip().lower()
+        if key == "hidden":
+            return True
+        if key == "aria-hidden" and val == "true":
+            return True
+        if key == "style" and _HIDDEN_STYLE.search(val):
+            return True
+    return False
+
+
+def _clean_extracted_text(parts: list[str], *, max_chars: int | None = None) -> str:
+    joined = " ".join(part.strip() for part in parts if part.strip())
+    cleaned = _INVISIBLE_TEXT.sub("", joined)
+    cleaned = "".join(
+        ch for ch in cleaned if ch in {"\n", "\t"} or unicodedata.category(ch)[0] != "C"
+    )
+    cleaned = " ".join(cleaned.split())
+    if max_chars is not None and len(cleaned) > max_chars:
+        return cleaned[:max_chars].rstrip()
+    return cleaned
+
+
 class _TextExtractor(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self._skip = 0
+        self._skip_stack: list[str] = []
         self._in_title = False
         self.title_parts: list[str] = []
         self.text_parts: list[str] = []
         self.canonical: str | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag in {"script", "style"}:
-            self._skip += 1
-        if tag == "title":
-            self._in_title = True
-        if tag == "link":
+        lower = tag.lower()
+        if lower == "link" and not self._skip_stack:
             values = {key.lower(): value or "" for key, value in attrs}
             if "canonical" in values.get("rel", "").lower():
                 self.canonical = values.get("href") or None
+        if lower in _VOID_TAGS:
+            return
+        if self._skip_stack:
+            self._skip_stack.append(lower)
+            return
+        if lower in _SKIP_TAGS or _is_hidden_attrs(attrs):
+            self._skip_stack.append(lower)
+            return
+        if lower == "title":
+            self._in_title = True
 
     def handle_endtag(self, tag: str) -> None:
-        if tag in {"script", "style"} and self._skip:
-            self._skip -= 1
-        if tag == "title":
+        lower = tag.lower()
+        if lower in _VOID_TAGS:
+            return
+        if self._skip_stack:
+            if self._skip_stack[-1] == lower:
+                self._skip_stack.pop()
+            elif lower in self._skip_stack:
+                while self._skip_stack and self._skip_stack[-1] != lower:
+                    self._skip_stack.pop()
+                if self._skip_stack:
+                    self._skip_stack.pop()
+            return
+        if lower == "title":
             self._in_title = False
 
     def handle_data(self, data: str) -> None:
-        if self._skip:
+        if self._skip_stack:
             return
         if self._in_title:
             self.title_parts.append(data)
@@ -86,12 +157,12 @@ class _TextExtractor(HTMLParser):
             self.text_parts.append(data)
 
 
-def extract_html(markup: str) -> tuple[str, str | None, str]:
+def extract_html(markup: str, *, max_chars: int = MAX_EXTRACTED_TEXT_CHARS) -> tuple[str, str | None, str]:
     parser = _TextExtractor()
     parser.feed(markup)
     parser.close()
-    title = " ".join(part.strip() for part in parser.title_parts if part.strip())
-    text = " ".join(part.strip() for part in parser.text_parts if part.strip())
+    title = _clean_extracted_text(parser.title_parts, max_chars=500)
+    text = _clean_extracted_text(parser.text_parts, max_chars=max_chars)
     return title, parser.canonical, text
 
 
@@ -212,7 +283,13 @@ def _from_response(url: str, response: HttpResponse, max_bytes: int) -> FetchRes
         return _status(url, "unsupported_type", ErrorClass.PERMANENT, simulated=False)
     body = response.body[:max_bytes].decode("utf-8", errors="replace")
     if content_type == "text/plain":
-        return _ok(url, "", url, " ".join(body.split()), simulated=False)
+        return _ok(
+            url,
+            "",
+            url,
+            _clean_extracted_text([body], max_chars=MAX_EXTRACTED_TEXT_CHARS),
+            simulated=False,
+        )
     title, canonical, text = extract_html(body)
     return _ok(url, title, canonical or url, text, simulated=False)
 

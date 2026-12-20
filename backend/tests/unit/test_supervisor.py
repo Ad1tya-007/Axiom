@@ -74,7 +74,9 @@ def test_survey_plan_matches_depth_and_keeps_the_question_out_of_the_prompt() ->
     assert [task.id for task in result.plan.tasks if task.task_type != "research"] == ["critic", "synthesis"]
     validate_plan(result.plan, "survey")
     system = str(seen.messages[0][0]["content"])
-    assert seen.messages[0][1]["content"] == question
+    user_msg = str(seen.messages[0][1]["content"])
+    assert "<untrusted_question nonce=" in user_msg
+    assert question in user_msg
     assert question not in system
     assert "schema" in system.lower()
     assert "3" in system and "6" in system
