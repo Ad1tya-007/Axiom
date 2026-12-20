@@ -29,6 +29,8 @@ _SENSITIVE_QUERY_KEYS = (
 _HEADER = re.compile(r"(?i)authorization\s*[:=]\s*\S+(?:\s+\S+)?")
 _BEARER = re.compile(r"(?i)bearer\s+\S+")
 _OPENAI_KEY = re.compile(r"\bsk-[A-Za-z0-9_\-]{6,}\b")
+_STRIPE_KEY = re.compile(r"\b(?:sk|rk)_(?:test|live)_[A-Za-z0-9]{10,}\b")
+_STRIPE_WEBHOOK_SECRET = re.compile(r"\bwhsec_[A-Za-z0-9]{10,}\b")
 _QUERY_SECRET = re.compile(
     r"(?i)([?&](?:code|state|ticket|reset[_-]?token|token)=)([^\s&#,;'\")\}\]]+)"
 )
@@ -108,6 +110,8 @@ def scrub_secrets(text: str) -> str:
     cleaned = _HEADER.sub("authorization=[redacted]", text)
     cleaned = _BEARER.sub("bearer [redacted]", cleaned)
     cleaned = _OPENAI_KEY.sub("[redacted]", cleaned)
+    cleaned = _STRIPE_KEY.sub("[redacted]", cleaned)
+    cleaned = _STRIPE_WEBHOOK_SECRET.sub("[redacted]", cleaned)
     cleaned = _QUERY_SECRET.sub(r"\1[redacted]", cleaned)
     cleaned = _KEY_ASSIGN.sub(r"\1\2[redacted]", cleaned)
     return cleaned

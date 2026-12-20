@@ -20,6 +20,10 @@ from app.auth.sessions import (
     create_sse_ticket,
     resolve_session,
 )
+from app.billing.entitlements import (
+    check_run_entitlement_preflight,
+    create_run_with_entitlement,
+)
 from app.core.config import get_settings
 from app.core.security import normalize_domains
 from app.domain.graph_validation import InvalidPlan
@@ -179,19 +183,31 @@ async def create_run(
     user: Annotated[User, Depends(require_user)],
 ) -> JSONResponse:
     settings = get_settings()
+
+    async def _preflight_billing() -> None:
+        await check_run_entitlement_preflight(
+            session,
+            user=user,
+            config=body.config,
+            settings=settings,
+        )
+
     question = await evaluate_run_prompt(
         body.question,
         user=user,
         settings=settings,
         persist_audit=True,
+        pre_llm_check=_preflight_billing,
     )
-    repo = ResearchRepository(session)
     config = body.config.model_dump(by_alias=True, exclude_none=True)
-    run = await repo.create_run(
+    run = await create_run_with_entitlement(
+        session,
+        user=user,
         question=question,
+        config=body.config,
         configuration=config,
         llm_model=body.config.model,
-        user_id=user.id,
+        settings=settings,
     )
     payload = present_run(run, source_count=0, demo_mode=settings.demo_mode)
     return JSONResponse(status_code=201, content=payload)
