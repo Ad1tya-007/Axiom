@@ -26,6 +26,7 @@ from app.domain.graph_validation import InvalidPlan
 from app.domain.schemas import CreateRunRequest, EditablePlanTask
 from app.evaluation.runner import is_simulated_run
 from app.events.sse import HEARTBEAT_SECONDS, frames
+from app.guardrails.framing import sanitize_secondary_input
 from app.guardrails.service import evaluate_run_prompt
 from app.persistence.models import Report, ResearchRun, User
 from app.persistence.repositories import (
@@ -267,11 +268,12 @@ async def approve_run(
     session: Annotated[AsyncSession, Depends(get_session)],
     user: Annotated[User, Depends(require_user)],
 ) -> dict[str, object]:
+    safe_note = sanitize_secondary_input(body.note, field_name="approval note")
     return await _decide(
         session,
         run_id,
         user,
-        note=body.note,
+        note=safe_note,
         revise=False,
         snapshot_hash=body.snapshot_hash,
         excluded_source_ids=body.excluded_source_ids,
@@ -286,11 +288,14 @@ async def revise_run(
     session: Annotated[AsyncSession, Depends(get_session)],
     user: Annotated[User, Depends(require_user)],
 ) -> dict[str, object]:
+    safe_note = sanitize_secondary_input(body.note, field_name="revision note")
+    if not safe_note:
+        raise ApiError(422, "validation_error", "Revision note cannot be empty.")
     return await _decide(
         session,
         run_id,
         user,
-        note=body.note,
+        note=safe_note,
         revise=True,
         snapshot_hash=body.snapshot_hash,
         target_task_ids=body.target_task_ids,
@@ -307,6 +312,18 @@ async def approve_plan(
     repo = ResearchRepository(session)
     parsed = _parse_run_id(run_id)
     await _require_run_access(parsed, user)
+    safe_note = sanitize_secondary_input(body.note, field_name="plan approval note")
+    sanitized_tasks: list[EditablePlanTask] | None = None
+    if body.tasks is not None:
+        sanitized_tasks = []
+        for task in body.tasks:
+            safe_title = sanitize_secondary_input(task.title, field_name="task title")
+            safe_question = sanitize_secondary_input(task.question, field_name="task question")
+            if not safe_title or not safe_question:
+                raise ApiError(422, "validation_error", "Edited task title and question cannot be empty.")
+            sanitized_tasks.append(
+                task.model_copy(update={"title": safe_title, "question": safe_question})
+            )
     try:
         allowed = (
             normalize_domains(body.allowed_domains)
@@ -323,9 +340,9 @@ async def approve_plan(
     try:
         await repo.approve_plan_run(
             parsed,
-            note=body.note,
+            note=safe_note,
             expected_snapshot_hash=body.plan_snapshot_hash,
-            edited_tasks=body.tasks,
+            edited_tasks=sanitized_tasks,
             allowed_domains=allowed,
             blocked_domains=blocked,
         )
@@ -352,10 +369,13 @@ async def replan_run(
     repo = ResearchRepository(session)
     parsed = _parse_run_id(run_id)
     await _require_run_access(parsed, user)
+    safe_note = sanitize_secondary_input(body.note, field_name="re-plan feedback")
+    if not safe_note:
+        raise ApiError(422, "validation_error", "Re-plan feedback cannot be empty.")
     try:
         await repo.replan_run(
             parsed,
-            note=body.note,
+            note=safe_note,
             expected_snapshot_hash=body.plan_snapshot_hash,
         )
     except RunNotFound as exc:

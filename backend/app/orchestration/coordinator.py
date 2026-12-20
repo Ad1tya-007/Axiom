@@ -6,7 +6,7 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.providers.demo import DemoProvider
-from app.agents.supervisor import plan
+from app.agents.supervisor import PromptInjectionRefusal, plan
 from app.domain.budgets import SchemaValidationError
 from app.domain.graph_validation import InvalidPlan
 from app.domain.schemas import parse_run_config
@@ -14,6 +14,7 @@ from app.evaluation.cost import capture_usage
 from app.evaluation.fault_injection import bind_fault, reset_fault, configured_fault
 from app.evaluation.runner import is_explicitly_simulated
 from app.domain.state_machine import RunStatus
+from app.observability.tracing import emit
 from app.orchestration.scheduler import research_pass
 from app.persistence.repositories import ResearchRepository
 
@@ -61,6 +62,15 @@ async def plan_claimed(
                     run_id=str(run_id),
                     plan_feedback=feedback or None,
                 )
+        except PromptInjectionRefusal:
+            emit("run.guard_blocked", run_id=str(run_id), status="error", error_class="permanent")
+            await repo.fail_run(
+                run_id,
+                RunStatus.PLANNING,
+                version,
+                "Run stopped: prompt violated research safety policy.",
+            )
+            return
         except (SchemaValidationError, InvalidPlan, ValidationError) as exc:
             await repo.fail_run(run_id, RunStatus.PLANNING, version, str(exc))
             return

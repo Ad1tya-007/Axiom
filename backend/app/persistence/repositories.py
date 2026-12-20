@@ -75,6 +75,7 @@ class NewSource:
     excerpt: str
     fetch_status: str
     canonical_url: str | None = None
+    metadata_json: dict[str, object] | None = None
 
 
 @dataclass(frozen=True)
@@ -269,6 +270,7 @@ class ResearchRepository:
         evidence: list[NewEvidence],
         expected_attempt: int | None = None,
         expected_version: int | None = None,
+        extra_events: Sequence[tuple[str, dict[str, object]]] = (),
     ) -> ResearchTask:
         """Store the task output, its sources, its evidence, and the completion event together."""
 
@@ -319,6 +321,7 @@ class ResearchRepository:
                     content_hash=item.content_hash,
                     excerpt=item.excerpt,
                     fetch_status=item.fetch_status,
+                    metadata_json=item.metadata_json,
                 )
                 self.session.add(source)
                 await self.session.flush()
@@ -342,6 +345,14 @@ class ResearchRepository:
                         )
                     )
                     await self.session.flush()
+            for event_type, event_payload in extra_events:
+                await self._append_event(
+                    run_id=run_id,
+                    task_id=task_id,
+                    event_type=event_type,
+                    payload=dict(event_payload),
+                    timestamp=now,
+                )
             await self._append_event(
                 run_id=run_id,
                 task_id=task_id,

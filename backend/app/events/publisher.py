@@ -8,8 +8,14 @@ from datetime import datetime, timezone
 from app.core.logging import sanitize_error_message, sanitize_url, scrub_secrets
 from app.persistence.models import ExecutionEvent
 
-_ERROR = {"tool.failed", "run.failed"}
-_WARNING = {"task.retry", "run.paused", "submit_for_approval", "submit_plan_for_approval"}
+_ERROR = {"tool.failed", "run.failed", "run.guard_blocked"}
+_WARNING = {
+    "task.retry",
+    "run.paused",
+    "submit_for_approval",
+    "submit_plan_for_approval",
+    "content.injection_flagged",
+}
 _SUCCESS = {"task.completed", "run.completed", "complete", "approve", "approve_plan"}
 
 
@@ -137,6 +143,15 @@ def message(event: ExecutionEvent, task_label: str | None) -> str:
             rendered = ", ".join(str(item) for item in targets)
             return f"Revision was requested for {rendered}."
         return "Revision was requested."
+    if kind == "content.injection_flagged":
+        domain = str(payload.get("domain") or "").strip()
+        severity_label = str(payload.get("severity") or "medium").strip()
+        target = f" from {domain}" if domain else ""
+        if severity_label == "high":
+            return f"{label} flagged and redacted severe prompt-injection text{target}; review evidence carefully."
+        return f"{label} redacted suspected prompt-injection text{target}."
+    if kind == "run.guard_blocked":
+        return "The run was stopped by prompt safety guardrails."
     if kind in {"fail", "run.failed"}:
         return "The run failed."
     if kind == "complete":
