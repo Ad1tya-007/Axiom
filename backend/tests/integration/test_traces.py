@@ -65,6 +65,15 @@ async def _run() -> None:
                 if status in {"COMPLETED", "FAILED", "CANCELLED"}:
                     break
                 await asyncio.sleep(0.3)
+            if status == "COMPLETED":
+                span_file = BACKEND / "traces" / f"{run_id}.jsonl"
+                flush_deadline = time.time() + 5
+                while time.time() < flush_deadline:
+                    if span_file.exists() and '"checkpoint.save"' in span_file.read_text(
+                        encoding="utf-8"
+                    ):
+                        break
+                    await asyncio.sleep(0.1)
         finally:
             if worker.poll() is None:
                 worker.terminate()
