@@ -654,6 +654,114 @@ html[data-sidebar="collapsed"] .rail-sidebar {
   color: var(--status-error);
 }
 
+.composer-feedback {
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-default);
+  background: var(--surface-raised);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.composer-feedback--guidance,
+.composer-feedback--rate_limit,
+.composer-feedback--service {
+  border-color: color-mix(in srgb, var(--status-warning) 45%, var(--border-default));
+  background: color-mix(in srgb, var(--status-warning) 7%, var(--surface-raised));
+}
+
+.composer-feedback--blocked {
+  border-color: color-mix(in srgb, var(--status-error) 45%, var(--border-default));
+  background: color-mix(in srgb, var(--status-error) 7%, var(--surface-raised));
+}
+
+.composer-feedback-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.composer-feedback-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--status-warning);
+}
+
+.composer-feedback--blocked .composer-feedback-icon {
+  color: var(--status-error);
+}
+
+.composer-feedback-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.composer-feedback-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.composer-feedback-message {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.composer-feedback-suggestion {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-1);
+}
+
+.composer-suggestion-text {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text-primary);
+  flex: 1 1 240px;
+}
+
+.composer-suggestion-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--signal);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background var(--duration-fast) ease,
+    border-color var(--duration-fast) ease;
+}
+
+.composer-suggestion-btn svg {
+  width: 13px;
+  height: 13px;
+  color: var(--signal);
+}
+
+.composer-suggestion-btn:hover {
+  background: color-mix(in srgb, var(--signal) 12%, var(--surface-raised));
+}
+
 .starter-strip {
   display: flex;
   flex-wrap: wrap;

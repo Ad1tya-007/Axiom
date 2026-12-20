@@ -26,6 +26,7 @@ from app.domain.graph_validation import InvalidPlan
 from app.domain.schemas import CreateRunRequest, EditablePlanTask
 from app.evaluation.runner import is_simulated_run
 from app.events.sse import HEARTBEAT_SECONDS, frames
+from app.guardrails.service import evaluate_run_prompt
 from app.persistence.models import Report, ResearchRun, User
 from app.persistence.repositories import (
     InvalidApprovalDecision,
@@ -156,15 +157,21 @@ async def create_run(
     session: Annotated[AsyncSession, Depends(get_session)],
     user: Annotated[User, Depends(require_user)],
 ) -> JSONResponse:
+    settings = get_settings()
+    question = await evaluate_run_prompt(
+        body.question,
+        user=user,
+        settings=settings,
+    )
     repo = ResearchRepository(session)
     config = body.config.model_dump(by_alias=True, exclude_none=True)
     run = await repo.create_run(
-        question=body.question,
+        question=question,
         configuration=config,
         llm_model=body.config.model,
         user_id=user.id,
     )
-    payload = present_run(run, source_count=0, demo_mode=get_settings().demo_mode)
+    payload = present_run(run, source_count=0, demo_mode=settings.demo_mode)
     return JSONResponse(status_code=201, content=payload)
 
 

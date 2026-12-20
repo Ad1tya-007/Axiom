@@ -25,14 +25,29 @@ export const API_BASE = "";
 /** Direct backend API origin for long-lived EventSource SSE streams (bypasses Vercel proxy timeout). */
 export const SSE_BASE = (process.env.NEXT_PUBLIC_API_BASE ?? "").replace(/\/+$/, "");
 
+export type ApiErrorMeta = {
+  reason?: string;
+  layer?: string;
+  suggestion?: string;
+  retryAfter?: number;
+};
+
 export class ApiError extends Error {
   status: number;
   code?: string;
+  reason?: string;
+  layer?: string;
+  suggestion?: string;
+  retryAfter?: number;
 
-  constructor(status: number, message: string, code?: string) {
+  constructor(status: number, message: string, code?: string, meta?: ApiErrorMeta) {
     super(message);
     this.status = status;
     this.code = code;
+    this.reason = meta?.reason;
+    this.layer = meta?.layer;
+    this.suggestion = meta?.suggestion;
+    this.retryAfter = meta?.retryAfter;
   }
 }
 
@@ -77,19 +92,42 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     let message = response.statusText || "Request failed.";
     let code: string | undefined;
+    const meta: ApiErrorMeta = {};
+    const retryHeader = response.headers.get("retry-after");
+    if (retryHeader) {
+      const parsedRetry = Number.parseInt(retryHeader, 10);
+      if (Number.isFinite(parsedRetry) && parsedRetry > 0) {
+        meta.retryAfter = parsedRetry;
+      }
+    }
     try {
       const body = (await response.json()) as {
-        error?: { code?: string; message?: string };
+        error?: {
+          code?: string;
+          message?: string;
+          reason?: string;
+          layer?: string;
+          suggestion?: string;
+          retryAfter?: number;
+        };
       };
       if (body.error?.message) message = body.error.message;
       if (body.error?.code) code = body.error.code;
+      if (typeof body.error?.reason === "string") meta.reason = body.error.reason;
+      if (typeof body.error?.layer === "string") meta.layer = body.error.layer;
+      if (typeof body.error?.suggestion === "string" && body.error.suggestion.trim()) {
+        meta.suggestion = body.error.suggestion.trim();
+      }
+      if (typeof body.error?.retryAfter === "number" && Number.isFinite(body.error.retryAfter)) {
+        meta.retryAfter = body.error.retryAfter;
+      }
     } catch {
       /* Keep the status text. */
     }
     if (response.status === 401) {
       notifyUnauthorized(path);
     }
-    throw new ApiError(response.status, message, code);
+    throw new ApiError(response.status, message, code, meta);
   }
   if (response.status === 204) return undefined as T;
   const type = response.headers.get("content-type") ?? "";

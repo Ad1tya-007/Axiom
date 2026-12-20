@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  formatRejectionFeedback,
+  validateComposerPrompt,
+} from "../lib/prompt-guard.ts";
+
+test("validateComposerPrompt catches empty and overly short prompts while allowing valid queries", () => {
+  const empty = validateComposerPrompt("   ");
+  assert.equal(empty?.reason, "empty_prompt");
+
+  const short = validateComposerPrompt("hi");
+  assert.equal(short?.reason, "too_short");
+
+  assert.equal(validateComposerPrompt("Compare Raft vs Paxos"), null);
+  assert.equal(validateComposerPrompt("量子計算機の仕組みは？"), null);
+});
+
+test("formatRejectionFeedback maps prompt_rejected with suggested rewrite to guidance feedback", () => {
+  const fb = formatRejectionFeedback({
+    status: 422,
+    code: "prompt_rejected",
+    reason: "too_vague",
+    message: "Your prompt is too broad.",
+    suggestion: "How have LFP batteries compared to NMC batteries in EVs since 2022?",
+  });
+  assert.equal(fb.tone, "guidance");
+  assert.equal(fb.title, "Try a more specific question");
+  assert.equal(
+    fb.suggestion,
+    "How have LFP batteries compared to NMC batteries in EVs since 2022?",
+  );
+});
+
+test("formatRejectionFeedback maps injection blocks, 503 fail-closed, and 429 rate limits", () => {
+  const blocked = formatRejectionFeedback({
+    status: 422,
+    code: "prompt_rejected",
+    reason: "prompt_injection",
+    message: "Override attempt blocked.",
+  });
+  assert.equal(blocked.tone, "blocked");
+  assert.equal(blocked.title, "Prompt blocked");
+  assert.equal(blocked.suggestion, undefined);
+
+  const unavailable = formatRejectionFeedback({
+    status: 503,
+    code: "prompt_guard_unavailable",
+    message: "Unable to validate right now.",
+  });
+  assert.equal(unavailable.tone, "service");
+  assert.equal(unavailable.title, "Prompt check temporarily unavailable");
+
+  const limited = formatRejectionFeedback({
+    status: 429,
+    code: "rate_limited",
+    message: "Too many runs.",
+    retryAfter: 45,
+  });
+  assert.equal(limited.tone, "rate_limit");
+  assert.equal(limited.retryAfter, 45);
+});
