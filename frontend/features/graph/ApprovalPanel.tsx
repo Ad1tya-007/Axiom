@@ -1,14 +1,22 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Textarea } from "@ui-sdk/react/textarea";
 import { CollectedEvidence } from "@/features/graph/CollectedEvidence";
 import {
   MAX_REVISION_TARGETS,
+  collectTriageCounts,
   computeEvidenceSelection,
+  excludeEvidenceIds,
+  formatTriageCountLabel,
+  includeAllEvidence,
+  isInjectionOrUnclearPassage,
+  isSnippetOnlyPassage,
+  matchingEvidenceIds,
   toggleIdInSet,
   toggleTargetTaskId,
+  type EvidenceTriageFilter,
 } from "@/lib/approval-selection";
 import type { ApprovalDecision, ApprovalDecisionOptions, RunApproval } from "@/lib/types";
 
@@ -31,6 +39,7 @@ export function ApprovalPanel({
   const [targetTaskIds, setTargetTaskIds] = useState<string[]>([]);
   const [excludedSourceIds, setExcludedSourceIds] = useState<Set<string>>(() => new Set());
   const [excludedEvidenceIds, setExcludedEvidenceIds] = useState<Set<string>>(() => new Set());
+  const [triageFilter, setTriageFilter] = useState<EvidenceTriageFilter>({});
 
   const unresolved = approval?.unresolved ?? [];
   const outline = approval?.outline ?? [];
@@ -44,6 +53,23 @@ export function ApprovalPanel({
     excludedEvidenceIds,
   );
   const findings = collected?.findings ?? [];
+  const triageCounts = useMemo(() => collectTriageCounts(collected), [collected]);
+  const snippetIds = useMemo(
+    () => matchingEvidenceIds(collected, isSnippetOnlyPassage),
+    [collected],
+  );
+  const flaggedIds = useMemo(
+    () => matchingEvidenceIds(collected, isInjectionOrUnclearPassage),
+    [collected],
+  );
+  const allSnippetExcluded =
+    snippetIds.length > 0 && snippetIds.every((id) => selection.effectiveExcludedEvidenceIds.has(id));
+  const allFlaggedExcluded =
+    flaggedIds.length > 0 && flaggedIds.every((id) => selection.effectiveExcludedEvidenceIds.has(id));
+  const hasExclusions =
+    selection.includedSources < selection.totalSources ||
+    selection.includedEvidence < selection.totalEvidence;
+  const filterActive = Boolean(triageFilter.taskId || triageFilter.domain);
 
   function handleApprove() {
     if (!selection.canApprove) return;
@@ -63,6 +89,12 @@ export function ApprovalPanel({
     setRevising(false);
   }
 
+  function handleIncludeAll() {
+    const next = includeAllEvidence();
+    setExcludedSourceIds(next.excludedSourceIds);
+    setExcludedEvidenceIds(next.excludedEvidenceIds);
+  }
+
   return (
     <section className="banner approval-banner" aria-label="Review required">
       <div className="approval-head">
@@ -77,6 +109,20 @@ export function ApprovalPanel({
                 className={`approval-selection-pill${selection.canApprove ? "" : " is-invalid"}`}
               >
                 {selection.summaryLabel}
+              </span>
+              <span className="approval-selection-pill">
+                {formatTriageCountLabel(
+                  selection.includedSources,
+                  selection.totalSources,
+                  "source",
+                )}
+              </span>
+              <span className="approval-selection-pill">
+                {formatTriageCountLabel(
+                  selection.includedEvidence,
+                  selection.totalEvidence,
+                  "passage",
+                )}
               </span>
               {!selection.canApprove ? (
                 <span className="plan-validation-error" role="alert">
@@ -180,6 +226,86 @@ export function ApprovalPanel({
         </form>
       ) : null}
 
+      {isEditable && collected ? (
+        <div className="evidence-triage" aria-label="Bulk evidence triage">
+          <div className="evidence-triage-row">
+            <span className="meta-label">Bulk triage</span>
+            <button
+              type="button"
+              className={`triage-chip${allSnippetExcluded ? " is-active" : ""}`}
+              disabled={snippetIds.length === 0}
+              onClick={() =>
+                setExcludedEvidenceIds((current) => excludeEvidenceIds(current, snippetIds))
+              }
+            >
+              Exclude all snippet_only
+              {triageCounts.snippetOnly ? ` (${triageCounts.snippetOnly})` : ""}
+            </button>
+            <button
+              type="button"
+              className={`triage-chip${allFlaggedExcluded ? " is-active" : ""}`}
+              disabled={flaggedIds.length === 0}
+              onClick={() =>
+                setExcludedEvidenceIds((current) => excludeEvidenceIds(current, flaggedIds))
+              }
+            >
+              Exclude injection_flagged / unclear
+              {triageCounts.injectionOrUnclear ? ` (${triageCounts.injectionOrUnclear})` : ""}
+            </button>
+            <button
+              type="button"
+              className="triage-chip"
+              disabled={!hasExclusions}
+              onClick={handleIncludeAll}
+            >
+              Include all
+            </button>
+          </div>
+          <div className="evidence-triage-row">
+            <span className="meta-label">Filter</span>
+            <button
+              type="button"
+              className={`triage-chip${!filterActive ? " is-active" : ""}`}
+              onClick={() => setTriageFilter({})}
+            >
+              All items
+            </button>
+            {triageCounts.tasks.map((task) => (
+              <button
+                key={task.id}
+                type="button"
+                className={`triage-chip${triageFilter.taskId === task.id ? " is-active" : ""}`}
+                onClick={() =>
+                  setTriageFilter((current) => ({
+                    ...current,
+                    taskId: current.taskId === task.id ? null : task.id,
+                  }))
+                }
+              >
+                {task.id}
+                <span className="meta"> · {task.count}</span>
+              </button>
+            ))}
+            {triageCounts.domains.map((item) => (
+              <button
+                key={item.domain}
+                type="button"
+                className={`triage-chip${triageFilter.domain === item.domain ? " is-active" : ""}`}
+                onClick={() =>
+                  setTriageFilter((current) => ({
+                    ...current,
+                    domain: current.domain === item.domain ? null : item.domain,
+                  }))
+                }
+              >
+                {item.domain}
+                <span className="meta"> · {item.count}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
       {collected ? (
         <CollectedEvidence
           collected={collected}
@@ -188,6 +314,7 @@ export function ApprovalPanel({
           excludedSourceIds={excludedSourceIds}
           excludedEvidenceIds={selection.effectiveExcludedEvidenceIds}
           cascadedEvidenceIds={selection.cascadedEvidenceIds}
+          triageFilter={triageFilter}
           onToggleSource={(sourceId) =>
             setExcludedSourceIds((current) => toggleIdInSet(current, sourceId))
           }

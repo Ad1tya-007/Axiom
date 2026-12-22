@@ -1,7 +1,12 @@
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
-import { AlertCircle, Check, ChevronDown, X, type LucideIcon } from "lucide-react";
+import { AlertCircle, Check, ChevronDown, ShieldAlert, X, type LucideIcon } from "lucide-react";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import {
+  passageMatchesTriageFilter,
+  sourceMatchesTriageFilter,
+  type EvidenceTriageFilter,
+} from "@/lib/approval-selection";
 import { formatDate } from "@/lib/formatters";
 import type { CollectedDossier, NodeState } from "@/lib/types";
 
@@ -32,6 +37,7 @@ export function CollectedEvidence({
   excludedSourceIds,
   excludedEvidenceIds,
   cascadedEvidenceIds,
+  triageFilter,
   onToggleSource,
   onToggleEvidence,
 }: {
@@ -42,6 +48,7 @@ export function CollectedEvidence({
   excludedSourceIds?: ReadonlySet<string>;
   excludedEvidenceIds?: ReadonlySet<string>;
   cascadedEvidenceIds?: ReadonlySet<string>;
+  triageFilter?: EvidenceTriageFilter;
   onToggleSource?: (sourceId: string) => void;
   onToggleEvidence?: (evidenceId: string) => void;
 }) {
@@ -51,12 +58,20 @@ export function CollectedEvidence({
   const excludedSources = excludedSourceIds ?? new Set<string>();
   const excludedEvidence = excludedEvidenceIds ?? new Set<string>();
   const cascadedEvidence = cascadedEvidenceIds ?? new Set<string>();
+  const filter = triageFilter ?? {};
+  const visibleSources = collected.sources.filter((source) =>
+    sourceMatchesTriageFilter(source, collected, filter),
+  );
+  const visibleEvidence = collected.evidence.filter((item) =>
+    passageMatchesTriageFilter(item, filter),
+  );
   const includedSourceCount = collected.sources.filter((s) => !excludedSources.has(s.id)).length;
   const includedEvidenceCount = collected.evidence.filter(
     (item) => !excludedEvidence.has(item.id) && !excludedSources.has(item.sourceId),
   ).length;
   const hasSourceExclusions = includedSourceCount < collected.sources.length;
   const hasEvidenceExclusions = includedEvidenceCount < collected.evidence.length;
+  const filterActive = Boolean(filter.taskId || filter.domain);
 
   const counts = `${collected.findings.length} findings · ${
     hasSourceExclusions
@@ -83,10 +98,12 @@ export function CollectedEvidence({
           <TabsList aria-label="Collected evidence">
             <TabsTab value="findings">Findings ({collected.findings.length})</TabsTab>
             <TabsTab value="sources">
-              Sources ({hasSourceExclusions ? `${includedSourceCount}/${collected.sources.length}` : collected.sources.length})
+              Sources ({hasSourceExclusions ? `${includedSourceCount}/${collected.sources.length}` : collected.sources.length}
+              {filterActive ? ` · ${visibleSources.length} shown` : ""})
             </TabsTab>
             <TabsTab value="evidence">
-              Evidence ({hasEvidenceExclusions ? `${includedEvidenceCount}/${collected.evidence.length}` : collected.evidence.length})
+              Evidence ({hasEvidenceExclusions ? `${includedEvidenceCount}/${collected.evidence.length}` : collected.evidence.length}
+              {filterActive ? ` · ${visibleEvidence.length} shown` : ""})
             </TabsTab>
             <TabsTab value="critic">Critic{issueCount ? ` (${issueCount})` : ""}</TabsTab>
           </TabsList>
@@ -118,8 +135,10 @@ export function CollectedEvidence({
           <TabsPanel value="sources">
             {collected.sources.length === 0 ? (
               <p className="meta">No sources were stored for this run.</p>
+            ) : visibleSources.length === 0 ? (
+              <p className="meta">No sources match the current task or domain filter.</p>
             ) : (
-              collected.sources.map((source) => {
+              visibleSources.map((source) => {
                 const isExcluded = excludedSources.has(source.id);
                 return (
                   <article
@@ -141,6 +160,12 @@ export function CollectedEvidence({
                           <h3>
                             <SourceLink title={source.title} url={source.url} />
                           </h3>
+                          {source.injectionFlagged ? (
+                            <span className="dossier-flag-tag">
+                              <ShieldAlert aria-hidden="true" width={11} height={11} />
+                              Injection flagged
+                            </span>
+                          ) : null}
                           {isExcluded ? <span className="dossier-excluded-tag">Excluded</span> : null}
                         </div>
                         <p className="meta">
@@ -160,8 +185,10 @@ export function CollectedEvidence({
           <TabsPanel value="evidence">
             {collected.evidence.length === 0 ? (
               <p className="meta">No evidence passages were stored for this run.</p>
+            ) : visibleEvidence.length === 0 ? (
+              <p className="meta">No passages match the current task or domain filter.</p>
             ) : (
-              collected.evidence.map((item) => {
+              visibleEvidence.map((item) => {
                 const sourceExcluded = excludedSources.has(item.sourceId) || cascadedEvidence.has(item.id);
                 const isExcluded = sourceExcluded || excludedEvidence.has(item.id);
                 return (
@@ -184,6 +211,12 @@ export function CollectedEvidence({
                         <div className="dossier-kicker">
                           <SupportMark status={item.supportStatus} />
                           {item.semanticSupport ? <SupportMark status={item.semanticSupport} /> : null}
+                          {item.injectionFlagged ? (
+                            <span className="dossier-flag-tag">
+                              <ShieldAlert aria-hidden="true" width={11} height={11} />
+                              Injection flagged
+                            </span>
+                          ) : null}
                           <span className="meta">{item.taskId}</span>
                           {sourceExcluded ? (
                             <span className="dossier-excluded-tag">Excluded with source</span>
