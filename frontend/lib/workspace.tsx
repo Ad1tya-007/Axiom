@@ -18,12 +18,14 @@ import {
   createProfile,
   createRun,
   deleteProfile,
+  deleteRun,
   downloadEvaluationsExport,
   getEvaluations,
   getGraph,
   getHealth,
   getReport,
   getRun,
+  getRunsSummary,
   getTrace,
   listProfiles,
   listRuns,
@@ -41,6 +43,10 @@ import {
 } from "@/lib/run-notifications";
 import { subscribeRunEvents } from "@/lib/sse";
 import { toastStore } from "@/lib/toast-store";
+import {
+  getPendingReviewRuns,
+  resolvePendingReviewCount,
+} from "@/lib/workspace-inbox";
 import {
   applyActivityToGraph,
   isStaleRunUpdate,
@@ -66,6 +72,7 @@ import type {
   Report,
   Run,
   RunConfig,
+  RunsSummary,
   RunStatus,
   RunTrace,
 } from "@/lib/types";
@@ -76,6 +83,10 @@ type Cache = {
   runsMineOnly: boolean;
   profiles: GuardrailProfile[];
   profilesLoaded: boolean;
+  runsNextCursor: string | null;
+  hasPaginatedRuns: boolean;
+  loadingMoreRuns: boolean;
+  runsSummary: RunsSummary | null;
   graphs: Record<string, Graph>;
   reports: Record<string, Report>;
   traces: Record<string, RunTrace>;
@@ -95,6 +106,11 @@ type Workspace = {
   runsMineOnly: boolean;
   profiles: GuardrailProfile[];
   profilesLoaded: boolean;
+  runsSummary: RunsSummary | null;
+  pendingReviewRuns: Run[];
+  pendingReviewCount: number;
+  hasMoreRuns: boolean;
+  loadingMoreRuns: boolean;
   evaluations: EvaluationFixture;
   evaluationScope: EvaluationScope;
   health: HealthStatus | null;
@@ -127,6 +143,8 @@ type Workspace = {
     input: GuardrailProfileUpdateInput,
   ) => Promise<GuardrailProfile>;
   removeGuardrailProfile: (id: string) => Promise<void>;
+  loadMoreRuns: () => Promise<void>;
+  deleteRunById: (id: string) => Promise<boolean>;
   setRunsMineOnly: (mine: boolean) => Promise<void>;
   recordApproval: (
     id: string,
@@ -174,6 +192,10 @@ function createEmptyCache(ownerId: string | null = null): Cache {
     runsMineOnly: false,
     profiles: [],
     profilesLoaded: false,
+    runsNextCursor: null,
+    hasPaginatedRuns: false,
+    loadingMoreRuns: false,
+    runsSummary: null,
     graphs: {},
     reports: {},
     traces: {},
@@ -367,6 +389,18 @@ function refreshRun(id: string): Promise<void> {
   return promise;
 }
 
+async function refreshRunsSummary(mine: boolean = cache.runsMineOnly): Promise<void> {
+  const epoch = activeSessionEpoch;
+  try {
+    const summary = await getRunsSummary({ mine });
+    if (epoch !== activeSessionEpoch) return;
+    update({ runsSummary: summary });
+  } catch (error) {
+    if (epoch !== activeSessionEpoch) return;
+    if (error instanceof ApiError && error.status === 401) return;
+  }
+}
+
 function pollRunsList(mine: boolean, options?: { minIntervalMs?: number }): Promise<void> {
   if (listPollInFlight) return listPollInFlight;
   const minInterval = options?.minIntervalMs ?? 0;
@@ -377,11 +411,19 @@ function pollRunsList(mine: boolean, options?: { minIntervalMs?: number }): Prom
   lastListPollAtMs = Date.now();
   const promise = (async () => {
     try {
-      const listed = await listRuns({ mine });
+      const [listed, summary] = await Promise.all([
+        listRuns({ mine }),
+        getRunsSummary({ mine }).catch(() => null),
+      ]);
       if (epoch !== activeSessionEpoch) return;
       const nextRuns = mergeListedRuns(cache.runs, listed.runs).map(withClock);
       emitRunTransitions(nextRuns);
-      update({ runs: nextRuns, loadError: "" });
+      update({
+        runs: nextRuns,
+        ...(cache.hasPaginatedRuns ? {} : { runsNextCursor: listed.nextCursor }),
+        ...(summary ? { runsSummary: summary } : {}),
+        loadError: "",
+      });
     } catch (error) {
       if (epoch !== activeSessionEpoch) return;
       if (error instanceof ApiError && error.status === 401) return;
@@ -464,6 +506,7 @@ const baseActions = {
     runStatusTracker.recordSilent(run);
     update({ notice: "" });
     if (parentRunId) void refreshRun(parentRunId);
+    void refreshRunsSummary(cache.runsMineOnly);
     return run;
   },
   async startFollowUp(
@@ -478,6 +521,7 @@ const baseActions = {
     runStatusTracker.recordSilent(run);
     update({ notice: "" });
     void refreshRun(parentRunId);
+    void refreshRunsSummary(cache.runsMineOnly);
     return run;
   },
   async loadRun(id: string) {
@@ -532,16 +576,104 @@ const baseActions = {
       });
     }
   },
+  async loadMoreRuns() {
+    const cursor = cache.runsNextCursor;
+    if (!cursor || cache.loadingMoreRuns) return;
+    const epoch = activeSessionEpoch;
+    const mine = cache.runsMineOnly;
+    update({ loadingMoreRuns: true });
+    try {
+      const listed = await listRuns({ mine, cursor });
+      if (epoch !== activeSessionEpoch || mine !== cache.runsMineOnly) return;
+      const existingIds = new Set(cache.runs.map((item) => item.id));
+      const appended = listed.runs
+        .filter((item) => !existingIds.has(item.id))
+        .map(withClock);
+      for (const item of appended) {
+        runStatusTracker.recordSilent(item);
+      }
+      update({
+        runs: [...cache.runs, ...appended],
+        runsNextCursor: listed.nextCursor,
+        hasPaginatedRuns: true,
+        loadingMoreRuns: false,
+        loadError: "",
+      });
+    } catch (error) {
+      if (epoch !== activeSessionEpoch) return;
+      update({
+        loadingMoreRuns: false,
+        notice: error instanceof Error ? error.message : "Could not load more runs.",
+      });
+    }
+  },
+  async deleteRunById(id: string) {
+    const epoch = activeSessionEpoch;
+    try {
+      await deleteRun(id);
+      if (epoch !== activeSessionEpoch) return true;
+      toastStore.dismissByRun(id);
+      const graphs = { ...cache.graphs };
+      const reports = { ...cache.reports };
+      const traces = { ...cache.traces };
+      const activity = { ...cache.activity };
+      const decisions = { ...cache.decisions };
+      const missing = { ...cache.missing };
+      const disconnected = { ...cache.disconnected };
+      delete graphs[id];
+      delete reports[id];
+      delete traces[id];
+      delete activity[id];
+      delete decisions[id];
+      delete missing[id];
+      delete disconnected[id];
+      const runsSummary = cache.runsSummary
+        ? {
+            ...cache.runsSummary,
+            totalRuns: Math.max(0, cache.runsSummary.totalRuns - 1),
+            pendingReviewRuns: cache.runsSummary.pendingReviewRuns.filter(
+              (item) => item.id !== id,
+            ),
+          }
+        : null;
+      update({
+        runs: cache.runs.filter((item) => item.id !== id),
+        runsSummary,
+        graphs,
+        reports,
+        traces,
+        activity,
+        decisions,
+        missing,
+        disconnected,
+        notice: "Run deleted.",
+      });
+      void refreshRunsSummary(cache.runsMineOnly);
+      return true;
+    } catch (error) {
+      if (epoch !== activeSessionEpoch) return false;
+      update({
+        notice: error instanceof Error ? error.message : "Could not delete run.",
+      });
+      return false;
+    }
+  },
   async setRunsMineOnly(mine: boolean) {
     const epoch = activeSessionEpoch;
-    update({ runsMineOnly: mine });
+    update({ runsMineOnly: mine, hasPaginatedRuns: false, runsNextCursor: null });
     try {
-      const listed = await listRuns({ mine });
+      const [listed, summary] = await Promise.all([
+        listRuns({ mine }),
+        getRunsSummary({ mine }).catch(() => null),
+      ]);
       if (epoch !== activeSessionEpoch) return;
       const nextRuns = listed.runs.map(withClock);
       emitRunTransitions(nextRuns);
       update({
         runs: nextRuns,
+        runsNextCursor: listed.nextCursor,
+        hasPaginatedRuns: false,
+        ...(summary ? { runsSummary: summary } : {}),
         loadError: "",
       });
     } catch (error) {
@@ -579,12 +711,14 @@ const baseActions = {
         notice: decision === "approved" ? "Approval sent." : "Revision sent.",
       });
       await refreshRun(id);
+      void refreshRunsSummary(cache.runsMineOnly);
     } catch (error) {
       update({
         notice:
           error instanceof Error ? error.message : "That approval decision was rejected.",
       });
       await refreshRun(id);
+      void refreshRunsSummary(cache.runsMineOnly);
     }
   },
   async approvePlanRun(id: string, input: Omit<ApprovePlanInput, "planSnapshotHash">) {
@@ -600,12 +734,14 @@ const baseActions = {
       emitRunTransitions([run]);
       update({ notice: "Plan approved. Starting research." });
       await refreshRun(id);
+      void refreshRunsSummary(cache.runsMineOnly);
       return true;
     } catch (error) {
       update({
         notice: error instanceof Error ? error.message : "Plan approval was rejected.",
       });
       await refreshRun(id);
+      void refreshRunsSummary(cache.runsMineOnly);
       return false;
     }
   },
@@ -618,12 +754,14 @@ const baseActions = {
       emitRunTransitions([run]);
       update({ notice: "Re-plan requested." });
       await refreshRun(id);
+      void refreshRunsSummary(cache.runsMineOnly);
       return true;
     } catch (error) {
       update({
         notice: error instanceof Error ? error.message : "Re-plan request was rejected.",
       });
       await refreshRun(id);
+      void refreshRunsSummary(cache.runsMineOnly);
       return false;
     }
   },
@@ -640,6 +778,7 @@ const baseActions = {
         emitRunTransitions([run]);
       }
       await refreshRun(id);
+      void refreshRunsSummary(cache.runsMineOnly);
     } catch (error) {
       update({ notice: error instanceof Error ? error.message : "That control was rejected." });
     }
@@ -681,10 +820,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     let stop = false;
     void (async () => {
       try {
-        const [health, listed, profileRes] = await Promise.all([
+        const mine = isAdmin ? cache.runsMineOnly : false;
+        const [health, listed, profileRes, summary] = await Promise.all([
           getHealth(),
-          listRuns({ mine: isAdmin ? cache.runsMineOnly : false }),
+          listRuns({ mine }),
           listProfiles().catch(() => ({ profiles: [] as GuardrailProfile[] })),
+          getRunsSummary({ mine }).catch(() => null),
         ]);
         if (stop || epoch !== activeSessionEpoch) return;
         const nextRuns = mergeListedRuns(cache.runs, listed.runs).map(withClock);
@@ -696,6 +837,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           runs: nextRuns,
           profiles: profileRes.profiles,
           profilesLoaded: true,
+          runsNextCursor: listed.nextCursor,
+          hasPaginatedRuns: false,
+          ...(summary ? { runsSummary: summary } : {}),
           loadError: "",
         });
       } catch (error) {
@@ -713,8 +857,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   }, [isAdmin, status, user]);
 
   const owned = status === "authenticated" && Boolean(user) && snapshot.ownerId === user?.id;
-  const hasActive = owned && hasActiveRuns(snapshot.runs);
-  const hasNonTerminal = owned && hasNonTerminalRuns(snapshot.runs);
+  const hasActive =
+    owned && (hasActiveRuns(snapshot.runs) || (snapshot.runsSummary?.activeRuns ?? 0) > 0);
+  const hasNonTerminal =
+    owned &&
+    (hasNonTerminalRuns(snapshot.runs) ||
+      (snapshot.runsSummary?.activeRuns ?? 0) > 0 ||
+      (snapshot.runsSummary?.pendingReviewCount ?? 0) > 0);
   const pollMineOnly = isAdmin ? snapshot.runsMineOnly : false;
 
   useEffect(() => {
@@ -810,15 +959,18 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       update({
         notice: `Started ${count} ${modeLabel} benchmark ${count === 1 ? "run" : "runs"}.`,
       });
-      const [listed, evaluations] = await Promise.all([
+      const [listed, evaluations, summary] = await Promise.all([
         listRuns({ mine: cache.runsMineOnly }),
         getEvaluations(cache.evaluationScope),
+        getRunsSummary({ mine: cache.runsMineOnly }).catch(() => null),
       ]);
       if (epoch === activeSessionEpoch) {
         const nextRuns = mergeListedRuns(cache.runs, listed.runs).map(withClock);
         emitRunTransitions(nextRuns);
         update({
           runs: nextRuns,
+          ...(cache.hasPaginatedRuns ? {} : { runsNextCursor: listed.nextCursor }),
+          ...(summary ? { runsSummary: summary } : {}),
           evaluations,
           loadError: "",
         });
@@ -844,6 +996,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<Workspace>(() => {
     const runs = owned ? snapshot.runs.map(withClock) : [];
+    const runsSummary = owned ? snapshot.runsSummary : null;
+    const pendingReviewRuns = owned
+      ? getPendingReviewRuns(runs, runsSummary?.pendingReviewRuns)
+      : [];
+    const pendingReviewCount = owned
+      ? resolvePendingReviewCount(runs, runsSummary)
+      : 0;
     const evaluations = owned && isAdmin && snapshot.evaluations ? snapshot.evaluations : emptyEvaluations;
     return {
       ...baseActions,
@@ -851,6 +1010,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       runsMineOnly: owned ? snapshot.runsMineOnly : false,
       profiles: owned ? snapshot.profiles : [],
       profilesLoaded: owned ? snapshot.profilesLoaded : false,
+      runsSummary,
+      pendingReviewRuns,
+      pendingReviewCount,
+      hasMoreRuns: owned ? snapshot.runsNextCursor !== null : false,
+      loadingMoreRuns: owned ? snapshot.loadingMoreRuns : false,
       evaluations,
       evaluationScope: snapshot.evaluationScope,
       health: owned ? snapshot.health : null,

@@ -7,18 +7,19 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { usePreference } from "@ui-sdk/react/preferences";
 import { LogOut, Moon, PanelLeftClose, PanelLeftOpen, Plus, Sun } from "lucide-react";
 import { Mark } from "@/components/shell/Mark";
-import { primaryNav, settingsNav } from "@/components/shell/nav";
+import { primaryNav, settingsNav, type NavBadgeKey } from "@/components/shell/nav";
 import { getBillingSummary } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { getVisibleNavItems, userDisplayName, userInitials } from "@/lib/auth-helpers";
 import { sidebarPreference, themePreference } from "@/lib/preferences";
 import { useWorkspace } from "@/lib/workspace";
+import { formatBadgeCount } from "@/lib/workspace-inbox";
 
 export function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
   const { user, isAdmin, logout } = useAuth();
-  const { health } = useWorkspace();
+  const { health, pendingReviewCount } = useWorkspace();
   const [proBadge, setProBadge] = useState(false);
 
   useEffect(() => {
@@ -47,6 +48,11 @@ export function Sidebar() {
   const visiblePrimaryNav = getVisibleNavItems(primaryNav, user);
   const displayName = userDisplayName(user);
   const initials = userInitials(user);
+
+  function navBadgeCount(badgeKey?: NavBadgeKey): number {
+    if (badgeKey === "pendingReviews") return pendingReviewCount;
+    return 0;
+  }
 
   function toggleTheme() {
     themePreference.set(isDark ? "light" : "dark");
@@ -101,17 +107,35 @@ export function Sidebar() {
         </button>
 
         <nav className="nav-list" aria-label="Workspace">
-          {visiblePrimaryNav.map((item) => (
-            <Link
-              key={item.href}
-              href={item.href}
-              className="nav-link"
-              aria-current={item.match(pathname) ? "page" : undefined}
-            >
-              <item.icon aria-hidden="true" />
-              <span>{item.label}</span>
-            </Link>
-          ))}
+          {visiblePrimaryNav.map((item) => {
+            const count = navBadgeCount(item.badgeKey);
+            const badgeText = formatBadgeCount(count);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className="nav-link"
+                aria-current={item.match(pathname) ? "page" : undefined}
+                aria-label={
+                  badgeText
+                    ? `${item.label}, ${count} ${count === 1 ? "run" : "runs"} awaiting review`
+                    : undefined
+                }
+              >
+                <item.icon aria-hidden="true" />
+                <span className="nav-link-label">{item.label}</span>
+                {badgeText ? (
+                  <span
+                    className="nav-badge"
+                    aria-hidden="true"
+                    title={`${count} ${count === 1 ? "run" : "runs"} awaiting review`}
+                  >
+                    {badgeText}
+                  </span>
+                ) : null}
+              </Link>
+            );
+          })}
         </nav>
 
         <div className="sidebar-foot">
@@ -185,23 +209,40 @@ export function Sidebar() {
         </Tooltip>
 
         <nav className="nav-list" aria-label="Workspace">
-          {visiblePrimaryNav.map((item) => (
-            <Tooltip key={item.href}>
-              <TooltipTrigger
-                className="nav-link"
-                render={
-                  <Link
-                    href={item.href}
-                    aria-current={item.match(pathname) ? "page" : undefined}
-                    aria-label={item.label}
-                  />
-                }
-              >
-                <item.icon aria-hidden="true" />
-              </TooltipTrigger>
-              <TooltipContent>{item.label}</TooltipContent>
-            </Tooltip>
-          ))}
+          {visiblePrimaryNav.map((item) => {
+            const count = navBadgeCount(item.badgeKey);
+            const badgeText = formatBadgeCount(count);
+            return (
+              <Tooltip key={item.href}>
+                <TooltipTrigger
+                  className="nav-link"
+                  render={
+                    <Link
+                      href={item.href}
+                      aria-current={item.match(pathname) ? "page" : undefined}
+                      aria-label={
+                        badgeText
+                          ? `${item.label}, ${count} ${count === 1 ? "run" : "runs"} awaiting review`
+                          : item.label
+                      }
+                    />
+                  }
+                >
+                  <item.icon aria-hidden="true" />
+                  {badgeText ? (
+                    <span className="rail-badge" aria-hidden="true">
+                      {badgeText}
+                    </span>
+                  ) : null}
+                </TooltipTrigger>
+                <TooltipContent>
+                  {badgeText
+                    ? `${item.label} · ${count} awaiting review`
+                    : item.label}
+                </TooltipContent>
+              </Tooltip>
+            );
+          })}
         </nav>
 
         <div className="sidebar-foot rail-foot">

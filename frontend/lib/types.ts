@@ -127,11 +127,28 @@ export type Run = {
   config: RunConfig;
   /** True when the run exists only in this browser session. */
   preview?: boolean;
+  demoMode?: boolean;
   backendStatus?: string;
   hasReport: boolean;
   approval?: RunApproval;
   collected?: CollectedDossier;
   metrics?: RunMetrics;
+};
+
+export type RunsSummary = {
+  totalRuns: number;
+  completedRuns: number;
+  activeRuns: number;
+  pendingReviewCount: number;
+  pendingPlanApprovalCount: number;
+  pendingEvidenceApprovalCount: number;
+  medianDurationMs: number | null;
+  citationCoverage: {
+    cited: number;
+    claims: number;
+    reportCount: number;
+  };
+  pendingReviewRuns: Run[];
 };
 
 export type ToolCallStatus = "ok" | "failed" | "blocked" | "started";
@@ -638,6 +655,8 @@ export type CollectedFinding = {
 
 export type CollectedSource = Source & {
   fetchStatus: string;
+  injectionFlagged?: boolean;
+  injectionSeverity?: string;
 };
 
 export type CollectedPassage = {
@@ -654,6 +673,8 @@ export type CollectedPassage = {
   publisher: string;
   excerpt: string;
   semanticSupport?: string;
+  injectionFlagged?: boolean;
+  injectionSeverity?: string;
 };
 
 export type CriticJudgment = {

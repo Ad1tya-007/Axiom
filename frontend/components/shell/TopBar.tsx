@@ -13,11 +13,12 @@ import { useAuth } from "@/lib/auth";
 import { getVisibleNavItems, userDisplayName, userInitials } from "@/lib/auth-helpers";
 import { themePreference } from "@/lib/preferences";
 import { useWorkspace } from "@/lib/workspace";
+import { formatBadgeCount } from "@/lib/workspace-inbox";
 
 export function TopBar() {
   const pathname = usePathname();
   const { user, isAdmin, logout } = useAuth();
-  const { getRun, notice, health } = useWorkspace();
+  const { getRun, notice, health, pendingReviewCount } = useWorkspace();
   const { value: theme } = usePreference(themePreference);
   const showDemo = health?.demoMode !== false;
   const [navOpen, setNavOpen] = useState(false);
@@ -49,18 +50,27 @@ export function TopBar() {
             </DrawerClose>
           </div>
           <nav className="nav-list" aria-label="Mobile">
-            {[...visiblePrimaryNav, settingsNav].map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                className="nav-link"
-                aria-current={item.match(pathname) ? "page" : undefined}
-                onClick={() => setNavOpen(false)}
-              >
-                <item.icon aria-hidden="true" />
-                <span>{item.label}</span>
-              </Link>
-            ))}
+            {[...visiblePrimaryNav, settingsNav].map((item) => {
+              const count = item.badgeKey === "pendingReviews" ? pendingReviewCount : 0;
+              const badgeText = formatBadgeCount(count);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className="nav-link"
+                  aria-current={item.match(pathname) ? "page" : undefined}
+                  onClick={() => setNavOpen(false)}
+                >
+                  <item.icon aria-hidden="true" />
+                  <span className="nav-link-label">{item.label}</span>
+                  {badgeText ? (
+                    <span className="nav-badge" aria-hidden="true">
+                      {badgeText}
+                    </span>
+                  ) : null}
+                </Link>
+              );
+            })}
           </nav>
           <div className="sidebar-foot" style={{ marginTop: "auto", paddingTop: 16 }}>
             <button
