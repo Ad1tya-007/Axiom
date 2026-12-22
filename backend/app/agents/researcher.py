@@ -290,7 +290,10 @@ async def research_task(
             _existing_evidence(reused.id, task.question, reused.excerpt, "supported")
         )
 
-    total_grounded = len(sources) + len(existing_evidence)
+    grounded_sources = [
+        item for item in sources if item.fetch_status in {"ok", "uploaded"}
+    ]
+    total_grounded = len(grounded_sources) + len(existing_evidence)
     if policy_blocked_count and not total_grounded:
         summary = f"Skipped {policy_blocked_count} URL(s) blocked by run domain policy."
     elif policy_blocked_count and total_grounded:
@@ -305,19 +308,19 @@ async def research_task(
             f"Stored passages from {total_grounded} source(s) "
             "(some fetches fell back to snippets)."
         )
-    elif sources:
+    elif grounded_sources:
         seed_count = sum(
             1
-            for item in sources
+            for item in grounded_sources
             if isinstance(item.metadata_json, dict) and item.metadata_json.get("seed_source") is True
         )
         if seed_count:
             summary = (
-                f"Stored passages from {len(sources)} source(s), "
+                f"Stored passages from {len(grounded_sources)} source(s), "
                 f"including {seed_count} seed source(s)."
             )
         else:
-            summary = f"Stored passages from {len(sources)} fetched page(s)."
+            summary = f"Stored passages from {len(grounded_sources)} fetched page(s)."
     elif existing_evidence:
         summary = f"Grounded task on {len(existing_evidence)} previously retrieved run source(s)."
     else:
@@ -436,10 +439,11 @@ async def _ingest_seed_urls(
     for url in urls:
         norm = _normalize_url(url)
         existing = stored_by_url.get(norm) or stored_by_url.get(url)
-        if existing is not None and existing.fetch_status in {"ok", "uploaded"}:
-            existing_evidence.append(
-                _existing_evidence(existing.id, task.question, existing.excerpt, "supported")
-            )
+        if existing is not None:
+            if existing.fetch_status in {"ok", "uploaded"}:
+                existing_evidence.append(
+                    _existing_evidence(existing.id, task.question, existing.excerpt, "supported")
+                )
             used.add(url)
             used.add(norm)
             continue
@@ -461,6 +465,26 @@ async def _ingest_seed_urls(
         except ToolError as exc:
             if exc.error_class is not ErrorClass.PERMANENT:
                 raise
+            domain = urlsplit(url).hostname or "unknown"
+            sources.append(
+                NewSource(
+                    url=url,
+                    canonical_url=norm or url,
+                    title=url,
+                    domain=domain,
+                    publisher=domain,
+                    content_hash=_hash(""),
+                    excerpt="",
+                    fetch_status="blocked",
+                    metadata_json={
+                        "seed_source": True,
+                        "seed_kind": "url",
+                        "fetch_error": str(exc),
+                    },
+                )
+            )
+            used.add(url)
+            used.add(norm)
             tool_results.append(
                 {
                     "tool": "fetch_page",

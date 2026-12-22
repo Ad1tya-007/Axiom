@@ -174,3 +174,83 @@ async def _extract_and_create_body() -> None:
         assert stored.configuration["seedDocuments"][0]["text"]
         cited = {item.source_id for item in evidence}
         assert seed_docs[0].id in cited
+
+
+def test_blocked_seed_url_is_fetched_once() -> None:
+    _upgrade()
+    asyncio.run(_blocked_seed_url_once())
+
+
+async def _blocked_seed_url_once() -> None:
+    try:
+        await _blocked_seed_url_once_body()
+    finally:
+        await _close_pool()
+
+
+async def _blocked_seed_url_once_body() -> None:
+    transport = ASGITransport(app=app)
+    blocked_url = "https://www.postgresql.org/docs/current/wal.html"
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        await authenticate_client(client, role="admin")
+        created = await client.post(
+            "/api/runs",
+            json={
+                "question": "How does Postgres replay a WAL record after a crash?",
+                "config": {
+                    "depth": "survey",
+                    "sources": "mixed",
+                    "budget": "standard",
+                    "requirePlanApproval": True,
+                    "seedUrls": [blocked_url],
+                },
+            },
+        )
+        assert created.status_code == 201
+        run_id = created.json()["id"]
+
+        maker = get_sessionmaker()
+        async with maker() as session:
+            claimed = await ResearchRepository(session).claim_created(uuid.UUID(run_id))
+            assert claimed is not None
+            await plan_claimed(
+                session,
+                claimed.id,
+                claimed.version,
+                claimed.question,
+                dict(claimed.configuration),
+            )
+        detail = await client.get(f"/api/runs/{run_id}")
+        approval = detail.json()["approval"]
+        approved = await client.post(
+            f"/api/runs/{run_id}/plan/approve",
+            json={
+                "note": "",
+                "planSnapshotHash": approval.get("planSnapshotHash"),
+                "seedUrls": [blocked_url],
+            },
+        )
+        assert approved.status_code == 200
+
+        async with maker() as session:
+            await run_research(session, uuid.UUID(run_id))
+            repo = ResearchRepository(session)
+            sources = await repo.list_sources(uuid.UUID(run_id))
+            tool_calls = await repo.list_tool_calls(uuid.UUID(run_id))
+
+        blocked_sources = [
+            source
+            for source in sources
+            if source.url.rstrip("/") == blocked_url.rstrip("/")
+            or (source.canonical_url or "").rstrip("/") == blocked_url.rstrip("/")
+        ]
+        assert blocked_sources
+        assert blocked_sources[0].fetch_status == "blocked"
+        seed_fetches = [
+            call
+            for call in tool_calls
+            if call.tool_name == "fetch_page"
+            and isinstance(call.request_json, dict)
+            and str(call.request_json.get("url") or "").rstrip("/") == blocked_url.rstrip("/")
+        ]
+        assert len(seed_fetches) == 1
