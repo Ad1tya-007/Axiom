@@ -1,7 +1,7 @@
 """Add user-owned guardrail_profiles table for reusable domain rules and run defaults.
 
-Revision ID: 0009_guardrail_profiles
-Revises: 0008_stripe_billing
+Revision ID: 0011_guardrail_profiles
+Revises: 0010_run_parent_lineage
 Create Date: 2026-12-22
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0009_guardrail_profiles"
-down_revision: str | None = "0008_stripe_billing"
+revision: str = "0011_guardrail_profiles"
+down_revision: str | None = "0010_run_parent_lineage"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
