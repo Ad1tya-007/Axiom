@@ -78,8 +78,15 @@ export function isAdminPath(pathname: string): boolean {
   );
 }
 
+export function isPublicSharePath(pathname: string): boolean {
+  return pathname === "/share" || pathname.startsWith("/share/");
+}
+
 export function isPublicShellPath(pathname: string): boolean {
-  return (PUBLIC_SHELL_PATHS as readonly string[]).includes(pathname);
+  return (
+    (PUBLIC_SHELL_PATHS as readonly string[]).includes(pathname) ||
+    isPublicSharePath(pathname)
+  );
 }
 
 export function buildLoginUrl(nextPath?: string | null): string {

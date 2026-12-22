@@ -1,0 +1,338 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { BookOpen, Copy, Download, FileText, Printer, ShieldCheck } from "lucide-react";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorState } from "@/components/ui/ErrorState";
+import { Mark } from "@/components/shell/Mark";
+import { CriticVerdicts } from "@/features/report/CriticVerdicts";
+import { RichText } from "@/features/report/CitationChip";
+import { ReportSection } from "@/features/report/ReportSection";
+import { SourceDrawer } from "@/features/report/SourceDrawer";
+import {
+  ApiError,
+  downloadSharedReport,
+  fetchSharedReportMarkdown,
+  getSharedReport,
+} from "@/lib/api";
+import { formatDate, formatPercent, formatTimestamp } from "@/lib/formatters";
+import { shortHash } from "@/lib/trace-format";
+import type { SharedReport } from "@/lib/types";
+
+export function SharedReportView({ token }: { token: string }) {
+  const [report, setReport] = useState<SharedReport | null>(null);
+  const [sourceId, setSourceId] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getSharedReport(token).then(
+      (payload) => {
+        if (!cancelled) {
+          setReport(payload);
+          setLoading(false);
+        }
+      },
+      (caught: unknown) => {
+        if (cancelled) return;
+        const missing = caught instanceof ApiError && caught.status === 404;
+        setError(
+          missing
+            ? "This shared report link is invalid or has been revoked."
+            : "The shared report could not be loaded.",
+        );
+        setLoading(false);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
+  async function copyMarkdown() {
+    try {
+      const markdown = await fetchSharedReportMarkdown(token);
+      await navigator.clipboard.writeText(markdown);
+      setNotice("Copied resolved Markdown.");
+    } catch {
+      setNotice("Markdown could not be copied.");
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="share-page">
+        <ShareHeader />
+        <div className="page">
+          <p className="meta">Loading shared report…</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!report) {
+    return (
+      <div className="share-page">
+        <ShareHeader />
+        <div className="page">
+          <ErrorState
+            title="Shared report unavailable"
+            body={error || "This shared report link is invalid or has been revoked."}
+            action={
+              <Link className="btn" href="/">
+                Back to Axiom
+              </Link>
+            }
+          />
+        </div>
+      </div>
+    );
+  }
+
+  const source = report.sources.find((item) => item.id === sourceId) ?? null;
+  const coverage = report.citationCoverage;
+  const coverageRatio =
+    coverage.claims > 0
+      ? Math.min(100, Math.round((coverage.cited / coverage.claims) * 100))
+      : 0;
+  const summaryInBody =
+    Boolean(report.summary.trim()) &&
+    report.blocks.some(
+      (block) =>
+        (block.type === "heading" && block.id === "summary") ||
+        (block.type === "paragraph" && block.text.trim() === report.summary.trim()),
+    );
+
+  return (
+    <div className="share-page">
+      <ShareHeader />
+      <div className="page">
+        <article className="report-shell">
+          <div className="report-main">
+            <header className="report-header">
+              <div className="report-kicker-row">
+                <span className="report-pill">Read-only share</span>
+                <span className="meta">{formatDate(report.generatedAt)}</span>
+                {report.model ? <span className="report-pill">{report.model}</span> : null}
+                <span className="report-pill">
+                  {report.sources.length}{" "}
+                  {report.sources.length === 1 ? "source" : "sources"}
+                </span>
+              </div>
+              <h1 className="report-title">{report.title}</h1>
+              {report.question ? (
+                <p className="share-question">{report.question}</p>
+              ) : null}
+              <div className="report-actions print-hide">
+                <button type="button" className="btn btn-sm" onClick={() => void copyMarkdown()}>
+                  <Copy aria-hidden="true" />
+                  Copy Markdown
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    void downloadSharedReport(token).then(
+                      () => setNotice("Downloaded the report."),
+                      () => setNotice("The report could not be downloaded."),
+                    );
+                  }}>
+                  <Download aria-hidden="true" />
+                  Download Markdown
+                </button>
+                <button type="button" className="btn btn-sm" onClick={() => window.print()}>
+                  <Printer aria-hidden="true" />
+                  Print / Export PDF
+                </button>
+              </div>
+              {notice ? <p className="meta share-notice">{notice}</p> : null}
+            </header>
+
+            {report.sources.length > 0 ? (
+              <section className="sources-strip" aria-labelledby="sources-strip-heading">
+                <div className="report-section-label">
+                  <BookOpen aria-hidden="true" width={15} height={15} />
+                  <h2 id="sources-strip-heading">Sources</h2>
+                  <span className="count-pill">{report.sources.length}</span>
+                </div>
+                <div className="source-cards-grid">
+                  {report.sources.map((item, index) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="source-card"
+                      onClick={() => setSourceId(item.id)}>
+                      <span className="source-card-title">{item.title}</span>
+                      <span className="source-card-foot">
+                        <span className="source-card-domain">
+                          <span className="source-monogram" aria-hidden="true">
+                            {(item.domain || item.publisher || "?").slice(0, 1).toUpperCase()}
+                          </span>
+                          <span className="source-domain-text">{item.domain}</span>
+                        </span>
+                        <span className="source-index">{index + 1}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            ) : (
+              <EmptyState title="No sources" body="This shared report has no cited sources." />
+            )}
+
+            <section className="answer-section" aria-labelledby="answer-heading">
+              <div className="report-section-label">
+                <FileText aria-hidden="true" width={15} height={15} />
+                <h2 id="answer-heading">Answer</h2>
+              </div>
+              {!summaryInBody && report.summary.trim() ? (
+                <div className="report-summary">
+                  <RichText
+                    text={report.summary}
+                    sources={report.sources}
+                    onOpen={setSourceId}
+                  />
+                </div>
+              ) : null}
+              <div className="report-body">
+                {report.blocks.map((block, index) => (
+                  <ReportSection
+                    key={
+                      block.type === "heading"
+                        ? block.id || `heading-${index}`
+                        : `${block.type}-${index}`
+                    }
+                    block={block}
+                    sources={report.sources}
+                    onOpen={setSourceId}
+                  />
+                ))}
+              </div>
+            </section>
+          </div>
+
+          <aside className="rail-card" aria-label="Report notes">
+            <div className="panel panel-pad">
+              <p className="meta-label">On this page</p>
+              <nav className="report-outline" aria-label="Outline">
+                {report.outline.map((item) => (
+                  <a key={item.id} href={`#${item.id}`}>
+                    {item.label}
+                  </a>
+                ))}
+              </nav>
+            </div>
+
+            <div className="panel panel-pad">
+              <p className="meta-label">Citation coverage</p>
+              <p className="metric-value" style={{ textAlign: "left", marginTop: 8 }}>
+                {formatPercent(coverage.cited, coverage.claims)}
+              </p>
+              <div className="coverage-track" aria-hidden="true">
+                <div className="coverage-fill" style={{ width: `${coverageRatio}%` }} />
+              </div>
+              <p className="metric-hint" style={{ textAlign: "left", marginTop: 6 }}>
+                {coverage.cited} cited claims / {coverage.claims} claims in the report
+              </p>
+            </div>
+
+            <CriticVerdicts critic={report.critic} />
+
+            <div className="panel panel-pad provenance-card">
+              <div className="provenance-card-head">
+                <ShieldCheck aria-hidden="true" width={14} height={14} />
+                <p className="meta-label" style={{ margin: 0 }}>
+                  Provenance &amp; approval
+                </p>
+              </div>
+              {report.approvalAudit ? (
+                <dl className="provenance-kv">
+                  {report.approvalAudit.snapshotHash ? (
+                    <>
+                      <dt>Snapshot</dt>
+                      <dd>
+                        <code className="trace-hash" title={report.approvalAudit.snapshotHash}>
+                          {shortHash(report.approvalAudit.snapshotHash)}
+                        </code>
+                      </dd>
+                    </>
+                  ) : null}
+                  {report.approvalAudit.resolvedAt ? (
+                    <>
+                      <dt>Approved</dt>
+                      <dd>{formatTimestamp(report.approvalAudit.resolvedAt)}</dd>
+                    </>
+                  ) : null}
+                  {report.approvalAudit.excludedSourceCount > 0 ? (
+                    <>
+                      <dt>Excluded</dt>
+                      <dd>
+                        <span className="trace-badge is-warning">
+                          {report.approvalAudit.excludedSourceCount}{" "}
+                          {report.approvalAudit.excludedSourceCount === 1
+                            ? "source"
+                            : "sources"}
+                        </span>
+                      </dd>
+                    </>
+                  ) : null}
+                </dl>
+              ) : (
+                <p className="meta" style={{ margin: "8px 0 0" }}>
+                  Auto-approved or unpinned synthesis.
+                </p>
+              )}
+              {report.approvalAudit?.note?.trim() ? (
+                <p className="provenance-note">
+                  <span className="meta-label">Guidance</span>
+                  <span>{report.approvalAudit.note.trim()}</span>
+                </p>
+              ) : null}
+            </div>
+
+            <div className="panel panel-pad">
+              <p className="meta-label">All sources ({report.sources.length})</p>
+              <ul className="rail-sources-list">
+                {report.sources.map((item, index) => (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      onClick={() => setSourceId(item.id)}
+                      id={`source-${item.id}`}
+                      className="rail-source-btn">
+                      <span className="source-index">{index + 1}</span>
+                      <span className="rail-source-copy">
+                        <span className="rail-source-title">{item.title}</span>
+                        <span className="meta">{item.domain}</span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </aside>
+        </article>
+
+        <SourceDrawer
+          source={source}
+          onOpenChange={(open) => !open && setSourceId(null)}
+        />
+      </div>
+    </div>
+  );
+}
+
+function ShareHeader() {
+  return (
+    <header className="share-topbar print-hide">
+      <Link href="/" className="share-brand">
+        <Mark className="share-brand-mark" />
+        <span>Axiom</span>
+      </Link>
+      <span className="meta">Read-only provenance report</span>
+    </header>
+  );
+}

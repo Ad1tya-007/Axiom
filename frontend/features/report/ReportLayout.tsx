@@ -3,15 +3,17 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@ui-sdk/react/tooltip';
-import { BookOpen, Download, FileText, ShieldCheck, Waypoints } from 'lucide-react';
+import { BookOpen, Copy, Download, FileText, Printer, ShieldCheck, Waypoints } from 'lucide-react';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { StatusBadge } from '@/components/ui/StatusBadge';
+import { CriticVerdicts } from '@/features/report/CriticVerdicts';
 import { ReportSection } from '@/features/report/ReportSection';
 import { RichText } from '@/features/report/CitationChip';
+import { SharePopover } from '@/features/report/SharePopover';
 import { SourceDrawer } from '@/features/report/SourceDrawer';
 import { formatDate, formatPercent, formatTimestamp } from '@/lib/formatters';
-import { downloadRunReport, downloadRunTrace } from '@/lib/api';
+import { downloadRunReport, downloadRunTrace, fetchRunReportMarkdown } from '@/lib/api';
 import { shortHash } from '@/lib/trace-format';
 import { useWorkspace } from '@/lib/workspace';
 
@@ -97,11 +99,30 @@ export function ReportLayout({ runId }: { runId: string }) {
               </span>
             </div>
             <h1 className="report-title">{report.title}</h1>
-            <div className="report-actions">
+            <div className="report-actions print-hide">
               <Link className="btn btn-sm" href={`/runs/${run.id}`}>
                 <Waypoints aria-hidden="true" />
                 Execution graph
               </Link>
+              <SharePopover runId={run.id} announce={announce} />
+              <Tooltip>
+                <TooltipTrigger
+                  className="btn btn-sm"
+                  onClick={() => {
+                    void fetchRunReportMarkdown(run.id).then(
+                      (markdown) => navigator.clipboard.writeText(markdown),
+                    ).then(
+                      () => announce('Copied resolved Markdown.'),
+                      () => announce('Markdown could not be copied.'),
+                    );
+                  }}>
+                  <Copy aria-hidden="true" />
+                  Copy Markdown
+                </TooltipTrigger>
+                <TooltipContent>
+                  Copies Markdown with numbered citation links and a References footer.
+                </TooltipContent>
+              </Tooltip>
               <Tooltip>
                 <TooltipTrigger
                   className="btn btn-sm"
@@ -115,7 +136,18 @@ export function ReportLayout({ runId }: { runId: string }) {
                   Download Markdown
                 </TooltipTrigger>
                 <TooltipContent>
-                  Downloads the stored Markdown report.
+                  Downloads Markdown with numbered citation links and a References footer.
+                </TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger
+                  className="btn btn-sm"
+                  onClick={() => window.print()}>
+                  <Printer aria-hidden="true" />
+                  Print / Export PDF
+                </TooltipTrigger>
+                <TooltipContent>
+                  Opens the browser print dialog for a clean PDF export.
                 </TooltipContent>
               </Tooltip>
             </div>
@@ -215,6 +247,8 @@ export function ReportLayout({ runId }: { runId: string }) {
             </p>
           </div>
 
+          <CriticVerdicts critic={report.critic} />
+
           <div className="panel panel-pad provenance-card">
             <div className="provenance-card-head">
               <ShieldCheck aria-hidden="true" width={14} height={14} />
@@ -269,7 +303,7 @@ export function ReportLayout({ runId }: { runId: string }) {
             ) : null}
             <button
               type="button"
-              className="btn btn-sm provenance-download-btn"
+              className="btn btn-sm provenance-download-btn print-hide"
               onClick={() => {
                 void downloadRunTrace(run.id).then(
                   () => announce('Downloaded the execution trace.'),

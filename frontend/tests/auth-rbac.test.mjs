@@ -12,6 +12,7 @@ import {
   evaluateRouteAccess,
   getVisibleNavItems,
   isProtectedPath,
+  isPublicSharePath,
   isPublicShellPath,
   oauthErrorMessage,
   sanitizeNextPath,
@@ -70,11 +71,16 @@ test("proxy.ts route redirect logic protects workspace routes and allows public/
   assert.equal(isProtectedPath("/signup"), false);
   assert.equal(isProtectedPath("/forgot-password"), false);
   assert.equal(isProtectedPath("/reset-password"), false);
+  assert.equal(isProtectedPath("/share/public-token"), false);
 
   assert.equal(isPublicShellPath("/"), true);
   assert.equal(isPublicShellPath("/pricing"), true);
   assert.equal(isPublicShellPath("/login"), true);
   assert.equal(isPublicShellPath("/research"), false);
+  assert.equal(isPublicSharePath("/share/public-token"), true);
+  assert.equal(isPublicShellPath("/share/public-token"), true);
+  assert.equal(isPublicShellPath("/share"), true);
+  assert.equal(shouldRedirectToLogin("/share/public-token", "", false), null);
 
   assert.equal(shouldRedirectToLogin("/research", "", false), "/login?next=%2Fresearch");
   assert.equal(
