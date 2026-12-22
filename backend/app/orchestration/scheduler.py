@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.researcher import research_task
 from app.domain.budgets import Budget, BudgetExhausted, ErrorClass
+from app.domain.follow_up import parent_source_urls
 from app.domain.schemas import domain_policy_from_config, parse_run_config
 from app.evaluation.fault_injection import (
     configured_fault,
@@ -176,6 +177,7 @@ async def _execute(
                 refresh=refresh,
                 demo_mode=override_demo,
                 remaining_tasks=remaining_tasks,
+                seed_used_urls=parent_source_urls(run.configuration),
             )
     except BudgetExhausted as exc:
         try:

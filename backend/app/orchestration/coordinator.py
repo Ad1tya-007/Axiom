@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents.providers.demo import DemoProvider
 from app.agents.supervisor import PromptInjectionRefusal, plan
 from app.domain.budgets import SchemaValidationError
+from app.domain.follow_up import extract_follow_up_context
 from app.domain.graph_validation import InvalidPlan
 from app.domain.schemas import parse_run_config
 from app.evaluation.cost import capture_usage
@@ -54,6 +55,7 @@ async def plan_claimed(
             config = parse_run_config(configuration)
             raw_feedback = configuration.get("planFeedback")
             feedback = str(raw_feedback).strip() if isinstance(raw_feedback, str) else None
+            follow_up_context = extract_follow_up_context(configuration)
             with capture_usage() as usage:
                 planned = plan(
                     question,
@@ -61,6 +63,7 @@ async def plan_claimed(
                     provider=selected_provider,
                     run_id=str(run_id),
                     plan_feedback=feedback or None,
+                    follow_up_context=follow_up_context,
                 )
         except PromptInjectionRefusal:
             emit("run.guard_blocked", run_id=str(run_id), status="error", error_class="permanent")

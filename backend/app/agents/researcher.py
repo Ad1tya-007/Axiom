@@ -55,6 +55,7 @@ async def research_task(
     refresh: Callable[[], Awaitable[None]] | None = None,
     demo_mode: bool | None = None,
     remaining_tasks: int = 1,
+    seed_used_urls: set[str] | None = None,
 ) -> dict[str, object]:
     """Search and fetch multiple deduplicated sources scaled to depth and remaining budget."""
 
@@ -73,6 +74,12 @@ async def research_task(
                 if norm:
                     used.add(norm)
                     stored_by_url.setdefault(norm, source)
+    if seed_used_urls:
+        for candidate in seed_used_urls:
+            used.add(candidate)
+            norm = _normalize_url(candidate)
+            if norm:
+                used.add(norm)
 
     run = await repo.get_run(run_id)
     if repo.session.in_transaction():

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from collections.abc import Sequence
 from datetime import datetime, timezone
 
 from app.core.logging import (
@@ -14,6 +15,7 @@ from app.core.logging import (
     scrub_secrets,
 )
 from app.domain.budgets import ITERATION_CAP, REPLAN_CAP, TOOL_CALL_CAPS
+from app.domain.follow_up import extract_follow_up_context
 from app.domain.schemas import (
     domain_policy_from_config,
     parse_run_config,
@@ -59,6 +61,20 @@ _SUBTITLE = {
 }
 
 
+def _lineage_ref(run: ResearchRun) -> dict[str, object]:
+    labels = frontend_status(run.status)
+    return {
+        "id": str(run.id),
+        "question": scrub_secrets(run.question),
+        "status": labels.status,
+        "backendStatus": run.status,
+        "hasReport": run.final_report_id is not None,
+        "createdAt": _iso(run.created_at),
+        "completedAt": _iso(run.completed_at),
+        "config": _safe_run_config(run),
+    }
+
+
 def present_run(
     run: ResearchRun,
     *,
@@ -67,13 +83,19 @@ def present_run(
     approval: dict[str, object] | None = None,
     collected: dict[str, object] | None = None,
     retries: int = 0,
+    parent_run: ResearchRun | None = None,
+    follow_ups: Sequence[ResearchRun] | None = None,
+    follow_up_count: int | None = None,
 ) -> dict[str, object]:
     labels = frontend_status(run.status)
     config = public_run_configuration(run.configuration)
+    config.pop("followUpContext", None)
     if run.llm_model and "model" not in config:
         config["model"] = run.llm_model
-    payload = {
+    parent_run_id = getattr(run, "parent_run_id", None)
+    payload: dict[str, object] = {
         "id": str(run.id),
+        "parentRunId": str(parent_run_id) if parent_run_id is not None else None,
         "question": run.question,
         "status": labels.status,
         "sourceCount": source_count,
@@ -89,6 +111,17 @@ def present_run(
         "backendStatus": run.status,
         "metrics": _metrics(run, demo_mode=demo_mode, retries=retries),
     }
+    if follow_up_count is not None:
+        payload["followUpCount"] = follow_up_count
+    elif follow_ups is not None:
+        payload["followUpCount"] = len(follow_ups)
+    if parent_run is not None:
+        payload["parentRun"] = _lineage_ref(parent_run)
+    if follow_ups is not None:
+        payload["followUps"] = [_lineage_ref(child) for child in follow_ups]
+    follow_up_context = extract_follow_up_context(run.configuration)
+    if follow_up_context is not None:
+        payload["followUpContext"] = follow_up_context
     if approval is not None:
         payload["approval"] = approval
     if collected is not None:
@@ -1457,6 +1490,8 @@ def present_report(
     evidence: list[Evidence] | None = None,
     tool_calls: list[ToolCall] | None = None,
     approval: Approval | None = None,
+    parent_run: ResearchRun | None = None,
+    follow_ups: Sequence[ResearchRun] | None = None,
 ) -> dict[str, object]:
     stored = report.structured_sections
     ordered_sources = _ordered_sources(sources)
@@ -1489,8 +1524,10 @@ def present_report(
     else:
         source_payloads = [_source_json(source) for source in ordered_sources]
 
+    parent_run_id = getattr(run, "parent_run_id", None)
     payload: dict[str, object] = {
         "runId": str(run.id),
+        "parentRunId": str(parent_run_id) if parent_run_id is not None else None,
         "title": stored["title"],
         "summary": stored["summary"],
         "generatedAt": _iso(report.created_at),
@@ -1504,6 +1541,13 @@ def present_report(
         payload["critic"] = critic_summary
     if approval is not None:
         payload["approvalAudit"] = _report_approval_audit(approval)
+    if parent_run is not None:
+        payload["parentRun"] = _lineage_ref(parent_run)
+    if follow_ups is not None:
+        payload["followUps"] = [_lineage_ref(child) for child in follow_ups]
+    follow_up_context = extract_follow_up_context(run.configuration)
+    if follow_up_context is not None:
+        payload["followUpContext"] = follow_up_context
     return payload
 
 
@@ -1783,35 +1827,42 @@ def present_trace(
                 }
             )
 
-    return {
-        "run": {
-            "id": str(run.id),
-            "question": scrub_secrets(run.question),
-            "status": labels.status,
-            "backendStatus": run.status,
-            "phase": run.current_phase or labels.phase,
-            "errorSummary": (
-                sanitize_error_message(run.error_summary) if run.error_summary else None
-            ),
-            "config": _safe_run_config(run),
-            "caps": {
-                "toolCallCap": tool_call_cap,
-                "iterationCap": ITERATION_CAP,
-            },
-            "metrics": {
-                "toolCalls": int(run.tool_call_count),
-                "toolCallCap": tool_call_cap,
-                "iterations": int(run.iteration_count),
-                "iterationCap": ITERATION_CAP,
-                "retries": total_retries,
-            },
-            "createdAt": _iso(run.created_at),
-            "startedAt": _iso(run.started_at),
-            "updatedAt": _iso(run.updated_at),
-            "completedAt": _iso(run.completed_at),
-            "durationMs": _duration_ms(run),
-            "hasReport": report is not None or run.final_report_id is not None,
+    parent_run_id = getattr(run, "parent_run_id", None)
+    follow_up_context = extract_follow_up_context(run.configuration)
+    run_payload: dict[str, object] = {
+        "id": str(run.id),
+        "parentRunId": str(parent_run_id) if parent_run_id is not None else None,
+        "question": scrub_secrets(run.question),
+        "status": labels.status,
+        "backendStatus": run.status,
+        "phase": run.current_phase or labels.phase,
+        "errorSummary": (
+            sanitize_error_message(run.error_summary) if run.error_summary else None
+        ),
+        "config": _safe_run_config(run),
+        "caps": {
+            "toolCallCap": tool_call_cap,
+            "iterationCap": ITERATION_CAP,
         },
+        "metrics": {
+            "toolCalls": int(run.tool_call_count),
+            "toolCallCap": tool_call_cap,
+            "iterations": int(run.iteration_count),
+            "iterationCap": ITERATION_CAP,
+            "retries": total_retries,
+        },
+        "createdAt": _iso(run.created_at),
+        "startedAt": _iso(run.started_at),
+        "updatedAt": _iso(run.updated_at),
+        "completedAt": _iso(run.completed_at),
+        "durationMs": _duration_ms(run),
+        "hasReport": report is not None or run.final_report_id is not None,
+    }
+    if follow_up_context is not None:
+        run_payload["followUpContext"] = follow_up_context
+
+    return {
+        "run": run_payload,
         "plan": {
             "proposedTasks": proposed_tasks,
             "executedTasks": executed_tasks,
