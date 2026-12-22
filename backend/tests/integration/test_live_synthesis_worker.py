@@ -225,10 +225,14 @@ async def _sections(monkeypatch) -> None:
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         await authenticate_client(client, role="admin")
+        report = (await client.get(f"/api/runs/{run_id}/report")).json()
         download = await client.get(f"/api/runs/{run_id}/report/download")
     assert download.status_code == 200
     assert "text/markdown" in download.headers["content-type"]
-    assert source_id in download.text
+    assert any(item["id"] == source_id for item in report["sources"])
+    assert f"[1]({report['sources'][0]['url']})" in download.text
+    assert "## References" in download.text
+    assert _cite(source_id) not in download.text
     assert "Findings" in download.text
 
 
@@ -446,7 +450,10 @@ async def _repair_and_canonicalize(monkeypatch) -> None:
         report = (await client.get(f"/api/runs/{run_id}/report")).json()
         download = await client.get(f"/api/runs/{run_id}/report/download")
     assert download.status_code == 200
-    assert _cite(source_id) in download.text
+    assert _cite(source_id) in report["summary"]
+    assert _cite(source_id) not in download.text
+    assert f"[1]({source.url})" in download.text
+    assert "## References" in download.text
     assert "{{sourceId}}" not in download.text
     assert str(ev.id) not in download.text
     assert f"{{{{{source.url}}}}}" not in download.text
