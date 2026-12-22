@@ -1,7 +1,7 @@
 """Add parent_run_id lineage column to research_runs.
 
-Revision ID: 0009_run_parent_lineage
-Revises: 0008_stripe_billing
+Revision ID: 0010_run_parent_lineage
+Revises: 0009_report_share_links
 Create Date: 2026-12-22
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0009_run_parent_lineage"
-down_revision: str | None = "0008_stripe_billing"
+revision: str = "0010_run_parent_lineage"
+down_revision: str | None = "0009_report_share_links"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
