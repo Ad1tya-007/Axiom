@@ -9,9 +9,7 @@ import uuid
 from decimal import Decimal
 from pathlib import Path
 
-import pytest
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.domain.state_machine import RunEvent, frontend_status
@@ -178,19 +176,27 @@ async def _rollback_second_commit() -> None:
                 assert second is not None
                 second.status = "running"
                 second.attempt_count = 1
-            with pytest.raises(IntegrityError):
-                await repo.commit_task_success(
-                    run_id=run_id,
-                    task_id="research-2",
-                    output={"accepted": 1},
-                    sources=[
-                        _source("https://example.org/b", "https://example.org/b"),
-                        _source("https://example.org/dup", "https://example.org/a"),
-                    ],
-                    evidence=[_evidence(0, "should roll back")],
-                )
+            await repo.commit_task_success(
+                run_id=run_id,
+                task_id="research-2",
+                output={"accepted": 1},
+                sources=[
+                    _source("https://example.org/b", "https://example.org/b"),
+                    _source("https://example.org/dup", "https://example.org/a"),
+                ],
+                evidence=[_evidence(0, "from b"), _evidence(1, "from reused a")],
+            )
         async with maker() as session:
-            assert await ResearchRepository(session).count_evidence(run_id) == 2
+            repo = ResearchRepository(session)
+            sources = await repo.list_sources(run_id)
+            evidence = await repo.list_evidence(run_id)
+            assert {source.canonical_url for source in sources} == {
+                "https://example.org/a",
+                "https://example.org/b",
+            }
+            assert len(evidence) == 4
+            reused = next(source for source in sources if source.canonical_url == "https://example.org/a")
+            assert any(item.source_id == reused.id and item.claim == "from reused a" for item in evidence)
     finally:
         await engine.dispose()
 

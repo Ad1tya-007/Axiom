@@ -3,9 +3,17 @@
 import { useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Textarea } from "@ui-sdk/react/textarea";
-import { Plus, RotateCcw, Shield, Trash2 } from "lucide-react";
+import { Paperclip, Plus, RotateCcw, Shield, Trash2, X } from "lucide-react";
+import { extractSeedDocument } from "@/lib/api";
 import { parseDomainInput } from "@/lib/formatters";
-import type { ApprovePlanInput, RunApproval } from "@/lib/types";
+import {
+  MAX_SEED_DOCUMENTS,
+  SEED_FILE_ACCEPT,
+  formatSeedCharCount,
+  parseSeedUrlInput,
+  validateSeedFile,
+} from "@/lib/seed-sources";
+import type { ApprovePlanInput, RunApproval, SeedDocument } from "@/lib/types";
 
 type DraftTask = {
   key: string;
@@ -50,6 +58,16 @@ export function PlanApprovalPanel({
       Boolean(approval?.allowedDomains?.length) ||
       Boolean(approval?.blockedDomains?.length),
   );
+  const [seedsOpen, setSeedsOpen] = useState(
+    () => Boolean(approval?.seedUrls?.length) || Boolean(approval?.seedDocuments?.length),
+  );
+  const [seedUrls, setSeedUrls] = useState<string[]>(() => approval?.seedUrls ?? []);
+  const [seedDocuments, setSeedDocuments] = useState<SeedDocument[]>(
+    () => approval?.seedDocuments ?? [],
+  );
+  const [seedUrlText, setSeedUrlText] = useState("");
+  const [seedError, setSeedError] = useState("");
+  const [uploadingSeed, setUploadingSeed] = useState(false);
   const [replanning, setReplanning] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [validationError, setValidationError] = useState("");
@@ -113,6 +131,17 @@ export function PlanApprovalPanel({
     setValidationError("");
     setSubmitting(true);
     try {
+      const pendingUrls = parseSeedUrlInput(seedUrlText);
+      if (pendingUrls.error) {
+        setSeedsOpen(true);
+        setSeedError(pendingUrls.error);
+        setSubmitting(false);
+        return;
+      }
+      const nextSeedUrls = [...seedUrls];
+      for (const url of pendingUrls.urls) {
+        if (!nextSeedUrls.includes(url)) nextSeedUrls.push(url);
+      }
       await onApprove({
         note: "",
         tasks: included.map((task) => ({
@@ -122,6 +151,8 @@ export function PlanApprovalPanel({
         })),
         allowedDomains: parseDomainInput(allowedText),
         blockedDomains: parseDomainInput(blockedText),
+        seedUrls: nextSeedUrls,
+        seedDocuments,
       });
     } finally {
       setSubmitting(false);
@@ -278,6 +309,15 @@ export function PlanApprovalPanel({
           <Shield aria-hidden="true" className="btn-inline-icon" />
           Domain guardrails
         </button>
+        <button
+          type="button"
+          className="btn plan-guardrails-btn"
+          aria-expanded={seedsOpen}
+          onClick={() => setSeedsOpen((open) => !open)}
+        >
+          <Paperclip aria-hidden="true" className="btn-inline-icon" />
+          Seed sources
+        </button>
       </div>
 
       {guardrailsOpen ? (
@@ -302,6 +342,128 @@ export function PlanApprovalPanel({
               placeholder="e.g. reddit.com, medium.com"
             />
           </label>
+        </div>
+      ) : null}
+
+      {seedsOpen ? (
+        <div className="composer-seeds">
+          <label className="guardrail-field">
+            <span className="meta-label">Seed URLs</span>
+            <div className="seed-url-row">
+              <input
+                type="text"
+                className="plan-input"
+                value={seedUrlText}
+                onChange={(event) => setSeedUrlText(event.target.value)}
+                placeholder="https://www.postgresql.org/docs/current/wal.html"
+              />
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  const parsed = parseSeedUrlInput(seedUrlText);
+                  if (parsed.error) {
+                    setSeedError(parsed.error);
+                    return;
+                  }
+                  setSeedUrls((current) => {
+                    const next = [...current];
+                    for (const url of parsed.urls) {
+                      if (!next.includes(url)) next.push(url);
+                    }
+                    return next;
+                  });
+                  setSeedUrlText("");
+                  setSeedError("");
+                }}
+              >
+                Add URL
+              </button>
+            </div>
+          </label>
+          <label className="guardrail-field">
+            <span className="meta-label">Upload PDF or Markdown</span>
+            <input
+              type="file"
+              accept={SEED_FILE_ACCEPT}
+              multiple
+              disabled={uploadingSeed}
+              onChange={(event) => {
+                const files = event.target.files;
+                event.target.value = "";
+                if (!files?.length) return;
+                void (async () => {
+                  if (seedDocuments.length + files.length > MAX_SEED_DOCUMENTS) {
+                    setSeedError(`Attach at most ${MAX_SEED_DOCUMENTS} documents.`);
+                    return;
+                  }
+                  setUploadingSeed(true);
+                  setSeedError("");
+                  try {
+                    const uploaded: SeedDocument[] = [];
+                    for (const file of Array.from(files)) {
+                      const issue = validateSeedFile(file);
+                      if (issue) {
+                        setSeedError(issue);
+                        return;
+                      }
+                      uploaded.push(await extractSeedDocument(file));
+                    }
+                    setSeedDocuments((current) => [...current, ...uploaded]);
+                  } catch (caught) {
+                    setSeedError(
+                      caught instanceof Error ? caught.message : "Could not extract that document.",
+                    );
+                  } finally {
+                    setUploadingSeed(false);
+                  }
+                })();
+              }}
+            />
+          </label>
+          {seedUrls.length || seedDocuments.length ? (
+            <ul className="seed-chip-list">
+              {seedUrls.map((url) => (
+                <li key={url} className="seed-chip">
+                  <span>{url}</span>
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label={`Remove seed URL ${url}`}
+                    onClick={() => setSeedUrls((current) => current.filter((item) => item !== url))}
+                  >
+                    <X aria-hidden="true" width={12} height={12} />
+                  </button>
+                </li>
+              ))}
+              {seedDocuments.map((document) => (
+                <li key={document.id} className="seed-chip">
+                  <span>
+                    {document.filename} · {formatSeedCharCount(document.charCount)}
+                  </span>
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label={`Remove seed document ${document.filename}`}
+                    onClick={() =>
+                      setSeedDocuments((current) => current.filter((item) => item.id !== document.id))
+                    }
+                  >
+                    <X aria-hidden="true" width={12} height={12} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="composer-hint" style={{ margin: 0 }}>
+              Review or attach seed URLs and documents before researchers start fetching.
+            </p>
+          )}
+          {seedError ? (
+            <p role="alert" className="plan-validation-error">
+              {seedError}
+            </p>
+          ) : null}
         </div>
       ) : null}
 

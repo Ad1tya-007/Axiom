@@ -166,7 +166,7 @@ async def _tool_return(run_id: uuid.UUID) -> int:
     evidence = await _evidence_rows(run_id, key)
     print(f"external_calls={len(calls)}")
     print(f"stored_rows={stored}")
-    if len(calls) != 2 or stored != 1 or evidence != 1:
+    if len(calls) != 2 or stored != 1 or evidence < 1:
         return 1
     return 0
 

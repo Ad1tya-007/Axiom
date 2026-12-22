@@ -56,9 +56,14 @@ export function SourceDrawer({
                   <span className="meta">Retrieved {formatTimestamp(source.retrievedAt)}</span>
                   {fetchStatus ? (
                     <span
-                      className={`trace-badge is-${fetchStatus === "ok" ? "ok" : "warning"}`}
+                      className={`trace-badge is-${fetchStatus === "ok" || fetchStatus === "uploaded" ? "ok" : "warning"}`}
                     >
                       fetch: {fetchStatus}
+                    </span>
+                  ) : null}
+                  {source.origin === "seed" ? (
+                    <span className="trace-badge is-info">
+                      seed{source.seedKind ? `: ${source.seedKind}` : ""}
                     </span>
                   ) : null}
                 </div>
@@ -145,15 +150,19 @@ export function SourceDrawer({
                   Inspect in execution graph
                 </Link>
               ) : null}
-              <a
-                className={runId && provenance?.taskId ? "btn" : "btn btn-primary"}
-                href={source.url}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Open source
-                <ExternalLink aria-hidden="true" width={14} height={14} />
-              </a>
+              {/^https?:\/\//i.test(source.url) ? (
+                <a
+                  className={runId && provenance?.taskId ? "btn" : "btn btn-primary"}
+                  href={source.url}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Open source
+                  <ExternalLink aria-hidden="true" width={14} height={14} />
+                </a>
+              ) : (
+                <span className="meta">{source.filename || "Uploaded seed document"}</span>
+              )}
               <DrawerClose className="btn">Close</DrawerClose>
             </div>
           </div>
