@@ -63,6 +63,9 @@ export function composerConfigFromRun(config: Partial<RunConfig> | undefined): R
     requirePlanApproval: config?.requirePlanApproval,
     ...(config?.allowedDomains?.length ? { allowedDomains: [...config.allowedDomains] } : {}),
     ...(config?.blockedDomains?.length ? { blockedDomains: [...config.blockedDomains] } : {}),
+    ...(config?.seedUrls?.length ? { seedUrls: [...config.seedUrls] } : {}),
+    ...(config?.seedDocuments?.length ? { seedDocuments: [...config.seedDocuments] } : {}),
+    ...(config?.synthesisGuidance ? { synthesisGuidance: config.synthesisGuidance } : {}),
   };
 }
 
