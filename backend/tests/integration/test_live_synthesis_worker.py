@@ -452,7 +452,12 @@ async def _repair_and_canonicalize(monkeypatch) -> None:
     assert download.status_code == 200
     assert _cite(source_id) in report["summary"]
     assert _cite(source_id) not in download.text
-    assert f"[1]({source.url})" in download.text
+    cited_index = next(
+        index
+        for index, item in enumerate(report["sources"], start=1)
+        if item["id"] == source_id
+    )
+    assert f"[{cited_index}]({source.url})" in download.text
     assert "## References" in download.text
     assert "{{sourceId}}" not in download.text
     assert str(ev.id) not in download.text
