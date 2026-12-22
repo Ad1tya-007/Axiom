@@ -495,9 +495,24 @@ def _ordered_evidence(evidence: list[Evidence]) -> list[Evidence]:
     return sorted(evidence, key=lambda item: (item.created_at, str(item.id)))
 
 
+def _source_injection_info(source: Source | None) -> tuple[bool, str | None]:
+    if source is None:
+        return False, None
+    meta = getattr(source, "metadata_json", None)
+    if not isinstance(meta, dict) or not meta.get("injection_flagged"):
+        return False, None
+    severity = meta.get("injection_severity")
+    return True, str(severity) if isinstance(severity, str) and severity else None
+
+
 def _collected_source(source: Source) -> dict[str, object]:
-    payload = _source_json(source)
+    payload: dict[str, object] = _source_json(source)
     payload["fetchStatus"] = source.fetch_status
+    flagged, severity = _source_injection_info(source)
+    if flagged:
+        payload["injectionFlagged"] = True
+        if severity is not None:
+            payload["injectionSeverity"] = severity
     return payload
 
 
@@ -505,8 +520,8 @@ def _collected_passage(
     item: Evidence,
     source: Source | None,
     judgment: dict[str, str] | None,
-) -> dict[str, str]:
-    row = {
+) -> dict[str, object]:
+    row: dict[str, object] = {
         "id": str(item.id),
         "taskId": item.task_id,
         "sourceId": str(item.source_id),
@@ -522,6 +537,11 @@ def _collected_passage(
     }
     if judgment is not None and "semanticSupport" in judgment:
         row["semanticSupport"] = judgment["semanticSupport"]
+    flagged, severity = _source_injection_info(source)
+    if flagged:
+        row["injectionFlagged"] = True
+        if severity is not None:
+            row["injectionSeverity"] = severity
     return row
 
 

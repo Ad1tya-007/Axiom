@@ -408,6 +408,29 @@ async def list_runs(
     return {"runs": runs, "nextCursor": next_cursor}
 
 
+@router.get("/runs/summary")
+async def runs_summary(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_user)],
+    mine: Annotated[bool, Query()] = False,
+) -> dict[str, object]:
+    repo = ResearchRepository(session)
+    owner_filter = user.id if (user.role != "admin" or mine) else None
+    summary = await repo.get_runs_summary(user_id=owner_filter)
+    demo_mode = get_settings().demo_mode
+    pending_models = summary.pop("pendingRuns")
+    pending_runs = [
+        present_run(
+            run,
+            source_count=await repo.count_sources(run.id),
+            demo_mode=is_simulated_run(dict(run.configuration), server_demo_mode=demo_mode),
+        )
+        for run in pending_models
+    ]
+    summary["pendingReviewRuns"] = pending_runs
+    return summary
+
+
 @router.get("/runs/{run_id}")
 async def read_run(
     run_id: str,
@@ -418,6 +441,24 @@ async def read_run(
     run = await _require_run_access(parsed, user)
     repo = ResearchRepository(session)
     return await _present_run_detail(repo, run, user=user)
+
+
+@router.delete("/runs/{run_id}", status_code=204)
+async def delete_run(
+    run_id: str,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_user)],
+) -> Response:
+    parsed = _parse_run_id(run_id)
+    await _require_run_access(parsed, user)
+    repo = ResearchRepository(session)
+    try:
+        await repo.delete_run(parsed)
+    except RunNotFound as exc:
+        raise ApiError(404, "not_found", "Run not found.") from exc
+    except TransitionConflict as exc:
+        raise ApiError(409, "invalid_transition", str(exc)) from exc
+    return Response(status_code=204)
 
 
 async def _control(session: AsyncSession, run_id: str, user: User, action) -> dict[str, object]:
