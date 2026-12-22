@@ -14,6 +14,7 @@ import {
   ApiError,
   approvePlan,
   approveRun,
+  createFollowUp,
   createRun,
   downloadEvaluationsExport,
   getEvaluations,
@@ -97,7 +98,17 @@ type Workspace = {
   isDisconnected: (id: string) => boolean;
   approvalFor: (id: string) => ApprovalDecision | undefined;
   watchRun: (id: string) => () => void;
-  startRun: (input: { question: string; config: RunConfig }) => Promise<Run>;
+  startRun: (input: {
+    question: string;
+    config: RunConfig;
+    parentRunId?: string;
+    includeParentSources?: boolean;
+  }) => Promise<Run>;
+  startFollowUp: (
+    parentRunId: string,
+    input: { question: string; config?: RunConfig; includeParentSources?: boolean },
+  ) => Promise<Run>;
+  loadRun: (id: string) => Promise<Run | undefined>;
   setRunsMineOnly: (mine: boolean) => Promise<void>;
   recordApproval: (
     id: string,
@@ -417,12 +428,50 @@ const baseActions = {
       stopEvents();
     };
   },
-  async startRun({ question, config }: { question: string; config: RunConfig }) {
-    const run = await createRun(question, config);
+  async startRun({
+    question,
+    config,
+    parentRunId,
+    includeParentSources,
+  }: {
+    question: string;
+    config: RunConfig;
+    parentRunId?: string;
+    includeParentSources?: boolean;
+  }) {
+    const run = await createRun(question, config, { parentRunId, includeParentSources });
     rememberRun(run);
     runStatusTracker.recordSilent(run);
     update({ notice: "" });
+    if (parentRunId) void refreshRun(parentRunId);
     return run;
+  },
+  async startFollowUp(
+    parentRunId: string,
+    input: { question: string; config?: RunConfig; includeParentSources?: boolean },
+  ) {
+    const run = await createFollowUp(parentRunId, input.question, {
+      config: input.config,
+      includeParentSources: input.includeParentSources,
+    });
+    rememberRun(run);
+    runStatusTracker.recordSilent(run);
+    update({ notice: "" });
+    void refreshRun(parentRunId);
+    return run;
+  },
+  async loadRun(id: string) {
+    try {
+      const run = await getRun(id);
+      rememberRun(run);
+      return run;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) {
+        update({ missing: { ...cache.missing, [id]: true } });
+        return undefined;
+      }
+      throw error;
+    }
   },
   async setRunsMineOnly(mine: boolean) {
     const epoch = activeSessionEpoch;

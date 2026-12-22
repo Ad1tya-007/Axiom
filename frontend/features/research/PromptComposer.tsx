@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@ui-sdk/react/button";
 import {
   Select,
@@ -58,7 +58,11 @@ import {
   seedCount,
   validateSeedFile,
 } from "@/lib/seed-sources";
-import type { BillingSummary, ModelId, RunConfig, SeedDocument } from "@/lib/types";
+import {
+  composerConfigFromRun,
+  domainListToInput,
+} from "@/lib/run-actions";
+import type { BillingSummary, ModelId, Run, RunConfig, SeedDocument } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 
 const budgets = [
@@ -81,8 +85,10 @@ const starterPrompts = [
 
 export function PromptComposer() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const rerunId = searchParams.get("rerun");
   const { status: authStatus } = useAuth();
-  const { startRun } = useWorkspace();
+  const { startRun, loadRun } = useWorkspace();
   const [question, setQuestion] = useState("");
   const [depth, setDepth] = useState<RunConfig["depth"]>("standard");
   const [sources, setSources] = useState<RunConfig["sources"]>("mixed");
@@ -104,6 +110,8 @@ export function PromptComposer() {
   const [uploadingSeed, setUploadingSeed] = useState(false);
   const [feedback, setFeedback] = useState<PromptFeedback | null>(null);
   const [billingSummary, setBillingSummary] = useState<BillingSummary | null>(null);
+  const [rerunSource, setRerunSource] = useState<Run | null>(null);
+  const [rerunError, setRerunError] = useState("");
 
   useEffect(() => {
     if (authStatus !== "authenticated") return;
@@ -119,6 +127,45 @@ export function PromptComposer() {
       active = false;
     };
   }, [authStatus]);
+
+  useEffect(() => {
+    if (!rerunId) return;
+    let active = true;
+    loadRun(rerunId)
+      .then((loaded) => {
+        if (!active) return;
+        if (!loaded) {
+          setRerunSource(null);
+          setRerunError("That run could not be loaded for re-run.");
+          return;
+        }
+        const config = composerConfigFromRun(loaded.config);
+        setQuestion(loaded.question);
+        setDepth(config.depth);
+        setSources(config.sources);
+        setBudget(config.budget);
+        setModel(config.model ?? "gpt-4o-mini");
+        setAllowedDomainsText(domainListToInput(config.allowedDomains));
+        setBlockedDomainsText(domainListToInput(config.blockedDomains));
+        if ((config.allowedDomains?.length ?? 0) + (config.blockedDomains?.length ?? 0) > 0) {
+          setGuardrailsOpen(true);
+        }
+        if (typeof config.requirePlanApproval === "boolean") {
+          writePlanApprovalPreference(config.requirePlanApproval);
+        }
+        setRerunSource(loaded);
+        setRerunError("");
+        setFeedback(null);
+      })
+      .catch(() => {
+        if (!active) return;
+        setRerunSource(null);
+        setRerunError("That run could not be loaded for re-run.");
+      });
+    return () => {
+      active = false;
+    };
+  }, [loadRun, rerunId]);
 
   const usagePill = remainingRunsCopy(billingSummary);
 
@@ -229,6 +276,18 @@ export function PromptComposer() {
 
   return (
     <div className="composer-wrap">
+      {rerunId && rerunSource ? (
+        <p className="banner composer-rerun-banner" role="status">
+          Re-running with changes from “{rerunSource.question}”. Question, domain
+          guardrails, and config are pre-filled so you can upgrade depth, model, or
+          budget before starting a new run.
+        </p>
+      ) : null}
+      {rerunId && rerunError ? (
+        <p className="banner banner-error" role="alert">
+          {rerunError}
+        </p>
+      ) : null}
       <form
         className="composer"
         onSubmit={(event) => event.preventDefault()}
