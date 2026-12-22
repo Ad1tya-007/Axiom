@@ -664,6 +664,137 @@ class ResearchRepository:
             if parent_id is not None
         }
 
+    async def get_runs_summary(
+        self,
+        *,
+        user_id: uuid.UUID | None = None,
+        pending_limit: int = 20,
+    ) -> dict[str, object]:
+        """Compute auth-scoped workspace summary stats, citation coverage, and pending approvals."""
+
+        active_statuses = (
+            RunStatus.CREATED.value,
+            RunStatus.PLANNING.value,
+            RunStatus.RUNNING.value,
+            RunStatus.SYNTHESIZING.value,
+        )
+        pending_statuses = (
+            RunStatus.WAITING_PLAN_APPROVAL.value,
+            RunStatus.WAITING_APPROVAL.value,
+        )
+
+        status_stmt = select(ResearchRun.status, func.count()).group_by(ResearchRun.status)
+        if user_id is not None:
+            status_stmt = status_stmt.where(ResearchRun.user_id == user_id)
+        status_rows = (await self.session.execute(status_stmt)).all()
+        counts_by_status = {str(status): int(count) for status, count in status_rows}
+
+        total_runs = sum(counts_by_status.values())
+        completed_runs = counts_by_status.get(RunStatus.COMPLETED.value, 0)
+        active_runs = sum(counts_by_status.get(status, 0) for status in active_statuses)
+        pending_plan = counts_by_status.get(RunStatus.WAITING_PLAN_APPROVAL.value, 0)
+        pending_evidence = counts_by_status.get(RunStatus.WAITING_APPROVAL.value, 0)
+        pending_total = pending_plan + pending_evidence
+
+        duration_stmt = select(
+            ResearchRun.started_at, ResearchRun.completed_at, ResearchRun.updated_at
+        ).where(
+            ResearchRun.started_at.is_not(None),
+            ResearchRun.status.notin_(active_statuses + pending_statuses),
+        )
+        if user_id is not None:
+            duration_stmt = duration_stmt.where(ResearchRun.user_id == user_id)
+        duration_rows = (await self.session.execute(duration_stmt)).all()
+        durations_ms: list[int] = []
+        for started_at, completed_at, updated_at in duration_rows:
+            end = completed_at or updated_at
+            if started_at is None or end is None:
+                continue
+            elapsed = int((end - started_at).total_seconds() * 1000)
+            if elapsed >= 0:
+                durations_ms.append(elapsed)
+        durations_ms.sort()
+        median_duration_ms: int | None
+        if not durations_ms:
+            median_duration_ms = None
+        else:
+            mid = len(durations_ms) // 2
+            if len(durations_ms) % 2 == 1:
+                median_duration_ms = durations_ms[mid]
+            else:
+                median_duration_ms = round((durations_ms[mid - 1] + durations_ms[mid]) / 2)
+
+        report_stmt = (
+            select(Report.structured_sections)
+            .join(ResearchRun, ResearchRun.final_report_id == Report.id)
+        )
+        if user_id is not None:
+            report_stmt = report_stmt.where(ResearchRun.user_id == user_id)
+        section_rows = (await self.session.scalars(report_stmt)).all()
+        cited_total = 0
+        claims_total = 0
+        report_count = 0
+        for sections in section_rows:
+            report_count += 1
+            if not isinstance(sections, dict):
+                continue
+            coverage = sections.get("citationCoverage")
+            if not isinstance(coverage, dict):
+                continue
+            cited = coverage.get("cited")
+            claims = coverage.get("claims")
+            if isinstance(cited, (int, float)) and not isinstance(cited, bool) and cited >= 0:
+                cited_total += int(cited)
+            if isinstance(claims, (int, float)) and not isinstance(claims, bool) and claims >= 0:
+                claims_total += int(claims)
+
+        pending_stmt = (
+            select(ResearchRun)
+            .where(ResearchRun.status.in_(pending_statuses))
+            .order_by(ResearchRun.updated_at.desc(), ResearchRun.id.desc())
+            .limit(pending_limit)
+        )
+        if user_id is not None:
+            pending_stmt = pending_stmt.where(ResearchRun.user_id == user_id)
+        pending_runs = list((await self.session.scalars(pending_stmt)).all())
+
+        return {
+            "totalRuns": total_runs,
+            "completedRuns": completed_runs,
+            "activeRuns": active_runs,
+            "pendingReviewCount": pending_total,
+            "pendingPlanApprovalCount": pending_plan,
+            "pendingEvidenceApprovalCount": pending_evidence,
+            "medianDurationMs": median_duration_ms,
+            "citationCoverage": {
+                "cited": cited_total,
+                "claims": claims_total,
+                "reportCount": report_count,
+            },
+            "pendingRuns": pending_runs,
+        }
+
+    async def delete_run(self, run_id: uuid.UUID) -> None:
+        """Delete a non-active run and its cascaded artifacts while keeping billing audit rows."""
+
+        active_statuses = {
+            RunStatus.CREATED.value,
+            RunStatus.PLANNING.value,
+            RunStatus.RUNNING.value,
+            RunStatus.SYNTHESIZING.value,
+        }
+        async with self.session.begin():
+            run = await self._lock_run(run_id)
+            if run.status in active_statuses:
+                raise TransitionConflict(
+                    run_id,
+                    "Active runs cannot be deleted while running. Cancel the run first.",
+                )
+            if run.final_report_id is not None:
+                run.final_report_id = None
+                await self.session.flush()
+            await self.session.delete(run)
+
     async def list_tasks(self, run_id: uuid.UUID) -> list[ResearchTask]:
         rows = await self.session.scalars(
             select(ResearchTask)

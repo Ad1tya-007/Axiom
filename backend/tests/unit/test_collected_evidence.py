@@ -305,3 +305,74 @@ def test_collected_markdown_and_export_include_dossier_without_secrets() -> None
     assert "secret" not in set(_keys(exported))
     assert "messages" not in set(_keys(exported))
     assert "authorization" not in set(_keys(exported))
+
+
+def test_collected_evidence_surfaces_injection_flagged_sources_and_passages() -> None:
+    flagged_source_id = uuid4()
+    clean_source_id = uuid4()
+    flagged_ev_id = uuid4()
+    clean_ev_id = uuid4()
+    when = datetime(2026, 12, 8, tzinfo=timezone.utc)
+
+    flagged_source = SimpleNamespace(
+        id=flagged_source_id,
+        url="https://untrusted.example/article",
+        title="Injected page",
+        domain="untrusted.example",
+        publisher="untrusted.example",
+        retrieved_at=when,
+        excerpt="Sanitized excerpt",
+        fetch_status="ok",
+        metadata_json={
+            "injection_flagged": True,
+            "injection_severity": "severe",
+            "injection_flags": ["override_instruction"],
+        },
+    )
+    clean_source = SimpleNamespace(
+        id=clean_source_id,
+        url="https://docs.example/guide",
+        title="Clean docs",
+        domain="docs.example",
+        publisher="Docs",
+        retrieved_at=when,
+        excerpt="Clean excerpt",
+        fetch_status="ok",
+        metadata_json=None,
+    )
+    evidence = [
+        SimpleNamespace(
+            id=flagged_ev_id,
+            task_id="research-1",
+            source_id=flagged_source_id,
+            claim="Claim A",
+            passage="Passage A",
+            evidence_type="quote",
+            support_status="supported",
+            confidence=0.7,
+            created_at=when,
+        ),
+        SimpleNamespace(
+            id=clean_ev_id,
+            task_id="research-1",
+            source_id=clean_source_id,
+            claim="Claim B",
+            passage="Passage B",
+            evidence_type="quote",
+            support_status="supported",
+            confidence=0.9,
+            created_at=when,
+        ),
+    ]
+
+    collected = collected_evidence([], [flagged_source, clean_source], evidence, unresolved=[])
+    sources_by_id = {row["id"]: row for row in collected["sources"]}
+    ev_by_id = {row["id"]: row for row in collected["evidence"]}
+
+    assert sources_by_id[str(flagged_source_id)]["injectionFlagged"] is True
+    assert sources_by_id[str(flagged_source_id)]["injectionSeverity"] == "severe"
+    assert "injectionFlagged" not in sources_by_id[str(clean_source_id)]
+
+    assert ev_by_id[str(flagged_ev_id)]["injectionFlagged"] is True
+    assert ev_by_id[str(flagged_ev_id)]["injectionSeverity"] == "severe"
+    assert "injectionFlagged" not in ev_by_id[str(clean_ev_id)]
