@@ -123,7 +123,7 @@ export function SharedReportView({ token }: { token: string }) {
                 </span>
               </div>
               <h1 className="report-title">{report.title}</h1>
-              {report.question ? (
+              {report.question && report.question.trim() !== report.title.trim() ? (
                 <p className="share-question">{report.question}</p>
               ) : null}
               <div className="report-actions print-hide">
