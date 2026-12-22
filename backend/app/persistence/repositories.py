@@ -176,6 +176,7 @@ class ResearchRepository:
         configuration: dict[str, object],
         llm_model: str | None = None,
         user_id: uuid.UUID | None = None,
+        parent_run_id: uuid.UUID | None = None,
     ) -> ResearchRun:
         now = _now()
         chosen_model = llm_model
@@ -185,6 +186,7 @@ class ResearchRepository:
         run = ResearchRun(
             id=uuid.uuid4(),
             user_id=user_id,
+            parent_run_id=parent_run_id,
             question=question,
             status=RunStatus.CREATED.value,
             configuration=configuration,
@@ -609,6 +611,58 @@ class ResearchRepository:
             select(func.count()).select_from(Source).where(Source.run_id == run_id)
         )
         return int(count or 0)
+
+    async def get_parent_run(
+        self,
+        parent_run_id: uuid.UUID | None,
+        *,
+        user_id: uuid.UUID | None = None,
+    ) -> ResearchRun | None:
+        if parent_run_id is None:
+            return None
+        parent = await self.session.get(ResearchRun, parent_run_id)
+        if parent is None:
+            return None
+        if user_id is not None and parent.user_id != user_id:
+            return None
+        return parent
+
+    async def list_follow_ups(
+        self,
+        parent_run_id: uuid.UUID,
+        *,
+        user_id: uuid.UUID | None = None,
+    ) -> list[ResearchRun]:
+        statement = (
+            select(ResearchRun)
+            .where(ResearchRun.parent_run_id == parent_run_id)
+            .order_by(ResearchRun.created_at.asc(), ResearchRun.id.asc())
+        )
+        if user_id is not None:
+            statement = statement.where(ResearchRun.user_id == user_id)
+        return list((await self.session.scalars(statement)).all())
+
+    async def count_follow_ups_by_parent(
+        self,
+        parent_ids: Sequence[uuid.UUID],
+        *,
+        user_id: uuid.UUID | None = None,
+    ) -> dict[uuid.UUID, int]:
+        if not parent_ids:
+            return {}
+        statement = (
+            select(ResearchRun.parent_run_id, func.count(ResearchRun.id))
+            .where(ResearchRun.parent_run_id.in_(list(parent_ids)))
+            .group_by(ResearchRun.parent_run_id)
+        )
+        if user_id is not None:
+            statement = statement.where(ResearchRun.user_id == user_id)
+        rows = (await self.session.execute(statement)).all()
+        return {
+            parent_id: int(count)
+            for parent_id, count in rows
+            if parent_id is not None
+        }
 
     async def list_tasks(self, run_id: uuid.UUID) -> list[ResearchTask]:
         rows = await self.session.scalars(

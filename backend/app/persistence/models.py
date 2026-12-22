@@ -140,14 +140,27 @@ class SseTicket(Base):
 class ResearchRun(Base):
     __tablename__ = "research_runs"
     __table_args__ = (
+        CheckConstraint(
+            "parent_run_id IS NULL OR parent_run_id <> id",
+            name="ck_research_runs_no_self_parent",
+        ),
         Index("ix_research_runs_status", "status"),
         Index("ix_research_runs_user_id", "user_id"),
+        Index("ix_research_runs_parent_run_id", "parent_run_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("users.id", name="fk_research_runs_user_id", ondelete="SET NULL"),
+    )
+    parent_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey(
+            "research_runs.id",
+            name="fk_research_runs_parent_run_id",
+            ondelete="SET NULL",
+        ),
     )
     question: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False)

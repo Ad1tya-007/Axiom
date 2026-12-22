@@ -68,6 +68,7 @@ async def _assert_constraints() -> None:
         await _exercise(connection, _confidence_label_is_fixed)
         await _exercise(connection, _tool_status_is_closed)
         await _exercise(connection, _second_active_share_link)
+        await _exercise(connection, _parent_run_lineage_constraints)
         await _auth_constraints(connection)
     finally:
         await connection.close()
@@ -268,6 +269,41 @@ async def _second_active_share_link(
     await connection.execute(insert, uuid.uuid4(), run_id, report_id, "tok-a", "a" * 64)
     with pytest.raises(UniqueViolationError):
         await connection.execute(insert, uuid.uuid4(), run_id, report_id, "tok-b", "b" * 64)
+
+
+async def _parent_run_lineage_constraints(
+    connection: asyncpg.Connection, run_id: uuid.UUID
+) -> None:
+    child_id = uuid.uuid4()
+    await connection.execute(
+        """
+        INSERT INTO research_runs (
+            id, parent_run_id, question, status, configuration, schema_version,
+            created_at, updated_at, current_phase, iteration_count,
+            tool_call_count, version
+        ) VALUES (
+            $1, $2, 'follow-up', 'CREATED', '{}'::jsonb, 1,
+            now(), now(), 'Queued', 0, 0, 1
+        )
+        """,
+        child_id,
+        run_id,
+    )
+    self_id = uuid.uuid4()
+    with pytest.raises(CheckViolationError):
+        await connection.execute(
+            """
+            INSERT INTO research_runs (
+                id, parent_run_id, question, status, configuration, schema_version,
+                created_at, updated_at, current_phase, iteration_count,
+                tool_call_count, version
+            ) VALUES (
+                $1, $1, 'self-parent', 'CREATED', '{}'::jsonb, 1,
+                now(), now(), 'Queued', 0, 0, 1
+            )
+            """,
+            self_id,
+        )
 
 
 async def _auth_constraints(connection: asyncpg.Connection) -> None:
