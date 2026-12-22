@@ -291,10 +291,31 @@ class EditablePlanTask(BaseModel):
 
 
 class CreateRunRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     question: str = Field(min_length=1, max_length=4000)
     config: RunConfig
+    parent_run_id: str | None = Field(
+        default=None,
+        alias="parentRunId",
+        min_length=1,
+        max_length=64,
+    )
+    include_parent_sources: bool = Field(
+        default=False,
+        alias="includeParentSources",
+    )
+
+
+class CreateFollowUpRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    question: str = Field(min_length=1, max_length=4000)
+    config: RunConfig | None = None
+    include_parent_sources: bool = Field(
+        default=False,
+        alias="includeParentSources",
+    )
 
 
 class WebSearchInput(BaseModel):
