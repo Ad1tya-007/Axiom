@@ -15,7 +15,9 @@ import {
   approvePlan,
   approveRun,
   createFollowUp,
+  createProfile,
   createRun,
+  deleteProfile,
   downloadEvaluationsExport,
   getEvaluations,
   getGraph,
@@ -23,11 +25,13 @@ import {
   getReport,
   getRun,
   getTrace,
+  listProfiles,
   listRuns,
   postControl,
   replanRun,
   reviseRun,
   runEvaluations,
+  updateProfile,
 } from "@/lib/api";
 import { onSessionCleared, useAuth } from "@/lib/auth";
 import {
@@ -55,6 +59,9 @@ import type {
   EvaluationRunResponse,
   EvaluationScope,
   Graph,
+  GuardrailProfile,
+  GuardrailProfileCreateInput,
+  GuardrailProfileUpdateInput,
   HealthStatus,
   Report,
   Run,
@@ -67,6 +74,8 @@ type Cache = {
   ownerId: string | null;
   runs: Run[];
   runsMineOnly: boolean;
+  profiles: GuardrailProfile[];
+  profilesLoaded: boolean;
   graphs: Record<string, Graph>;
   reports: Record<string, Report>;
   traces: Record<string, RunTrace>;
@@ -84,6 +93,8 @@ type Cache = {
 type Workspace = {
   runs: Run[];
   runsMineOnly: boolean;
+  profiles: GuardrailProfile[];
+  profilesLoaded: boolean;
   evaluations: EvaluationFixture;
   evaluationScope: EvaluationScope;
   health: HealthStatus | null;
@@ -109,6 +120,13 @@ type Workspace = {
     input: { question: string; config?: RunConfig; includeParentSources?: boolean },
   ) => Promise<Run>;
   loadRun: (id: string) => Promise<Run | undefined>;
+  refreshProfiles: () => Promise<void>;
+  saveGuardrailProfile: (input: GuardrailProfileCreateInput) => Promise<GuardrailProfile>;
+  editGuardrailProfile: (
+    id: string,
+    input: GuardrailProfileUpdateInput,
+  ) => Promise<GuardrailProfile>;
+  removeGuardrailProfile: (id: string) => Promise<void>;
   setRunsMineOnly: (mine: boolean) => Promise<void>;
   recordApproval: (
     id: string,
@@ -154,6 +172,8 @@ function createEmptyCache(ownerId: string | null = null): Cache {
     ownerId,
     runs: [],
     runsMineOnly: false,
+    profiles: [],
+    profilesLoaded: false,
     graphs: {},
     reports: {},
     traces: {},
@@ -473,6 +493,45 @@ const baseActions = {
       throw error;
     }
   },
+  async refreshProfiles() {
+    const epoch = activeSessionEpoch;
+    try {
+      const data = await listProfiles();
+      if (epoch !== activeSessionEpoch) return;
+      update({ profiles: data.profiles, profilesLoaded: true });
+    } catch (error) {
+      if (epoch !== activeSessionEpoch) return;
+      if (error instanceof ApiError && error.status === 401) return;
+    }
+  },
+  async saveGuardrailProfile(input: GuardrailProfileCreateInput) {
+    const epoch = activeSessionEpoch;
+    const created = await createProfile(input);
+    if (epoch === activeSessionEpoch) {
+      const next = [created, ...cache.profiles.filter((item) => item.id !== created.id)];
+      update({ profiles: next, profilesLoaded: true });
+    }
+    return created;
+  },
+  async editGuardrailProfile(id: string, input: GuardrailProfileUpdateInput) {
+    const epoch = activeSessionEpoch;
+    const updated = await updateProfile(id, input);
+    if (epoch === activeSessionEpoch) {
+      const next = [updated, ...cache.profiles.filter((item) => item.id !== updated.id)];
+      update({ profiles: next, profilesLoaded: true });
+    }
+    return updated;
+  },
+  async removeGuardrailProfile(id: string) {
+    const epoch = activeSessionEpoch;
+    await deleteProfile(id);
+    if (epoch === activeSessionEpoch) {
+      update({
+        profiles: cache.profiles.filter((item) => item.id !== id),
+        profilesLoaded: true,
+      });
+    }
+  },
   async setRunsMineOnly(mine: boolean) {
     const epoch = activeSessionEpoch;
     update({ runsMineOnly: mine });
@@ -622,9 +681,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     let stop = false;
     void (async () => {
       try {
-        const [health, listed] = await Promise.all([
+        const [health, listed, profileRes] = await Promise.all([
           getHealth(),
           listRuns({ mine: isAdmin ? cache.runsMineOnly : false }),
+          listProfiles().catch(() => ({ profiles: [] as GuardrailProfile[] })),
         ]);
         if (stop || epoch !== activeSessionEpoch) return;
         const nextRuns = mergeListedRuns(cache.runs, listed.runs).map(withClock);
@@ -634,6 +694,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           ownerId: user.id,
           health,
           runs: nextRuns,
+          profiles: profileRes.profiles,
+          profilesLoaded: true,
           loadError: "",
         });
       } catch (error) {
@@ -787,6 +849,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       ...baseActions,
       runs,
       runsMineOnly: owned ? snapshot.runsMineOnly : false,
+      profiles: owned ? snapshot.profiles : [],
+      profilesLoaded: owned ? snapshot.profilesLoaded : false,
       evaluations,
       evaluationScope: snapshot.evaluationScope,
       health: owned ? snapshot.health : null,

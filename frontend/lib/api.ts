@@ -28,6 +28,9 @@ import type {
   Graph,
   GuardEventsQuery,
   GuardEventsResponse,
+  GuardrailProfile,
+  GuardrailProfileCreateInput,
+  GuardrailProfileUpdateInput,
   HealthStatus,
   PortalResponse,
   Report,
@@ -384,6 +387,30 @@ export function extractSeedDocument(file: File) {
   return request<SeedDocument>("/api/runs/seed-documents/extract", {
     method: "POST",
     body,
+  });
+}
+
+export function listProfiles() {
+  return request<{ profiles: GuardrailProfile[] }>("/api/profiles");
+}
+
+export function createProfile(input: GuardrailProfileCreateInput) {
+  return request<GuardrailProfile>("/api/profiles", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateProfile(id: string, input: GuardrailProfileUpdateInput) {
+  return request<GuardrailProfile>(`/api/profiles/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function deleteProfile(id: string) {
+  return request<void>(`/api/profiles/${encodeURIComponent(id)}`, {
+    method: "DELETE",
   });
 }
 
