@@ -233,6 +233,7 @@ async def _share_and_export_flow() -> None:
         assert owner_email not in serialized
         assert str(owner.id) not in serialized
         assert str(run_id) not in serialized
+        assert "untrusted_question" not in serialized
 
         # Private routes remain strictly protected even with a valid share link active.
         assert (await anon_client.get(f"/api/runs/{run_id}")).status_code == 401

@@ -33,6 +33,10 @@ from app.persistence.models import (
 )
 
 _CITE_TOKEN = re.compile(r"\{\{([^{}]+)\}\}")
+_UNTRUSTED_WRAP = re.compile(
+    r"<untrusted_[a-z0-9_]+ nonce=\"[^\"]+\">\s*(.*?)\s*</untrusted_[a-z0-9_]+>",
+    re.IGNORECASE | re.DOTALL,
+)
 
 _LIVE = {
     "CREATED",
@@ -1071,6 +1075,19 @@ def _report_approval_audit(approval: Approval) -> dict[str, object]:
     }
 
 
+def _unwrap_untrusted(value: str) -> str:
+    cleaned = value
+    while True:
+        next_cleaned = _UNTRUSTED_WRAP.sub(r"\1", cleaned)
+        if next_cleaned == cleaned:
+            return cleaned.strip()
+        cleaned = next_cleaned
+
+
+def _public_text(value: str) -> str:
+    return scrub_secrets(_unwrap_untrusted(value))
+
+
 def _escape_md_label(value: str) -> str:
     return (
         value.replace("\\", "\\\\")
@@ -1216,8 +1233,8 @@ def _report_critic_summary(
                 {
                     "evidenceId": str(item.id),
                     "semanticSupport": semantic,
-                    "claim": scrub_secrets(item.claim),
-                    "sourceTitle": scrub_secrets(src.title) if src is not None else "",
+                    "claim": _public_text(item.claim),
+                    "sourceTitle": _public_text(src.title) if src is not None else "",
                 }
             )
 
@@ -1292,10 +1309,14 @@ def _public_source_tool_call(tc: dict[str, object]) -> dict[str, object]:
         "toolName": str(tc["toolName"]),
         "status": str(tc["status"]),
         "rawStatus": str(tc["rawStatus"]),
-        "query": tc.get("query") if tc.get("toolName") == "web_search" else None,
+        "query": (
+            _public_text(str(tc["query"]))
+            if tc.get("toolName") == "web_search" and isinstance(tc.get("query"), str)
+            else None
+        ),
         "url": tc.get("url") if tc.get("toolName") == "fetch_page" else None,
         "expression": None,
-        "target": str(tc.get("target") or ""),
+        "target": _public_text(str(tc.get("target") or "")),
         "latencyMs": tc.get("latencyMs"),
         "retryCount": int(tc.get("retryCount") or 0),
         "cacheHits": int(tc.get("cacheHits") or 0),
@@ -1366,20 +1387,38 @@ def present_shared_report(
     for source in ordered_sources:
         row: dict[str, object] = {
             "id": str(source.id),
-            "title": scrub_secrets(source.title),
+            "title": _public_text(source.title),
             "domain": source.domain,
             "url": sanitize_url(source.url),
-            "publisher": scrub_secrets(source.publisher),
+            "publisher": _public_text(source.publisher),
             "retrievedAt": _iso(source.retrieved_at) or "",
-            "excerpt": scrub_secrets(source.excerpt),
+            "excerpt": _public_text(source.excerpt),
         }
-        row["provenance"] = _source_provenance(
+        provenance = _source_provenance(
             source,
             evidence_by_source.get(source.id, []),
             tasks_by_id,
             judgments_by_id,
             presented_by_task,
         )
+        evidence_rows = provenance.get("evidence")
+        if isinstance(evidence_rows, list):
+            cleaned_evidence: list[dict[str, object]] = []
+            for item in evidence_rows:
+                if not isinstance(item, dict):
+                    continue
+                copied = dict(item)
+                if isinstance(copied.get("claim"), str):
+                    copied["claim"] = _public_text(str(copied["claim"]))
+                if isinstance(copied.get("passage"), str):
+                    copied["passage"] = _public_text(str(copied["passage"]))
+                cleaned_evidence.append(copied)
+            provenance["evidence"] = cleaned_evidence
+        if isinstance(provenance.get("searchQuery"), str):
+            provenance["searchQuery"] = _public_text(str(provenance["searchQuery"]))
+        if isinstance(provenance.get("taskTitle"), str):
+            provenance["taskTitle"] = _public_text(str(provenance["taskTitle"]))
+        row["provenance"] = provenance
         source_payloads.append(row)
 
     safe_config = _safe_run_config(run)
@@ -1392,9 +1431,9 @@ def present_shared_report(
     )
     return {
         "sharedAt": _iso(share_link.created_at),
-        "question": scrub_secrets(run.question),
-        "title": scrub_secrets(str(stored.get("title") or "")),
-        "summary": scrub_secrets(str(stored.get("summary") or "")),
+        "question": _public_text(run.question),
+        "title": _public_text(str(stored.get("title") or "")),
+        "summary": _public_text(str(stored.get("summary") or "")),
         "generatedAt": _iso(report.created_at),
         "completedAt": _iso(run.completed_at),
         "model": model,
