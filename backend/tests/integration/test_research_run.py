@@ -109,6 +109,7 @@ async def _survey_body() -> None:
     assert {task.status for task in tasks if task.task_type == "synthesis"} == {"queued"}
     assert 0 < run.tool_call_count <= 12
     assert len(sources) >= len(research)
+    assert len(sources) >= 4
     by_task: dict[str, list[Evidence]] = {}
     for item in evidence:
         by_task.setdefault(item.task_id, []).append(item)
@@ -213,6 +214,105 @@ async def _restart_body() -> None:
         assert again is not None
         assert again.attempt_count == saved_attempt
         assert json.dumps(again.output_json, sort_keys=True) == saved_output
+
+
+def test_research_task_fetches_multiple_distinct_sources() -> None:
+    _upgrade()
+    asyncio.run(_multi_source())
+
+
+async def _multi_source() -> None:
+    try:
+        await _multi_source_body()
+    finally:
+        await _close_pool()
+
+
+async def _multi_source_body() -> None:
+    maker = get_sessionmaker()
+    async with maker() as session:
+        repo = ResearchRepository(session)
+        run = await repo.create_run(
+            question="multi source",
+            configuration={"depth": "standard", "sources": "mixed", "budget": "standard"},
+        )
+        run_id = run.id
+        await repo.create_task(
+            run_id=run_id,
+            task_id="research-1",
+            task_type="research",
+            title="Multi",
+            question="What do the notes say?",
+            dependencies=[],
+            assigned_worker="researcher",
+        )
+        async with session.begin():
+            stored_run = await session.get(ResearchRun, run_id)
+            assert stored_run is not None
+            stored_run.status = "RUNNING"
+            stored_run.current_phase = "Research"
+            task = await session.get(ResearchTask, ("research-1", run_id))
+            assert task is not None
+            task.status = "running"
+            task.attempt_count = 1
+        task = await repo.get_task(run_id, "research-1")
+        assert task is not None
+        budget = Budget.from_config(
+            RunConfig.model_validate(
+                {"depth": "standard", "sources": "mixed", "budget": "standard"}
+            ),
+            started_at=datetime.now(timezone.utc),
+        )
+        seen_search: dict[str, object] = {}
+
+        def search(payload: object) -> list[dict[str, str]]:
+            seen_search.update(payload if isinstance(payload, dict) else {})
+            return [
+                {
+                    "title": "One",
+                    "url": "https://example.org/one",
+                    "snippet": "passage one",
+                    "domain": "example.org",
+                },
+                {
+                    "title": "One duplicate",
+                    "url": "https://example.org/one/",
+                    "snippet": "duplicate",
+                    "domain": "example.org",
+                },
+                {
+                    "title": "Two",
+                    "url": "https://example.org/two",
+                    "snippet": "passage two",
+                    "domain": "example.org",
+                },
+                {
+                    "title": "Three",
+                    "url": "https://example.org/three",
+                    "snippet": "passage three",
+                    "domain": "example.org",
+                },
+            ]
+
+        def fetch(payload: object) -> dict[str, str]:
+            url = payload["url"] if isinstance(payload, dict) else str(payload)
+            return {
+                "title": url,
+                "canonical_url": url,
+                "text": f"Fetched text for {url}",
+                "content_hash": url,
+                "fetch_status": "ok",
+            }
+
+        gateway = ToolGateway(session, budget, tools={"web_search": search, "fetch_page": fetch})
+        await research_task(gateway, repo, task, run_id=run_id, attempt=1, remaining_tasks=1)
+        sources = await repo.list_sources(run_id)
+        evidence = await repo.list_evidence(run_id)
+    assert seen_search.get("max_results", 0) >= 2
+    assert seen_search.get("sources") == "mixed"
+    assert len(sources) == 3
+    assert len({source.url.rstrip("/") for source in sources}) == 3
+    assert len(evidence) == 3
 
 
 def test_blocked_fetch_stores_snippet_only() -> None:

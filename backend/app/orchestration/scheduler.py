@@ -82,8 +82,22 @@ async def research_pass(
     if on_claimed is not None:
         for claimed in started_tasks:
             await on_claimed(claimed, latest)
-    for claimed in started_tasks:
-        await _execute(session, repo, run, claimed, budget, clock)
+    remaining_research = sum(
+        1
+        for item in latest
+        if item.task_type == "research" and item.status not in {"completed", "failed"}
+    )
+    for index, claimed in enumerate(started_tasks):
+        tasks_left = max(1, remaining_research - index)
+        await _execute(
+            session,
+            repo,
+            run,
+            claimed,
+            budget,
+            clock,
+            remaining_tasks=tasks_left,
+        )
         await repo.set_counters(current_id, iterations=budget.iterations, tool_calls=budget.tool_calls)
         finished = await repo.get_task(current_id, claimed.id)
         if database_interrupt_due(
@@ -103,6 +117,8 @@ async def _execute(
     task: ResearchTask,
     budget: Budget,
     clock: Callable[[], datetime],
+    *,
+    remaining_tasks: int = 1,
 ) -> None:
     override_demo = True if is_explicitly_simulated(dict(run.configuration)) else None
     allowed_domains, blocked_domains = domain_policy_from_config(dict(run.configuration))
@@ -159,6 +175,7 @@ async def _execute(
                 expected_version=claimed_version,
                 refresh=refresh,
                 demo_mode=override_demo,
+                remaining_tasks=remaining_tasks,
             )
     except BudgetExhausted as exc:
         try:

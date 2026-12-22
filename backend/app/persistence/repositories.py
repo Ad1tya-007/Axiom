@@ -88,6 +88,16 @@ class NewEvidence:
     confidence: Decimal
 
 
+@dataclass(frozen=True)
+class ExistingSourceEvidence:
+    source_id: uuid.UUID
+    claim: str
+    passage: str
+    evidence_type: str
+    support_status: str
+    confidence: Decimal
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -268,6 +278,7 @@ class ResearchRepository:
         output: dict[str, object],
         sources: list[NewSource],
         evidence: list[NewEvidence],
+        existing_evidence: Sequence[ExistingSourceEvidence] = (),
         expected_attempt: int | None = None,
         expected_version: int | None = None,
         extra_events: Sequence[tuple[str, dict[str, object]]] = (),
@@ -309,22 +320,33 @@ class ResearchRepository:
             task.version += 1
             stored_sources: list[Source] = []
             for item in sources:
-                source = Source(
-                    id=uuid.uuid4(),
-                    run_id=run_id,
-                    url=item.url,
-                    canonical_url=item.canonical_url,
-                    title=item.title,
-                    domain=item.domain,
-                    publisher=item.publisher,
-                    retrieved_at=now,
-                    content_hash=item.content_hash,
-                    excerpt=item.excerpt,
-                    fetch_status=item.fetch_status,
-                    metadata_json=item.metadata_json,
-                )
-                self.session.add(source)
-                await self.session.flush()
+                existing_source: Source | None = None
+                if item.canonical_url:
+                    existing_source = await self.session.scalar(
+                        select(Source).where(
+                            Source.run_id == run_id,
+                            Source.canonical_url == item.canonical_url,
+                        )
+                    )
+                if existing_source is not None:
+                    source = existing_source
+                else:
+                    source = Source(
+                        id=uuid.uuid4(),
+                        run_id=run_id,
+                        url=item.url,
+                        canonical_url=item.canonical_url,
+                        title=item.title,
+                        domain=item.domain,
+                        publisher=item.publisher,
+                        retrieved_at=now,
+                        content_hash=item.content_hash,
+                        excerpt=item.excerpt,
+                        fetch_status=item.fetch_status,
+                        metadata_json=item.metadata_json,
+                    )
+                    self.session.add(source)
+                    await self.session.flush()
                 stored_sources.append(source)
                 for proof in evidence:
                     if proof.source_index != len(stored_sources) - 1:
@@ -345,6 +367,23 @@ class ResearchRepository:
                         )
                     )
                     await self.session.flush()
+            for proof in existing_evidence:
+                self.session.add(
+                    Evidence(
+                        id=uuid.uuid4(),
+                        run_id=run_id,
+                        task_id=task_id,
+                        source_id=proof.source_id,
+                        claim=proof.claim,
+                        passage=proof.passage,
+                        evidence_type=proof.evidence_type,
+                        support_status=proof.support_status,
+                        confidence=proof.confidence,
+                        confidence_label="model_estimated",
+                        created_at=now,
+                    )
+                )
+                await self.session.flush()
             for event_type, event_payload in extra_events:
                 await self._append_event(
                     run_id=run_id,
