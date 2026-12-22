@@ -176,9 +176,11 @@ class DemoProvider:
         max_results: int,
         *,
         sources: str = "mixed",
+        search_depth: str = "basic",
         question: str = "",
         task_id: str = "",
     ) -> list[SearchHit]:
+        del search_depth
         chosen = _select(query, sources, question, task_id)
         return [_hit(document) for document in chosen[:max_results]]
 

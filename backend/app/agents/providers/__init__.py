@@ -39,8 +39,18 @@ class LiveResearchProvider:
         max_results: int,
         *,
         sources: str = "mixed",
+        search_depth: str = "basic",
+        allowed_domains: Sequence[str] | None = None,
+        blocked_domains: Sequence[str] | None = None,
     ) -> list[SearchHit]:
-        return self._search.search(query, max_results, sources=sources)
+        return self._search.search(
+            query,
+            max_results,
+            sources=sources,
+            search_depth=search_depth,
+            allowed_domains=allowed_domains,
+            blocked_domains=blocked_domains,
+        )
 
 
 def get_provider(

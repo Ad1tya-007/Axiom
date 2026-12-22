@@ -134,6 +134,10 @@ def _structured_request(name: str, payload: Any) -> dict[str, object]:
             result: dict[str, object] = {"query": query}
             if isinstance(raw.get("max_results"), int) and not isinstance(raw.get("max_results"), bool):
                 result["max_results"] = int(raw["max_results"])
+            if isinstance(raw.get("sources"), str) and raw["sources"].strip():
+                result["sources"] = raw["sources"].strip()
+            if isinstance(raw.get("search_depth"), str) and raw["search_depth"].strip():
+                result["search_depth"] = raw["search_depth"].strip()
             return result
         return {"query": scrub_secrets(str(raw or "")).strip()}
     if name == "fetch_page":
@@ -637,7 +641,13 @@ def default_tools(
         provider = DemoProvider() if demo_mode is True else None
         return [
             hit.model_dump()
-            for hit in web_search(payload, provider=provider, demo_mode=demo_mode)
+            for hit in web_search(
+                payload,
+                provider=provider,
+                demo_mode=demo_mode,
+                allowed_domains=allowed_domains,
+                blocked_domains=blocked_domains,
+            )
         ]
 
     def run_fetch(payload: Any) -> dict[str, object]:

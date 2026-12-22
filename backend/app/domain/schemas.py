@@ -178,7 +178,9 @@ class WebSearchInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     query: str = Field(min_length=1, max_length=500)
-    max_results: int = Field(ge=1, le=5)
+    max_results: int = Field(ge=1, le=8)
+    sources: Literal["open-web", "primary", "mixed"] = "mixed"
+    search_depth: Literal["basic", "advanced"] = "basic"
 
 
 class FetchPageInput(BaseModel):

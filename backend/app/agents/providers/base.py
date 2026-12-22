@@ -42,5 +42,6 @@ class ResearchProvider(Protocol):
         max_results: int,
         *,
         sources: str = "mixed",
+        search_depth: str = "basic",
     ) -> list[SearchHit]:
         """Return fixture hits. No network call."""
