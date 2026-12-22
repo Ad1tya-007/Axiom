@@ -81,4 +81,6 @@ def test_openapi_lists_health_and_runs() -> None:
         "/api/admin/billing/overview",
         "/api/admin/billing/accounts",
         "/api/admin/billing/webhooks",
+        "/api/profiles",
+        "/api/profiles/{profile_id}",
     }
