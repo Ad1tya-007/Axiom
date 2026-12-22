@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,7 +27,8 @@ from app.billing.entitlements import (
 from app.core.config import get_settings
 from app.core.security import normalize_domains
 from app.domain.graph_validation import InvalidPlan
-from app.domain.schemas import CreateRunRequest, EditablePlanTask
+from app.domain.schemas import CreateRunRequest, EditablePlanTask, SeedDocumentInput
+from app.tools.seeds import MAX_SEED_UPLOAD_BYTES, SeedDocumentError, extract_uploaded_seed_document, normalize_seed_urls
 from app.evaluation.runner import is_simulated_run
 from app.events.sse import HEARTBEAT_SECONDS, frames
 from app.guardrails.framing import sanitize_secondary_input
@@ -105,6 +106,8 @@ class ApprovePlanBody(BaseModel):
     tasks: list[EditablePlanTask] | None = None
     allowed_domains: list[str] | None = Field(default=None, alias="allowedDomains")
     blocked_domains: list[str] | None = Field(default=None, alias="blockedDomains")
+    seed_urls: list[str] | None = Field(default=None, alias="seedUrls")
+    seed_documents: list[SeedDocumentInput] | None = Field(default=None, alias="seedDocuments")
 
 
 class ReplanBody(BaseModel):
@@ -174,6 +177,25 @@ async def _guard_secondary_input(
                 persist_audit=True,
             )
         raise
+
+
+@router.post("/runs/seed-documents/extract")
+async def extract_seed_document(
+    user: Annotated[User, Depends(require_user)],
+    file: Annotated[UploadFile, File()],
+) -> dict[str, object]:
+    del user
+    filename = file.filename or "upload"
+    media_type = file.content_type or "application/octet-stream"
+    data = await file.read(MAX_SEED_UPLOAD_BYTES + 1)
+    try:
+        return extract_uploaded_seed_document(
+            filename=filename,
+            media_type=media_type,
+            data=data,
+        )
+    except SeedDocumentError as exc:
+        raise ApiError(422, "validation_error", str(exc)) from exc
 
 
 @router.post("/runs")
@@ -378,6 +400,9 @@ async def approve_plan(
             if body.blocked_domains is not None
             else None
         )
+        seed_urls = (
+            normalize_seed_urls(body.seed_urls) if body.seed_urls is not None else None
+        )
     except ValueError as exc:
         raise ApiError(422, "validation_error", str(exc)) from exc
     try:
@@ -388,6 +413,8 @@ async def approve_plan(
             edited_tasks=sanitized_tasks,
             allowed_domains=allowed,
             blocked_domains=blocked,
+            seed_urls=seed_urls,
+            seed_documents=body.seed_documents,
         )
     except RunNotFound as exc:
         raise ApiError(404, "not_found", "Run not found.") from exc

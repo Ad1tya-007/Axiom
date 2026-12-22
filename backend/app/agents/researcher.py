@@ -14,6 +14,7 @@ from app.core.config import get_settings
 from app.domain.budgets import BudgetExhausted, ErrorClass, retrieval_plan_for_task
 from app.guardrails.content_guard import scan_untrusted_content
 from app.guardrails.deterministic import normalize_prompt
+from app.domain.schemas import seed_sources_from_config
 from app.persistence.models import ResearchTask, Source
 from app.persistence.repositories import (
     ExistingSourceEvidence,
@@ -22,6 +23,7 @@ from app.persistence.repositories import (
     ResearchRepository,
 )
 from app.tools.gateway import ToolError, ToolGateway
+from app.tools.seeds import seed_document_url
 
 _PROMPT_PATH = Path(__file__).with_name("prompts") / "researcher.md"
 
@@ -72,6 +74,11 @@ async def research_task(
                     used.add(norm)
                     stored_by_url.setdefault(norm, source)
 
+    run = await repo.get_run(run_id)
+    if repo.session.in_transaction():
+        await repo.session.commit()
+    seed_urls, seed_documents = seed_sources_from_config(dict(run.configuration))
+
     retrieval_plan = retrieval_plan_for_task(
         gateway.budget,
         remaining_tasks=remaining_tasks,
@@ -80,26 +87,59 @@ async def research_task(
     query = _query_for(task, used, demo_mode=demo_mode, sources=sources_mode)
     if refresh is not None:
         await refresh()
-    hits = await gateway.call(
-        "web_search",
-        {
-            "query": query,
-            "max_results": retrieval_plan.search_max_results,
-            "sources": sources_mode,
-            "search_depth": retrieval_plan.search_depth,
-        },
-        run_id=run_id,
-        task_id=task.id,
-        attempt=attempt,
-        expected_version=expected_version,
-    )
-    tool_results: list[dict[str, object]] = [{"tool": "web_search", "result": hits}]
     sources: list[NewSource] = []
     evidence: list[NewEvidence] = []
     existing_evidence: list[ExistingSourceEvidence] = []
     extra_events: list[tuple[str, dict[str, object]]] = []
+    tool_results: list[dict[str, object]] = []
     snippet_only = False
     policy_blocked_count = 0
+
+    await _ingest_seed_documents(
+        seed_documents,
+        task=task,
+        used=used,
+        stored_by_url=stored_by_url,
+        sources=sources,
+        evidence=evidence,
+        existing_evidence=existing_evidence,
+        extra_events=extra_events,
+        tool_results=tool_results,
+    )
+    await _ingest_seed_urls(
+        seed_urls,
+        gateway=gateway,
+        task=task,
+        run_id=run_id,
+        attempt=attempt,
+        expected_version=expected_version,
+        refresh=refresh,
+        remaining_tasks=remaining_tasks,
+        used=used,
+        stored_by_url=stored_by_url,
+        sources=sources,
+        evidence=evidence,
+        existing_evidence=existing_evidence,
+        extra_events=extra_events,
+        tool_results=tool_results,
+    )
+
+    hits: list[dict[str, Any]] = []
+    if gateway.budget.remaining_tool_calls > 0 or not (sources or existing_evidence):
+        hits = await gateway.call(
+            "web_search",
+            {
+                "query": query,
+                "max_results": retrieval_plan.search_max_results,
+                "sources": sources_mode,
+                "search_depth": retrieval_plan.search_depth,
+            },
+            run_id=run_id,
+            task_id=task.id,
+            attempt=attempt,
+            expected_version=expected_version,
+        )
+        tool_results.append({"tool": "web_search", "result": hits})
 
     fresh_hits: list[dict[str, Any]] = []
     reusable_hits: list[Source] = []
@@ -266,7 +306,18 @@ async def research_task(
             "(some fetches fell back to snippets)."
         )
     elif sources:
-        summary = f"Stored passages from {len(sources)} fetched page(s)."
+        seed_count = sum(
+            1
+            for item in sources
+            if isinstance(item.metadata_json, dict) and item.metadata_json.get("seed_source") is True
+        )
+        if seed_count:
+            summary = (
+                f"Stored passages from {len(sources)} source(s), "
+                f"including {seed_count} seed source(s)."
+            )
+        else:
+            summary = f"Stored passages from {len(sources)} fetched page(s)."
     elif existing_evidence:
         summary = f"Grounded task on {len(existing_evidence)} previously retrieved run source(s)."
     else:
@@ -291,6 +342,177 @@ async def research_task(
         extra_events=extra_events,
     )
     return output
+
+
+async def _ingest_seed_documents(
+    documents: list[dict[str, object]],
+    *,
+    task: ResearchTask,
+    used: set[str],
+    stored_by_url: dict[str, Source],
+    sources: list[NewSource],
+    evidence: list[NewEvidence],
+    existing_evidence: list[ExistingSourceEvidence],
+    extra_events: list[tuple[str, dict[str, object]]],
+    tool_results: list[dict[str, object]],
+) -> None:
+    for document in documents:
+        doc_id = str(document.get("id") or "").strip()
+        text = str(document.get("text") or "").strip()
+        if not doc_id or not text:
+            continue
+        url = seed_document_url(doc_id)
+        existing = stored_by_url.get(url)
+        if existing is not None and existing.fetch_status in {"ok", "uploaded"}:
+            existing_evidence.append(
+                _existing_evidence(existing.id, task.question, existing.excerpt, "supported")
+            )
+            used.add(url)
+            continue
+        if url in used:
+            continue
+        scan = scan_untrusted_content(text)
+        safe_text = scan.sanitized_text
+        metadata: dict[str, object] = {
+            "seed_source": True,
+            "seed_kind": "document",
+            "filename": str(document.get("filename") or ""),
+            "media_type": str(document.get("mediaType") or document.get("media_type") or ""),
+        }
+        flagged = _injection_metadata(scan)
+        if flagged:
+            metadata.update(flagged)
+            extra_events.append(
+                (
+                    "content.injection_flagged",
+                    {
+                        "url": url,
+                        "domain": "uploaded",
+                        "severity": scan.severity,
+                        "flags": list(scan.flags),
+                        "redacted_spans": scan.redacted_count,
+                        "source_kind": "seed_document",
+                    },
+                )
+            )
+        title = str(document.get("title") or document.get("filename") or url)
+        sources.append(
+            NewSource(
+                url=url,
+                canonical_url=url,
+                title=title,
+                domain="uploaded",
+                publisher=str(document.get("filename") or "uploaded"),
+                content_hash=_hash(safe_text),
+                excerpt=safe_text,
+                fetch_status="uploaded",
+                metadata_json=metadata,
+            )
+        )
+        evidence.append(_evidence(len(sources) - 1, task.question, safe_text, "supported"))
+        used.add(url)
+        tool_results.append({"tool": "seed_document", "id": doc_id, "url": url})
+
+
+async def _ingest_seed_urls(
+    urls: list[str],
+    *,
+    gateway: ToolGateway,
+    task: ResearchTask,
+    run_id,
+    attempt: int,
+    expected_version: int | None,
+    refresh: Callable[[], Awaitable[None]] | None,
+    remaining_tasks: int,
+    used: set[str],
+    stored_by_url: dict[str, Source],
+    sources: list[NewSource],
+    evidence: list[NewEvidence],
+    existing_evidence: list[ExistingSourceEvidence],
+    extra_events: list[tuple[str, dict[str, object]]],
+    tool_results: list[dict[str, object]],
+) -> None:
+    reserve = max(1, remaining_tasks)
+    for url in urls:
+        norm = _normalize_url(url)
+        existing = stored_by_url.get(norm) or stored_by_url.get(url)
+        if existing is not None and existing.fetch_status in {"ok", "uploaded"}:
+            existing_evidence.append(
+                _existing_evidence(existing.id, task.question, existing.excerpt, "supported")
+            )
+            used.add(url)
+            used.add(norm)
+            continue
+        if url in used or norm in used:
+            continue
+        if gateway.budget.remaining_tool_calls <= reserve:
+            break
+        if refresh is not None:
+            await refresh()
+        try:
+            page = await gateway.call(
+                "fetch_page",
+                {"url": url},
+                run_id=run_id,
+                task_id=task.id,
+                attempt=attempt,
+                expected_version=expected_version,
+            )
+        except ToolError as exc:
+            if exc.error_class is not ErrorClass.PERMANENT:
+                raise
+            tool_results.append(
+                {
+                    "tool": "fetch_page",
+                    "url": url,
+                    "error": str(exc),
+                    "seed": True,
+                    "policy_blocked": exc.policy_blocked,
+                }
+            )
+            continue
+        except BudgetExhausted:
+            break
+        raw_text = str(page.get("text") or "")
+        scan = scan_untrusted_content(raw_text)
+        safe_text = scan.sanitized_text
+        metadata: dict[str, object] = {"seed_source": True, "seed_kind": "url"}
+        flagged = _injection_metadata(scan)
+        if flagged:
+            metadata.update(flagged)
+            extra_events.append(
+                (
+                    "content.injection_flagged",
+                    {
+                        "url": url,
+                        "domain": urlsplit(url).hostname or "unknown",
+                        "severity": scan.severity,
+                        "flags": list(scan.flags),
+                        "redacted_spans": scan.redacted_count,
+                        "source_kind": "seed_url",
+                    },
+                )
+            )
+        canonical = str(page.get("canonical_url") or "").strip() or url
+        domain = urlsplit(url).hostname or "unknown"
+        sources.append(
+            NewSource(
+                url=url,
+                canonical_url=canonical,
+                title=str(page.get("title") or url),
+                domain=domain,
+                publisher=domain,
+                content_hash=str(page.get("content_hash") or _hash(safe_text)),
+                excerpt=safe_text,
+                fetch_status="ok",
+                metadata_json=metadata,
+            )
+        )
+        evidence.append(_evidence(len(sources) - 1, task.question, safe_text, "supported"))
+        used.add(url)
+        used.add(norm)
+        used.add(canonical)
+        tool_results.append({"tool": "fetch_page", "url": url, "result": page, "seed": True})
 
 
 def _query_for(

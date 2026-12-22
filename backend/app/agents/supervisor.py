@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from app.agents.providers import get_provider
 from app.domain.budgets import SchemaValidationError
 from app.domain.graph_validation import DEPTH_RESEARCH_TASKS, InvalidPlan, validate_plan
-from app.domain.schemas import Plan, RunConfig, Task
+from app.domain.schemas import Plan, RunConfig, Task, seed_sources_from_config
 from app.guardrails.framing import (
     instruction_hierarchy_preamble,
     new_nonce,
@@ -75,6 +75,28 @@ def plan(
                     "Reviewer feedback on the previous plan (incorporate while preserving "
                     "the exact schema and depth task count):\n"
                     + wrap_untrusted("untrusted_plan_feedback", plan_feedback.strip(), nonce)
+                ),
+                "depth": config.depth,
+            }
+        )
+    seed_urls, seed_documents = seed_sources_from_config(config.model_dump(by_alias=True))
+    if seed_urls or seed_documents:
+        seed_lines = [
+            "Ground the plan on these user-supplied seed sources alongside later web search."
+        ]
+        for url in seed_urls:
+            seed_lines.append(f"Seed URL: {url}")
+        for document in seed_documents:
+            title = str(document.get("title") or document.get("filename") or document.get("id"))
+            excerpt = str(document.get("text") or "")[:1200]
+            seed_lines.append(f"Seed document {title}: {excerpt}")
+        messages.append(
+            {
+                "role": "user",
+                "content": wrap_untrusted(
+                    "untrusted_seed_sources",
+                    "\n".join(seed_lines),
+                    nonce,
                 ),
                 "depth": config.depth,
             }
