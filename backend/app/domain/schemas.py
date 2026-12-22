@@ -270,6 +270,7 @@ def public_run_configuration(configuration: object) -> dict[str, object]:
             )
         raw["seedDocuments"] = cleaned
         raw.pop("seed_documents", None)
+    raw.pop("followUpContext", None)
     return raw
 
 

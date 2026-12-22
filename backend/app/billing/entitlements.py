@@ -339,6 +339,7 @@ async def create_run_with_entitlement(
     configuration: dict[str, object],
     llm_model: str | None,
     settings: Settings,
+    parent_run_id: uuid.UUID | None = None,
     now: datetime | None = None,
 ) -> ResearchRun:
     """Atomically reserve included quota or top-up credit and insert ResearchRun in one TX.
@@ -357,6 +358,7 @@ async def create_run_with_entitlement(
     run = ResearchRun(
         id=uuid.uuid4(),
         user_id=user.id,
+        parent_run_id=parent_run_id,
         question=question,
         status=RunStatus.CREATED.value,
         configuration=configuration,
@@ -371,6 +373,8 @@ async def create_run_with_entitlement(
     )
 
     if not settings.billing_enabled or user.role == "admin":
+        if session.in_transaction():
+            await session.commit()
         async with session.begin():
             session.add(run)
         from app.observability.tracing import emit

@@ -26,8 +26,16 @@ from app.billing.entitlements import (
 )
 from app.core.config import get_settings
 from app.core.security import normalize_domains
+from app.domain.follow_up import build_follow_up_context
 from app.domain.graph_validation import InvalidPlan
-from app.domain.schemas import CreateRunRequest, EditablePlanTask, SeedDocumentInput
+from app.domain.schemas import (
+    CreateFollowUpRequest,
+    CreateRunRequest,
+    EditablePlanTask,
+    RunConfig,
+    SeedDocumentInput,
+    parse_run_config,
+)
 from app.tools.seeds import MAX_SEED_UPLOAD_BYTES, SeedDocumentError, extract_uploaded_seed_document, normalize_seed_urls
 from app.evaluation.runner import is_simulated_run
 from app.events.sse import HEARTBEAT_SECONDS, frames
@@ -206,41 +214,153 @@ async def extract_seed_document(
         raise ApiError(422, "validation_error", str(exc)) from exc
 
 
+async def _resolve_parent_follow_up(
+    *,
+    parent_run_id_raw: str,
+    user: User,
+    config: RunConfig,
+    include_parent_sources: bool,
+) -> tuple[ResearchRun, dict[str, object]]:
+    parsed_parent = _parse_run_id(parent_run_id_raw)
+    parent_run = await _require_run_access(parsed_parent, user)
+    if parent_run.status != "COMPLETED" or parent_run.final_report_id is None:
+        raise ApiError(
+            409,
+            "parent_not_completed",
+            "Follow-up runs can only be created from a completed run with a report.",
+        )
+    maker = get_sessionmaker()
+    async with maker() as parent_session:
+        repo = ResearchRepository(parent_session)
+        parent_report = await parent_session.get(Report, parent_run.final_report_id)
+        if parent_report is None:
+            raise ApiError(
+                409,
+                "parent_not_completed",
+                "Follow-up runs can only be created from a completed run with a report.",
+            )
+        approved = await repo.get_approved_approval(parent_run.id)
+        tasks = await repo.list_tasks(parent_run.id)
+        if approved is not None and approved.snapshot_source_ids is not None:
+            sources = await repo.list_sources_by_ids(parent_run.id, approved.snapshot_source_ids)
+        else:
+            sources = await repo.list_sources(parent_run.id)
+        if approved is not None and approved.snapshot_evidence_ids is not None:
+            evidence = await repo.list_evidence_by_ids(parent_run.id, approved.snapshot_evidence_ids)
+        else:
+            evidence = await repo.list_evidence(parent_run.id)
+        context = build_follow_up_context(
+            parent_run,
+            parent_report,
+            tasks=tasks,
+            sources=sources,
+            evidence=evidence,
+            approved=approved,
+            include_parent_sources=include_parent_sources,
+            allowed_domains=config.allowed_domains or (),
+            blocked_domains=config.blocked_domains or (),
+        )
+    return parent_run, context
+
+
+async def _create_run_impl(
+    *,
+    session: AsyncSession,
+    user: User,
+    raw_question: str,
+    run_config: RunConfig,
+    parent_run_id_raw: str | None = None,
+    include_parent_sources: bool = False,
+) -> JSONResponse:
+    settings = get_settings()
+    parent_run: ResearchRun | None = None
+    follow_up_context: dict[str, object] | None = None
+    if parent_run_id_raw is not None:
+        parent_run, follow_up_context = await _resolve_parent_follow_up(
+            parent_run_id_raw=parent_run_id_raw,
+            user=user,
+            config=run_config,
+            include_parent_sources=include_parent_sources,
+        )
+
+    async def _preflight_billing() -> None:
+        await check_run_entitlement_preflight(
+            session,
+            user=user,
+            config=run_config,
+            settings=settings,
+        )
+
+    question = await evaluate_run_prompt(
+        raw_question,
+        user=user,
+        settings=settings,
+        persist_audit=True,
+        pre_llm_check=_preflight_billing,
+    )
+    config = run_config.model_dump(by_alias=True, exclude_none=True)
+    if follow_up_context is not None:
+        config["followUpContext"] = follow_up_context
+    run = await create_run_with_entitlement(
+        session,
+        user=user,
+        question=question,
+        config=run_config,
+        configuration=config,
+        llm_model=run_config.model,
+        parent_run_id=parent_run.id if parent_run is not None else None,
+        settings=settings,
+    )
+    payload = present_run(
+        run,
+        source_count=0,
+        demo_mode=settings.demo_mode,
+        parent_run=parent_run,
+        follow_ups=[],
+    )
+    return JSONResponse(status_code=201, content=payload)
+
+
 @router.post("/runs")
 async def create_run(
     body: CreateRunRequest,
     session: Annotated[AsyncSession, Depends(get_session)],
     user: Annotated[User, Depends(require_user)],
 ) -> JSONResponse:
-    settings = get_settings()
-
-    async def _preflight_billing() -> None:
-        await check_run_entitlement_preflight(
-            session,
-            user=user,
-            config=body.config,
-            settings=settings,
-        )
-
-    question = await evaluate_run_prompt(
-        body.question,
+    return await _create_run_impl(
+        session=session,
         user=user,
-        settings=settings,
-        persist_audit=True,
-        pre_llm_check=_preflight_billing,
+        raw_question=body.question,
+        run_config=body.config,
+        parent_run_id_raw=body.parent_run_id,
+        include_parent_sources=body.include_parent_sources,
     )
-    config = body.config.model_dump(by_alias=True, exclude_none=True)
-    run = await create_run_with_entitlement(
-        session,
+
+
+@router.post("/runs/{run_id}/follow-up")
+async def create_follow_up_run(
+    run_id: str,
+    body: CreateFollowUpRequest,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_user)],
+) -> JSONResponse:
+    parsed_parent = _parse_run_id(run_id)
+    parent_run = await _require_run_access(parsed_parent, user)
+    if body.config is not None:
+        effective_config = body.config
+    else:
+        raw_parent_config = dict(parent_run.configuration)
+        if parent_run.llm_model and "model" not in raw_parent_config:
+            raw_parent_config["model"] = parent_run.llm_model
+        effective_config = parse_run_config(raw_parent_config)
+    return await _create_run_impl(
+        session=session,
         user=user,
-        question=question,
-        config=body.config,
-        configuration=config,
-        llm_model=body.config.model,
-        settings=settings,
+        raw_question=body.question,
+        run_config=effective_config,
+        parent_run_id_raw=str(parent_run.id),
+        include_parent_sources=body.include_parent_sources,
     )
-    payload = present_run(run, source_count=0, demo_mode=settings.demo_mode)
-    return JSONResponse(status_code=201, content=payload)
 
 
 @router.get("/runs")
@@ -256,6 +376,10 @@ async def list_runs(
     owner_filter = user.id if (user.role != "admin" or mine) else None
     rows = await repo.list_runs(limit=limit + 1, before=before, user_id=owner_filter)
     page = rows[:limit]
+    lineage_owner = user.id if user.role != "admin" else None
+    follow_up_counts = await repo.count_follow_ups_by_parent(
+        [run.id for run in page], user_id=lineage_owner
+    )
     demo_mode = get_settings().demo_mode
     runs = []
     for run in page:
@@ -264,6 +388,7 @@ async def list_runs(
                 run,
                 source_count=await repo.count_sources(run.id),
                 demo_mode=is_simulated_run(dict(run.configuration), server_demo_mode=demo_mode),
+                follow_up_count=follow_up_counts.get(run.id, 0),
             )
         )
     next_cursor = None
@@ -282,7 +407,7 @@ async def read_run(
     parsed = _parse_run_id(run_id)
     run = await _require_run_access(parsed, user)
     repo = ResearchRepository(session)
-    return await _present_run_detail(repo, run)
+    return await _present_run_detail(repo, run, user=user)
 
 
 async def _control(session: AsyncSession, run_id: str, user: User, action) -> dict[str, object]:
@@ -298,7 +423,7 @@ async def _control(session: AsyncSession, run_id: str, user: User, action) -> di
         if message.startswith("Run "):
             message = "That control is not allowed from the current status."
         raise ApiError(409, "invalid_transition", message) from exc
-    return await _present_run_detail(repo, run)
+    return await _present_run_detail(repo, run, user=user)
 
 
 @router.post("/runs/{run_id}/pause")
@@ -434,7 +559,7 @@ async def approve_plan(
             message = "Plan approval is only allowed while the run is waiting for plan approval."
         raise ApiError(409, "invalid_transition", message) from exc
     run = await repo.get_run(parsed)
-    return await _present_run_detail(repo, run)
+    return await _present_run_detail(repo, run, user=user)
 
 
 @router.post("/runs/{run_id}/plan/replan")
@@ -466,7 +591,7 @@ async def replan_run(
             message = "Re-planning is only allowed while the run is waiting for plan approval."
         raise ApiError(409, "invalid_transition", message) from exc
     run = await repo.get_run(parsed)
-    return await _present_run_detail(repo, run)
+    return await _present_run_detail(repo, run, user=user)
 
 
 async def _decide(
@@ -511,11 +636,19 @@ async def _decide(
             message = f"{action} is only allowed while the run is waiting for approval."
         raise ApiError(409, "invalid_transition", message) from exc
     run = await repo.get_run(parsed)
-    return await _present_run_detail(repo, run)
+    return await _present_run_detail(repo, run, user=user)
 
 
-async def _present_run_detail(repo: ResearchRepository, run: ResearchRun) -> dict[str, object]:
+async def _present_run_detail(
+    repo: ResearchRepository,
+    run: ResearchRun,
+    *,
+    user: User,
+) -> dict[str, object]:
     approval, collected = await _run_views(repo, run)
+    lineage_owner = user.id if user.role != "admin" else None
+    parent_run = await repo.get_parent_run(run.parent_run_id, user_id=lineage_owner)
+    follow_ups = await repo.list_follow_ups(run.id, user_id=lineage_owner)
     return present_run(
         run,
         source_count=await repo.count_sources(run.id),
@@ -525,6 +658,8 @@ async def _present_run_detail(repo: ResearchRepository, run: ResearchRun) -> dic
         approval=approval,
         collected=collected,
         retries=await repo.count_retries(run.id),
+        parent_run=parent_run,
+        follow_ups=follow_ups,
     )
 
 
@@ -652,6 +787,9 @@ async def read_report(
         evidence = await repo.list_evidence_by_ids(run.id, approved.snapshot_evidence_ids)
     else:
         evidence = await repo.list_evidence(run.id)
+    lineage_owner = user.id if user.role != "admin" else None
+    parent_run = await repo.get_parent_run(run.parent_run_id, user_id=lineage_owner)
+    follow_ups = await repo.list_follow_ups(run.id, user_id=lineage_owner)
     return present_report(
         run,
         report,
@@ -660,6 +798,8 @@ async def read_report(
         evidence=evidence,
         tool_calls=tool_calls,
         approval=approved,
+        parent_run=parent_run,
+        follow_ups=follow_ups,
     )
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from pydantic import ValidationError
 
 from app.agents.providers import get_provider
 from app.domain.budgets import SchemaValidationError
+from app.domain.follow_up import format_follow_up_context_for_prompt
 from app.domain.graph_validation import DEPTH_RESEARCH_TASKS, InvalidPlan, validate_plan
 from app.domain.schemas import Plan, RunConfig, Task, seed_sources_from_config
 from app.guardrails.framing import (
@@ -46,6 +48,7 @@ def plan(
     provider: object | None = None,
     run_id: str | None = None,
     plan_feedback: str | None = None,
+    follow_up_context: Mapping[str, object] | None = None,
 ) -> Planned:
     """Ask the provider for a plan. One validation failure may be repaired.
 
@@ -61,12 +64,29 @@ def plan(
     nonce = new_nonce()
     messages: list[dict[str, object]] = [
         {"role": "system", "content": _system_prompt(config.depth, nonce=nonce)},
+    ]
+    if follow_up_context:
+        formatted_parent = format_follow_up_context_for_prompt(follow_up_context)
+        if formatted_parent:
+            messages.append(
+                {
+                    "role": "user",
+                    "content": (
+                        "Prior investigation context for this follow-up run (build on prior "
+                        "findings, prioritize unresolved gaps/limitations, and avoid "
+                        "duplicating settled research):\n"
+                        + wrap_untrusted("untrusted_parent_context", formatted_parent, nonce)
+                    ),
+                    "depth": config.depth,
+                }
+            )
+    messages.append(
         {
             "role": "user",
             "content": wrap_untrusted("untrusted_question", question, nonce),
             "depth": config.depth,
-        },
-    ]
+        }
+    )
     if plan_feedback and plan_feedback.strip():
         messages.append(
             {

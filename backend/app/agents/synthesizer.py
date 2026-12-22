@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -15,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents.providers import get_provider
 from app.agents.providers.live_llm import ProviderCallError, UnsupportedProvider
 from app.domain.citations import ReportValidationError, validate_report
+from app.domain.follow_up import extract_follow_up_context, format_follow_up_context_for_prompt
 from app.domain.snapshots import compute_evidence_snapshot
 from app.domain.state_machine import RunStatus
 from app.evaluation.cost import capture_usage
@@ -198,6 +200,7 @@ def compose_draft(
     simulated: bool,
     question: str = "",
     reviewer_instruction: str = "",
+    follow_up_context: Mapping[str, object] | None = None,
 ) -> Draft:
     """Ask the provider at most twice. The second call includes validation errors."""
 
@@ -216,6 +219,7 @@ def compose_draft(
                     sources=sources,
                     simulated=simulated,
                     reviewer_instruction=reviewer_instruction,
+                    follow_up_context=follow_up_context,
                 ),
             )
             draft = _as_draft(
@@ -309,6 +313,7 @@ async def write_report(session: AsyncSession, run_id, *, provider: object | None
             await session.commit()
     issues = _issues(critic.output_json if critic is not None else None)
     simulated = is_simulated_run(dict(run.configuration))
+    follow_up_context = extract_follow_up_context(run.configuration)
     reviewer_instruction = (
         approved.reviewer_instruction.strip()
         if approved is not None and isinstance(approved.reviewer_instruction, str)
@@ -346,6 +351,7 @@ async def write_report(session: AsyncSession, run_id, *, provider: object | None
                     simulated=simulated,
                     question=question,
                     reviewer_instruction=reviewer_instruction,
+                    follow_up_context=follow_up_context,
                 )
     except ReportValidationError as exc:
         if usage is not None and usage.total_tokens > 0:
@@ -572,6 +578,7 @@ def _messages(
     sources: list[object] | None = None,
     simulated: bool = False,
     reviewer_instruction: str = "",
+    follow_up_context: Mapping[str, object] | None = None,
 ) -> list[dict[str, str]]:
     citable_sources = _citable_sources(sources or [], evidence)
     citable_ids = {_attr(source, "id") for source in citable_sources}
@@ -607,6 +614,15 @@ def _messages(
                 wrap_untrusted("untrusted_question", question.strip(), nonce),
             ]
         )
+    if follow_up_context:
+        formatted_parent = format_follow_up_context_for_prompt(follow_up_context)
+        if formatted_parent:
+            sections.extend(
+                [
+                    "Prior investigation context (background only; cite ONLY exact {{...}} tokens from this run's Stored sources below):",
+                    wrap_untrusted("untrusted_parent_context", formatted_parent, nonce),
+                ]
+            )
     if source_lines:
         sections.extend(
             [
