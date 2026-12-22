@@ -731,3 +731,55 @@ class StripeWebhookEvent(Base):
     error_summary: Mapped[str | None] = mapped_column(String(400))
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class GuardrailProfile(Base):
+    __tablename__ = "guardrail_profiles"
+    __table_args__ = (
+        CheckConstraint(
+            "default_depth IS NULL OR default_depth IN ('survey', 'standard', 'deep')",
+            name="ck_guardrail_profiles_depth",
+        ),
+        CheckConstraint(
+            "default_sources IS NULL OR default_sources IN ('open-web', 'primary', 'mixed')",
+            name="ck_guardrail_profiles_sources",
+        ),
+        CheckConstraint(
+            "default_budget IS NULL OR default_budget IN ('tight', 'standard', 'extended')",
+            name="ck_guardrail_profiles_budget",
+        ),
+        CheckConstraint(
+            "default_model IS NULL OR default_model IN ('gpt-4o-mini', 'gpt-4.1-mini', 'gpt-4o', 'gpt-4.1')",
+            name="ck_guardrail_profiles_model",
+        ),
+        CheckConstraint(
+            "name_normalized = lower(name)",
+            name="ck_guardrail_profiles_name_normalized",
+        ),
+        UniqueConstraint(
+            "user_id",
+            "name_normalized",
+            name="uq_guardrail_profiles_user_name",
+        ),
+        Index("ix_guardrail_profiles_user_updated_at", "user_id", "updated_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", name="fk_guardrail_profiles_user_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    name_normalized: Mapped[str] = mapped_column(String(80), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(240))
+    allowed_domains: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
+    blocked_domains: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
+    default_depth: Mapped[str | None] = mapped_column(String(16))
+    default_sources: Mapped[str | None] = mapped_column(String(16))
+    default_budget: Mapped[str | None] = mapped_column(String(16))
+    default_model: Mapped[str | None] = mapped_column(String(64))
+    require_plan_approval: Mapped[bool | None] = mapped_column(Boolean)
+    synthesis_guidance: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
