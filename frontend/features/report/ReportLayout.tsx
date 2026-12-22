@@ -1,19 +1,22 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@ui-sdk/react/tooltip';
-import { BookOpen, Copy, Download, FileText, Printer, ShieldCheck, Waypoints } from 'lucide-react';
+import { BookOpen, Copy, Download, FileText, GitBranch, Printer, RotateCcw, ShieldCheck, Waypoints } from 'lucide-react';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { CriticVerdicts } from '@/features/report/CriticVerdicts';
+import { FollowUpComposer } from '@/features/report/FollowUpComposer';
 import { ReportSection } from '@/features/report/ReportSection';
 import { RichText } from '@/features/report/CitationChip';
 import { SharePopover } from '@/features/report/SharePopover';
 import { SourceDrawer } from '@/features/report/SourceDrawer';
+import { RunLineage } from '@/features/runs/RunLineage';
 import { formatDate, formatPercent, formatTimestamp } from '@/lib/formatters';
 import { downloadRunReport, downloadRunTrace, fetchRunReportMarkdown } from '@/lib/api';
+import { followUpDraftFromCallout, rerunHref, scrollFollowUpComposerIntoView } from '@/lib/run-actions';
 import { shortHash } from '@/lib/trace-format';
 import { useWorkspace } from '@/lib/workspace';
 
@@ -22,8 +25,20 @@ export function ReportLayout({ runId }: { runId: string }) {
   const run = getRun(runId);
   const report = getReport(runId);
   const [sourceId, setSourceId] = useState<string | null>(null);
+  const [followUpSeed, setFollowUpSeed] = useState<string | null>(null);
+  const [followUpNonce, setFollowUpNonce] = useState(0);
 
   useEffect(() => watchRun(runId), [runId, watchRun]);
+
+  const openFollowUp = useCallback(
+    (kind: 'conflict' | 'limitation', body: string) => {
+      if (!run) return;
+      setFollowUpSeed(followUpDraftFromCallout(kind, body, run.question));
+      setFollowUpNonce((value) => value + 1);
+      scrollFollowUpComposerIntoView();
+    },
+    [run],
+  );
 
   if (!run) {
     if (!isMissing(runId)) {
@@ -99,6 +114,13 @@ export function ReportLayout({ runId }: { runId: string }) {
               </span>
             </div>
             <h1 className="report-title">{report.title}</h1>
+            <RunLineage
+              parentRun={report.parentRun ?? run.parentRun}
+              parentRunId={report.parentRunId ?? run.parentRunId}
+              followUps={report.followUps ?? run.followUps}
+              followUpCount={run.followUpCount}
+              followUpContext={report.followUpContext ?? run.followUpContext}
+            />
             <div className="report-actions print-hide">
               <Link className="btn btn-sm" href={`/runs/${run.id}`}>
                 <Waypoints aria-hidden="true" />
@@ -123,6 +145,21 @@ export function ReportLayout({ runId }: { runId: string }) {
                   Copies Markdown with numbered citation links and a References footer.
                 </TooltipContent>
               </Tooltip>
+              <Link className="btn btn-sm" href={rerunHref(run.id)}>
+                <RotateCcw aria-hidden="true" />
+                Re-run with changes
+              </Link>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  scrollFollowUpComposerIntoView();
+                  const input = document.getElementById('follow-up-question');
+                  if (input instanceof HTMLTextAreaElement) input.focus();
+                }}>
+                <GitBranch aria-hidden="true" />
+                Continue / Follow up
+              </button>
               <Tooltip>
                 <TooltipTrigger
                   className="btn btn-sm"
@@ -210,9 +247,17 @@ export function ReportLayout({ runId }: { runId: string }) {
                   block={block}
                   sources={report.sources}
                   onOpen={setSourceId}
+                  onFollowUp={openFollowUp}
                 />
               ))}
             </div>
+
+            <FollowUpComposer
+              key={followUpNonce}
+              run={run}
+              report={report}
+              seedQuestion={followUpSeed}
+            />
           </section>
         </div>
 

@@ -52,6 +52,9 @@ export function mergeListedRuns(existing: Run[], listed: Run[]): Run[] {
       ...item,
       approval: item.approval ?? (preserveDetails ? cached.approval : undefined),
       collected: item.collected ?? (preserveDetails ? cached.collected : undefined),
+      parentRun: item.parentRun ?? cached.parentRun,
+      followUps: item.followUps ?? cached.followUps,
+      followUpContext: item.followUpContext ?? cached.followUpContext,
     });
   }
 

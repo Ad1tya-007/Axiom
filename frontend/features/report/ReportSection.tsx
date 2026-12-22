@@ -5,10 +5,12 @@ export function ReportSection({
   block,
   sources,
   onOpen,
+  onFollowUp,
 }: {
   block: ReportBlock;
   sources: Report["sources"];
   onOpen: (id: string) => void;
+  onFollowUp?: (kind: "conflict" | "limitation", body: string) => void;
 }) {
   if (block.type === "heading") {
     const id =
@@ -44,12 +46,23 @@ export function ReportSection({
   if (block.type === "callout") {
     // Live synthesis sometimes stores prose on `text` instead of `body`.
     const body = block.body || block.text || "";
+    const followKind =
+      block.tone === "conflict" || block.tone === "limitation" ? block.tone : null;
     return (
       <aside className="callout" data-tone={block.tone ?? "findings"}>
         <h3>{block.title || "Note"}</h3>
         <div className="rich" style={{ margin: 0 }}>
           <RichText text={body} sources={sources} onOpen={onOpen} />
         </div>
+        {followKind && onFollowUp ? (
+          <button
+            type="button"
+            className="btn btn-sm callout-follow-up"
+            onClick={() => onFollowUp(followKind, body)}
+          >
+            {followKind === "conflict" ? "Follow up on this disagreement" : "Follow up on this limitation"}
+          </button>
+        ) : null}
       </aside>
     );
   }

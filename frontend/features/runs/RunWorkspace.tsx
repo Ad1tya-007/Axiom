@@ -18,7 +18,9 @@ import { FailedRunPanel } from "@/features/graph/FailedRunPanel";
 import { NodeInspector } from "@/features/graph/NodeInspector";
 import { PlanApprovalPanel } from "@/features/graph/PlanApprovalPanel";
 import { downloadCollectedEvidence, downloadRunTrace } from "@/lib/api";
+import { RunLineage } from "@/features/runs/RunLineage";
 import { formatConfig, formatDuration, formatTimestamp } from "@/lib/formatters";
+import { rerunHref } from "@/lib/run-actions";
 import type { RunStatus } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 import { resolveSelectedNodeId } from "@/lib/workspace-state";
@@ -213,6 +215,13 @@ export function RunWorkspace({
                 </>
               )}
             </div>
+            <RunLineage
+              parentRun={run.parentRun}
+              parentRunId={run.parentRunId}
+              followUps={run.followUps}
+              followUpCount={run.followUpCount}
+              followUpContext={run.followUpContext}
+            />
           </div>
           <div className="run-actions">
             <ControlButton
@@ -239,6 +248,9 @@ export function RunWorkspace({
               hint={canCancel ? "Cancel the run." : "This run is already finished."}
               onClick={() => void control("cancelled")}
             />
+            <Link className="btn" href={rerunHref(run.id)}>
+              Re-run with changes
+            </Link>
             {run.hasReport ? (
               <Link className="btn btn-primary" href={`/runs/${run.id}/report`}>
                 Open report
@@ -266,6 +278,12 @@ export function RunWorkspace({
                   disabled: !hasCollected && run.status !== "failed",
                 },
                 { value: "report", label: run.hasReport ? "Open report" : "Report not ready", disabled: !run.hasReport },
+                { value: "rerun", label: "Re-run with changes" },
+                {
+                  value: "follow-up",
+                  label: run.hasReport ? "Continue / Follow up" : "Follow up after report",
+                  disabled: !run.hasReport,
+                },
               ]}
               onAction={(value) => {
                 if (value === "copy") {
@@ -276,6 +294,10 @@ export function RunWorkspace({
                 if (value === "save-md") void saveCollected("md");
                 if (value === "save-json") void saveCollected("json");
                 if (value === "report" && run.hasReport) router.push(`/runs/${run.id}/report`);
+                if (value === "rerun") router.push(rerunHref(run.id));
+                if (value === "follow-up" && run.hasReport) {
+                  router.push(`/runs/${run.id}/report#follow-up-composer`);
+                }
               }}
             />
           </div>

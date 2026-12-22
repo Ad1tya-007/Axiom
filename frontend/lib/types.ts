@@ -42,8 +42,44 @@ export type RunConfig = {
   seedDocuments?: SeedDocument[];
 };
 
+export type RunLineageRef = {
+  id: string;
+  question: string;
+  status: RunStatus;
+  backendStatus?: string;
+  hasReport: boolean;
+  createdAt: string | null;
+  completedAt: string | null;
+  config: Partial<RunConfig>;
+};
+
+export type FollowUpVettedSource = {
+  sourceId: string;
+  title: string;
+  domain: string;
+  url: string;
+  publisher: string;
+  excerpt: string;
+};
+
+export type FollowUpContext = {
+  parentRunId: string;
+  parentQuestion: string;
+  parentReportTitle: string;
+  parentSummary: string;
+  unresolvedIssues: string[];
+  limitations: string[];
+  includeParentSources: boolean;
+  vettedSources: FollowUpVettedSource[];
+};
+
 export type Run = {
   id: string;
+  parentRunId?: string | null;
+  parentRun?: RunLineageRef;
+  followUps?: RunLineageRef[];
+  followUpCount?: number;
+  followUpContext?: FollowUpContext;
   question: string;
   status: RunStatus;
   sourceCount: number;
@@ -226,6 +262,10 @@ export type ReportCritic = {
 
 export type Report = {
   runId: string;
+  parentRunId?: string | null;
+  parentRun?: RunLineageRef;
+  followUps?: RunLineageRef[];
+  followUpContext?: FollowUpContext;
   title: string;
   summary: string;
   generatedAt: string;

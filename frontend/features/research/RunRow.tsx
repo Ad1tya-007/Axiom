@@ -6,6 +6,7 @@ import { DropdownMenu } from "@/components/ui/DropdownMenu";
 import { LiveDuration } from "@/components/ui/LiveDuration";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { formatDuration, formatTimestamp } from "@/lib/formatters";
+import { rerunHref } from "@/lib/run-actions";
 import type { Run } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 
@@ -20,6 +21,13 @@ export function RunRow({ run }: { run: Run }) {
           <HoverCardTrigger href={`/runs/${run.id}`} className="question-link">
             {run.question}
           </HoverCardTrigger>
+          {run.parentRunId ? (
+            <p className="meta run-row-lineage">Follow-up investigation</p>
+          ) : run.followUpCount ? (
+            <p className="meta run-row-lineage">
+              {run.followUpCount} follow-up{run.followUpCount === 1 ? "" : "s"}
+            </p>
+          ) : null}
           <HoverCardContent>
             <p style={{ margin: 0, fontSize: 13, lineHeight: 1.45 }}>{run.question}</p>
             <p className="meta" style={{ marginTop: 8 }}>
@@ -48,11 +56,13 @@ export function RunRow({ run }: { run: Run }) {
           items={[
             { value: "open", label: "Open run" },
             { value: "report", label: run.hasReport ? "Open report" : "Report not ready", disabled: !run.hasReport },
+            { value: "rerun", label: "Re-run with changes" },
             { value: "copy", label: "Copy run id" },
           ]}
           onAction={(value) => {
             if (value === "open") router.push(`/runs/${run.id}`);
             if (value === "report" && run.hasReport) router.push(`/runs/${run.id}/report`);
+            if (value === "rerun") router.push(rerunHref(run.id));
             if (value === "copy") {
               void navigator.clipboard.writeText(run.id);
               announce(`Copied ${run.id}`);

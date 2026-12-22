@@ -345,10 +345,36 @@ export function getTrace(id: string) {
   return request<RunTrace>(`/api/runs/${id}/trace`);
 }
 
-export function createRun(question: string, config: RunConfig) {
+export function createRun(
+  question: string,
+  config: RunConfig,
+  options?: { parentRunId?: string; includeParentSources?: boolean },
+) {
   return request<Run>("/api/runs", {
     method: "POST",
-    body: JSON.stringify({ question, config }),
+    body: JSON.stringify({
+      question,
+      config,
+      ...(options?.parentRunId ? { parentRunId: options.parentRunId } : {}),
+      ...(options?.includeParentSources != null
+        ? { includeParentSources: options.includeParentSources }
+        : {}),
+    }),
+  });
+}
+
+export function createFollowUp(
+  runId: string,
+  question: string,
+  options?: { config?: RunConfig; includeParentSources?: boolean },
+) {
+  return request<Run>(`/api/runs/${runId}/follow-up`, {
+    method: "POST",
+    body: JSON.stringify({
+      question,
+      ...(options?.config ? { config: options.config } : {}),
+      includeParentSources: options?.includeParentSources ?? true,
+    }),
   });
 }
 
