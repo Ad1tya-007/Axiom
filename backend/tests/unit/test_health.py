@@ -59,6 +59,7 @@ def test_openapi_lists_health_and_runs() -> None:
         "/api/runs/{run_id}/collected/download",
         "/api/runs/{run_id}/events",
         "/api/runs/{run_id}/events-ticket",
+        "/api/runs/{run_id}/follow-up",
         "/api/runs/{run_id}/graph",
         "/api/runs/{run_id}/pause",
         "/api/runs/{run_id}/plan/approve",
