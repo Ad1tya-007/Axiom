@@ -40,6 +40,7 @@ export type RunConfig = {
   blockedDomains?: string[];
   seedUrls?: string[];
   seedDocuments?: SeedDocument[];
+  synthesisGuidance?: string;
 };
 
 export type RunLineageRef = {
@@ -72,6 +73,37 @@ export type FollowUpContext = {
   includeParentSources: boolean;
   vettedSources: FollowUpVettedSource[];
 };
+
+export type GuardrailProfile = {
+  id: string;
+  name: string;
+  description: string | null;
+  allowedDomains: string[];
+  blockedDomains: string[];
+  defaultDepth: RunConfig["depth"] | null;
+  defaultSources: RunConfig["sources"] | null;
+  defaultBudget: RunConfig["budget"] | null;
+  defaultModel: ModelId | null;
+  requirePlanApproval: boolean | null;
+  synthesisGuidance: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type GuardrailProfileCreateInput = {
+  name: string;
+  description?: string | null;
+  allowedDomains?: string[];
+  blockedDomains?: string[];
+  defaultDepth?: RunConfig["depth"] | null;
+  defaultSources?: RunConfig["sources"] | null;
+  defaultBudget?: RunConfig["budget"] | null;
+  defaultModel?: ModelId | null;
+  requirePlanApproval?: boolean | null;
+  synthesisGuidance?: string | null;
+};
+
+export type GuardrailProfileUpdateInput = Partial<GuardrailProfileCreateInput>;
 
 export type Run = {
   id: string;
