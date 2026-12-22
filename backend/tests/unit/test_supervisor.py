@@ -258,6 +258,33 @@ def test_demo_standard_plan_is_accepted_without_repair() -> None:
     validate_plan(result.plan, "standard")
 
 
+def test_seed_sources_do_not_replace_the_demo_plan_question() -> None:
+    config = RunConfig(
+        depth="survey",
+        sources="mixed",
+        budget="standard",
+        seedUrls=["https://example.org/docs/checkpoint-replay"],
+        seedDocuments=[
+            {
+                "id": "abcdef123456",
+                "filename": "notes.md",
+                "mediaType": "text/markdown",
+                "charCount": 24,
+                "text": "Uploaded WAL notes.",
+            }
+        ],
+    )
+    result = plan(
+        "How does Postgres replay a WAL record after a crash?",
+        config,
+        provider=DemoProvider(),
+    )
+    research = [task for task in result.plan.tasks if task.task_type == "research"]
+    assert research
+    assert all("WAL record" in task.question for task in research)
+    assert all("untrusted_seed_sources" not in task.question for task in research)
+
+
 def test_short_standard_plan_with_a_bad_critic_still_fails() -> None:
     bad = _parallel_plan(3, critic_dependencies=["research-1", "research-2"])
     provider = _Script([bad, bad])
