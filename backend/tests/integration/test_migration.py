@@ -31,6 +31,7 @@ REQUIRED_TABLES = {
     "report_share_links",
     "evaluation_results",
     "tool_calls",
+    "guardrail_profiles",
 }
 
 
