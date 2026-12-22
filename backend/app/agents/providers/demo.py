@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal, get_args, get_origin
@@ -137,14 +138,39 @@ def _digest(*parts: str) -> str:
     return hashlib.sha256("|".join(parts).encode()).hexdigest()
 
 
+_UNTRUSTED_QUESTION = re.compile(
+    r"<untrusted_question\b[^>]*>\s*(.*?)\s*</untrusted_question>",
+    re.DOTALL,
+)
+
+
+def _question_from_content(content: str) -> str | None:
+    match = _UNTRUSTED_QUESTION.search(content)
+    if match is not None:
+        return match.group(1).strip() or None
+    stripped = content.strip()
+    if stripped.startswith("<untrusted_"):
+        return None
+    return stripped or None
+
+
 def _context(messages: Sequence[Mapping[str, object]]) -> tuple[str, str, str]:
     question = "research question"
     depth = "survey"
     task_id = "plan"
+    found_question = False
     for message in messages:
         content = message.get("content")
-        if isinstance(content, str) and content.strip():
-            question = content.strip()
+        if (
+            message.get("role") == "user"
+            and isinstance(content, str)
+            and content.strip()
+            and not found_question
+        ):
+            extracted = _question_from_content(content)
+            if extracted:
+                question = extracted
+                found_question = "<untrusted_question" in content
         if isinstance(message.get("depth"), str):
             depth = str(message["depth"])
         if isinstance(message.get("task_id"), str):
