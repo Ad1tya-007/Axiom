@@ -323,6 +323,7 @@ function attribution(publisher: string, domain: string) {
 
 function fetchLabel(status: string) {
   if (status === "ok") return "Fetched";
+  if (status === "uploaded") return "Uploaded";
   if (status === "blocked") return "Blocked";
   return status;
 }

@@ -300,7 +300,8 @@ def _source_json(source: Source) -> dict[str, object]:
         "retrievedAt": _iso(source.retrieved_at) or "",
         "excerpt": source.excerpt,
     }
-    metadata = source.metadata_json if isinstance(source.metadata_json, dict) else {}
+    raw_metadata = getattr(source, "metadata_json", None)
+    metadata = raw_metadata if isinstance(raw_metadata, dict) else {}
     if metadata.get("seed_source") is True:
         payload["origin"] = "seed"
         if metadata.get("seed_kind"):

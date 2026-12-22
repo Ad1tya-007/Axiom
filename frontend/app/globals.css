@@ -3174,6 +3174,48 @@ ol.dossier-list {
   border-top: 1px solid var(--border-subtle);
 }
 
+.composer-seeds {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.seed-url-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.seed-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.seed-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--surface-1);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.seed-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .guardrail-field {
   display: flex;
   flex-direction: column;
@@ -3813,7 +3855,8 @@ ol.dossier-list {
 @media (max-width: 720px) {
   .composer-guardrails,
   .plan-guardrails-grid,
-  .plan-task-fields {
+  .plan-task-fields,
+  .seed-url-row {
     grid-template-columns: 1fr;
   }
 }

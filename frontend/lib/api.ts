@@ -34,6 +34,7 @@ import type {
   Run,
   RunConfig,
   RunTrace,
+  SeedDocument,
   SseTicketResponse,
 } from "@/lib/types";
 
@@ -130,7 +131,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       ...init,
       credentials: "include",
       headers: {
-        ...(hasBody ? { "content-type": "application/json" } : {}),
+        ...(hasBody && !(init?.body instanceof FormData)
+          ? { "content-type": "application/json" }
+          : {}),
         ...init?.headers,
       },
     });
@@ -297,6 +300,15 @@ export function createRun(question: string, config: RunConfig) {
   return request<Run>("/api/runs", {
     method: "POST",
     body: JSON.stringify({ question, config }),
+  });
+}
+
+export function extractSeedDocument(file: File) {
+  const body = new FormData();
+  body.append("file", file);
+  return request<SeedDocument>("/api/runs/seed-documents/extract", {
+    method: "POST",
+    body,
   });
 }
 

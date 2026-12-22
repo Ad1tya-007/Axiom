@@ -20,6 +20,16 @@ export type NodeKind = "supervisor" | "research" | "critic" | "synthesis";
 
 export type ModelId = "gpt-4o-mini" | "gpt-4.1-mini" | "gpt-4o" | "gpt-4.1";
 
+export type SeedDocument = {
+  id: string;
+  filename: string;
+  mediaType: string;
+  charCount: number;
+  pageCount?: number | null;
+  title?: string | null;
+  text?: string;
+};
+
 export type RunConfig = {
   depth: "survey" | "standard" | "deep";
   sources: "open-web" | "primary" | "mixed";
@@ -28,6 +38,8 @@ export type RunConfig = {
   requirePlanApproval?: boolean;
   allowedDomains?: string[];
   blockedDomains?: string[];
+  seedUrls?: string[];
+  seedDocuments?: SeedDocument[];
 };
 
 export type Run = {
@@ -113,6 +125,9 @@ export type Source = {
   publisher: string;
   retrievedAt: string;
   excerpt: string;
+  origin?: "seed" | string;
+  seedKind?: "url" | "document" | string;
+  filename?: string;
   provenance?: SourceProvenance;
 };
 
@@ -555,6 +570,8 @@ export type ApprovePlanInput = {
   tasks?: EditablePlanTaskInput[];
   allowedDomains?: string[];
   blockedDomains?: string[];
+  seedUrls?: string[];
+  seedDocuments?: SeedDocument[];
 };
 
 export type ApprovalDecisionOptions = {
@@ -574,6 +591,8 @@ export type RunApproval = {
   tasks?: PlanApprovalTask[];
   allowedDomains?: string[];
   blockedDomains?: string[];
+  seedUrls?: string[];
+  seedDocuments?: SeedDocument[];
   replanCount?: number;
   maxReplans?: number;
   excludedSourceIds?: string[];

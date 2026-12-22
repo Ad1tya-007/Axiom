@@ -26,11 +26,13 @@ import {
   Cpu,
   Gauge,
   Globe,
+  Paperclip,
   Shield,
   Sparkles,
   Square,
+  X,
 } from "lucide-react";
-import { getBillingSummary } from "@/lib/api";
+import { extractSeedDocument, getBillingSummary } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import {
   isBudgetLockedForBilling,
@@ -48,7 +50,15 @@ import {
   validateComposerPrompt,
   type PromptFeedback,
 } from "@/lib/prompt-guard";
-import type { BillingSummary, ModelId, RunConfig } from "@/lib/types";
+import {
+  MAX_SEED_DOCUMENTS,
+  SEED_FILE_ACCEPT,
+  formatSeedCharCount,
+  parseSeedUrlInput,
+  seedCount,
+  validateSeedFile,
+} from "@/lib/seed-sources";
+import type { BillingSummary, ModelId, RunConfig, SeedDocument } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 
 const budgets = [
@@ -86,6 +96,12 @@ export function PromptComposer() {
   const [guardrailsOpen, setGuardrailsOpen] = useState(false);
   const [allowedDomainsText, setAllowedDomainsText] = useState("");
   const [blockedDomainsText, setBlockedDomainsText] = useState("");
+  const [seedsOpen, setSeedsOpen] = useState(false);
+  const [seedUrlText, setSeedUrlText] = useState("");
+  const [seedUrls, setSeedUrls] = useState<string[]>([]);
+  const [seedDocuments, setSeedDocuments] = useState<SeedDocument[]>([]);
+  const [seedError, setSeedError] = useState("");
+  const [uploadingSeed, setUploadingSeed] = useState(false);
   const [feedback, setFeedback] = useState<PromptFeedback | null>(null);
   const [billingSummary, setBillingSummary] = useState<BillingSummary | null>(null);
 
@@ -109,6 +125,7 @@ export function PromptComposer() {
   const allowedCount = parseDomainInput(allowedDomainsText).length;
   const blockedCount = parseDomainInput(blockedDomainsText).length;
   const guardrailCount = allowedCount + blockedCount;
+  const attachedSeedCount = seedCount(seedUrls, seedDocuments);
 
   function togglePlanApproval() {
     writePlanApprovalPreference(!requirePlanApproval);
@@ -123,6 +140,16 @@ export function PromptComposer() {
     const trimmed = question.trim();
     const allowedDomains = parseDomainInput(allowedDomainsText);
     const blockedDomains = parseDomainInput(blockedDomainsText);
+    const pendingUrls = parseSeedUrlInput(seedUrlText);
+    if (pendingUrls.error) {
+      setSeedsOpen(true);
+      setSeedError(pendingUrls.error);
+      return Promise.resolve();
+    }
+    const nextSeedUrls = [...seedUrls];
+    for (const url of pendingUrls.urls) {
+      if (!nextSeedUrls.includes(url)) nextSeedUrls.push(url);
+    }
     const config: RunConfig = {
       depth,
       sources,
@@ -131,14 +158,63 @@ export function PromptComposer() {
       requirePlanApproval,
       ...(allowedDomains.length ? { allowedDomains } : {}),
       ...(blockedDomains.length ? { blockedDomains } : {}),
+      ...(nextSeedUrls.length ? { seedUrls: nextSeedUrls } : {}),
+      ...(seedDocuments.length ? { seedDocuments } : {}),
     };
     setFeedback(null);
     try {
       const run = await startRun({ question: trimmed, config });
       setQuestion("");
+      setSeedUrlText("");
+      setSeedUrls([]);
+      setSeedDocuments([]);
+      setSeedError("");
       router.push(`/runs/${run.id}`);
     } catch (caught) {
       setFeedback(formatRejectionFeedback(caught));
+    }
+  }
+
+  function addSeedUrls() {
+    const parsed = parseSeedUrlInput(seedUrlText);
+    if (parsed.error) {
+      setSeedError(parsed.error);
+      return;
+    }
+    setSeedUrls((current) => {
+      const next = [...current];
+      for (const url of parsed.urls) {
+        if (!next.includes(url)) next.push(url);
+      }
+      return next;
+    });
+    setSeedUrlText("");
+    setSeedError("");
+  }
+
+  async function uploadSeedFiles(files: FileList | null) {
+    if (!files?.length) return;
+    if (seedDocuments.length + files.length > MAX_SEED_DOCUMENTS) {
+      setSeedError(`Attach at most ${MAX_SEED_DOCUMENTS} documents.`);
+      return;
+    }
+    setUploadingSeed(true);
+    setSeedError("");
+    try {
+      const uploaded: SeedDocument[] = [];
+      for (const file of Array.from(files)) {
+        const issue = validateSeedFile(file);
+        if (issue) {
+          setSeedError(issue);
+          return;
+        }
+        uploaded.push(await extractSeedDocument(file));
+      }
+      setSeedDocuments((current) => [...current, ...uploaded]);
+    } catch (caught) {
+      setSeedError(caught instanceof Error ? caught.message : "Could not extract that document.");
+    } finally {
+      setUploadingSeed(false);
     }
   }
 
@@ -278,6 +354,17 @@ export function PromptComposer() {
               <Shield aria-hidden="true" className="trigger-icon" />
               <span>{guardrailCount > 0 ? `Guardrails (${guardrailCount})` : "Guardrails"}</span>
             </button>
+
+            <button
+              type="button"
+              className={`composer-toggle-pill${seedsOpen || attachedSeedCount > 0 ? " is-active" : ""}`}
+              aria-expanded={seedsOpen}
+              onClick={() => setSeedsOpen((open) => !open)}
+              title="Attach seed URLs or upload PDF/Markdown documents to ground this run."
+            >
+              <Paperclip aria-hidden="true" className="trigger-icon" />
+              <span>{attachedSeedCount > 0 ? `Seeds (${attachedSeedCount})` : "Seeds"}</span>
+            </button>
           </div>
 
           <div className="composer-submit-group">
@@ -321,6 +408,82 @@ export function PromptComposer() {
                 placeholder="e.g. reddit.com, medium.com"
               />
             </label>
+          </div>
+        ) : null}
+
+        {seedsOpen ? (
+          <div className="composer-seeds">
+            <label className="guardrail-field">
+              <span className="meta-label">Seed URLs</span>
+              <div className="seed-url-row">
+                <input
+                  type="text"
+                  className="plan-input"
+                  value={seedUrlText}
+                  onChange={(event) => setSeedUrlText(event.target.value)}
+                  placeholder="https://www.postgresql.org/docs/current/wal.html"
+                />
+                <button type="button" className="btn" onClick={addSeedUrls}>
+                  Add URL
+                </button>
+              </div>
+            </label>
+            <label className="guardrail-field">
+              <span className="meta-label">Upload PDF or Markdown</span>
+              <input
+                type="file"
+                accept={SEED_FILE_ACCEPT}
+                multiple
+                disabled={uploadingSeed}
+                onChange={(event) => {
+                  void uploadSeedFiles(event.target.files);
+                  event.target.value = "";
+                }}
+              />
+            </label>
+            {seedUrls.length || seedDocuments.length ? (
+              <ul className="seed-chip-list">
+                {seedUrls.map((url) => (
+                  <li key={url} className="seed-chip">
+                    <span>{url}</span>
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label={`Remove seed URL ${url}`}
+                      onClick={() => setSeedUrls((current) => current.filter((item) => item !== url))}
+                    >
+                      <X aria-hidden="true" width={12} height={12} />
+                    </button>
+                  </li>
+                ))}
+                {seedDocuments.map((document) => (
+                  <li key={document.id} className="seed-chip">
+                    <span>
+                      {document.filename} · {formatSeedCharCount(document.charCount)}
+                    </span>
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label={`Remove seed document ${document.filename}`}
+                      onClick={() =>
+                        setSeedDocuments((current) => current.filter((item) => item.id !== document.id))
+                      }
+                    >
+                      <X aria-hidden="true" width={12} height={12} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="composer-hint" style={{ margin: 0 }}>
+                Seed sources are fetched or ingested with the run and cited alongside web results.
+              </p>
+            )}
+            {seedError ? (
+              <p role="alert" className="plan-validation-error">
+                {seedError}
+              </p>
+            ) : null}
           </div>
         ) : null}
       </form>
