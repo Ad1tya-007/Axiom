@@ -14,6 +14,7 @@ import {
   validateSeedFile,
 } from "@/lib/seed-sources";
 import type { ApprovePlanInput, RunApproval, SeedDocument } from "@/lib/types";
+import { useWorkspace } from "@/lib/workspace";
 
 type DraftTask = {
   key: string;
@@ -45,6 +46,7 @@ export function PlanApprovalPanel({
   onApprove: (input: Omit<ApprovePlanInput, "planSnapshotHash">) => Promise<boolean>;
   onReplan: (note: string) => Promise<boolean>;
 }) {
+  const { profiles } = useWorkspace();
   const [drafts, setDrafts] = useState<DraftTask[]>(() => initialDrafts(approval));
   const [addedCount, setAddedCount] = useState(0);
   const [allowedText, setAllowedText] = useState(() =>
@@ -53,6 +55,7 @@ export function PlanApprovalPanel({
   const [blockedText, setBlockedText] = useState(() =>
     (approval?.blockedDomains ?? []).join(", "),
   );
+  const [selectedProfileId, setSelectedProfileId] = useState("");
   const [guardrailsOpen, setGuardrailsOpen] = useState(
     () =>
       Boolean(approval?.allowedDomains?.length) ||
@@ -322,6 +325,28 @@ export function PlanApprovalPanel({
 
       {guardrailsOpen ? (
         <div className="plan-guardrails-grid">
+          <label className="guardrail-field guardrail-field--wide">
+            <span className="meta-label">Apply saved guardrail profile</span>
+            <select
+              className="plan-input"
+              value={selectedProfileId}
+              onChange={(event) => {
+                const id = event.target.value;
+                setSelectedProfileId(id);
+                const profile = profiles.find((item) => item.id === id);
+                if (!profile) return;
+                setAllowedText(profile.allowedDomains.join(", "));
+                setBlockedText(profile.blockedDomains.join(", "));
+              }}
+            >
+              <option value="">Choose a saved profile…</option>
+              {profiles.map((profile) => (
+                <option key={profile.id} value={profile.id}>
+                  {profile.name}
+                </option>
+              ))}
+            </select>
+          </label>
           <label className="guardrail-field">
             <span className="meta-label">Allowed domains (optional)</span>
             <input

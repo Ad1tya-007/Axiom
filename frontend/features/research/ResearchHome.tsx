@@ -1,16 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Sparkles } from "lucide-react";
 import { PromptComposer } from "@/features/research/PromptComposer";
 import { RunTable } from "@/features/research/RunTable";
 import { SampleStrip } from "@/features/research/SampleStrip";
+import { RESEARCH_TEMPLATES } from "@/lib/research-templates";
 import { useWorkspace } from "@/lib/workspace";
 
 export function ResearchHome() {
   const { runs, getReport, loadError } = useWorkspace();
   const recent = runs.slice(0, 6);
   const reports = recent.map((run) => getReport(run.id)).filter((report) => report != null);
+  const showWelcome = runs.length === 0;
 
   return (
     <div className="page home-page">
@@ -22,7 +24,46 @@ export function ResearchHome() {
           </p>
         </header>
 
-        <PromptComposer />
+        {showWelcome ? (
+          <section className="welcome-templates" aria-labelledby="welcome-templates-heading">
+            <div className="welcome-templates-copy">
+              <h2 id="welcome-templates-heading" className="section-heading">
+                Start from a research template
+              </h2>
+              <p className="body-copy">
+                Each template sets depth, source mode, domain guardrails, and optional synthesis
+                guidance so the first run already matches the kind of report you want.
+              </p>
+            </div>
+            <div className="welcome-template-grid">
+              {RESEARCH_TEMPLATES.map((template) => (
+                <button
+                  key={template.id}
+                  type="button"
+                  className="welcome-template-card"
+                  onClick={() => {
+                    window.dispatchEvent(
+                      new CustomEvent("axiom-apply-research-template", {
+                        detail: template.id,
+                      }),
+                    );
+                    const input = document.getElementById("research-question");
+                    if (input instanceof HTMLTextAreaElement) input.focus();
+                  }}
+                >
+                  <span className="welcome-template-kicker">
+                    <Sparkles aria-hidden="true" />
+                    {template.shortLabel}
+                  </span>
+                  <strong>{template.title}</strong>
+                  <span>{template.description}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        ) : null}
+
+        <PromptComposer showTemplates={!showWelcome} />
 
         {loadError ? (
           <p className="banner banner-error home-error" role="alert">
@@ -51,7 +92,8 @@ export function ResearchHome() {
           ) : (
             <div className="panel empty-inline">
               <p className="body-copy" style={{ margin: 0 }}>
-                No research runs yet. Ask a question above or pick a starter prompt to begin.
+                No research runs yet. Choose a template above, ask a question, or pick a starter
+                prompt to begin.
               </p>
             </div>
           )}
