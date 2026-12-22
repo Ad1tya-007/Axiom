@@ -28,6 +28,7 @@ REQUIRED_TABLES = {
     "execution_events",
     "approvals",
     "reports",
+    "report_share_links",
     "evaluation_results",
     "tool_calls",
 }
@@ -66,6 +67,7 @@ async def _assert_constraints() -> None:
         await _exercise(connection, _null_canonical_urls_are_allowed)
         await _exercise(connection, _confidence_label_is_fixed)
         await _exercise(connection, _tool_status_is_closed)
+        await _exercise(connection, _second_active_share_link)
         await _auth_constraints(connection)
     finally:
         await connection.close()
@@ -243,6 +245,29 @@ async def _tool_status_is_closed(
             run_id,
             str(uuid.uuid4()),
         )
+
+
+async def _second_active_share_link(
+    connection: asyncpg.Connection, run_id: uuid.UUID
+) -> None:
+    report_id = uuid.uuid4()
+    await connection.execute(
+        """
+        INSERT INTO reports (
+            id, run_id, markdown, structured_sections, citation_map, created_at
+        ) VALUES ($1, $2, '# Report', '{}'::jsonb, '{}'::jsonb, now())
+        """,
+        report_id,
+        run_id,
+    )
+    insert = """
+        INSERT INTO report_share_links (
+            id, run_id, report_id, token, token_hash, created_at
+        ) VALUES ($1, $2, $3, $4, $5, now())
+    """
+    await connection.execute(insert, uuid.uuid4(), run_id, report_id, "tok-a", "a" * 64)
+    with pytest.raises(UniqueViolationError):
+        await connection.execute(insert, uuid.uuid4(), run_id, report_id, "tok-b", "b" * 64)
 
 
 async def _auth_constraints(connection: asyncpg.Connection) -> None:
