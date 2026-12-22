@@ -6,6 +6,7 @@ in the same transaction. Sequence numbers are taken while the run row is locked.
 
 from __future__ import annotations
 
+import hmac
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -15,6 +16,7 @@ from decimal import Decimal
 from sqlalchemy import func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.sessions import generate_opaque_token, hash_token
 from app.domain.budgets import REPLAN_CAP, WALL_CLOCK
 from app.domain.graph_validation import validate_human_plan
 from app.domain.schemas import (
@@ -38,6 +40,7 @@ from app.persistence.models import (
     Evidence,
     ExecutionEvent,
     Report,
+    ReportShareLink,
     ResearchRun,
     ResearchTask,
     Source,
@@ -2145,6 +2148,98 @@ class ResearchRepository:
             .order_by(ExecutionEvent.sequence.asc())
         )
         return list(rows.all())
+
+    async def get_active_share_link(self, run_id: uuid.UUID) -> ReportShareLink | None:
+        return await self.session.scalar(
+            select(ReportShareLink)
+            .where(
+                ReportShareLink.run_id == run_id,
+                ReportShareLink.revoked_at.is_(None),
+            )
+            .order_by(ReportShareLink.created_at.desc())
+            .limit(1)
+        )
+
+    async def get_active_share_link_by_token(
+        self, raw_token: str
+    ) -> ReportShareLink | None:
+        cleaned = raw_token.strip()
+        if not cleaned or len(cleaned) > 128:
+            return None
+        token_hash = hash_token(cleaned)
+        row = await self.session.scalar(
+            select(ReportShareLink).where(
+                ReportShareLink.token_hash == token_hash,
+                ReportShareLink.revoked_at.is_(None),
+            )
+        )
+        if row is None or not hmac.compare_digest(row.token, cleaned):
+            return None
+        return row
+
+    async def create_or_get_share_link(
+        self,
+        run_id: uuid.UUID,
+        report_id: uuid.UUID,
+        *,
+        created_by_user_id: uuid.UUID | None,
+        rotate: bool = False,
+    ) -> tuple[ReportShareLink, bool]:
+        if self.session.in_transaction():
+            await self.session.commit()
+        async with self.session.begin():
+            await self._lock_run(run_id)
+            existing = await self.session.scalar(
+                select(ReportShareLink).where(
+                    ReportShareLink.run_id == run_id,
+                    ReportShareLink.revoked_at.is_(None),
+                )
+            )
+            if existing is not None and not rotate:
+                return existing, False
+            now = _now()
+            if existing is not None:
+                existing.revoked_at = now
+                existing.revoked_by_user_id = created_by_user_id
+                await self.session.flush()
+            raw_token = generate_opaque_token()
+            link = ReportShareLink(
+                id=uuid.uuid4(),
+                run_id=run_id,
+                report_id=report_id,
+                created_by_user_id=created_by_user_id,
+                revoked_by_user_id=None,
+                token=raw_token,
+                token_hash=hash_token(raw_token),
+                created_at=now,
+                revoked_at=None,
+            )
+            self.session.add(link)
+            await self.session.flush()
+            return link, True
+
+    async def revoke_share_link(
+        self,
+        run_id: uuid.UUID,
+        *,
+        revoked_by_user_id: uuid.UUID | None,
+    ) -> ReportShareLink | None:
+        if self.session.in_transaction():
+            await self.session.commit()
+        async with self.session.begin():
+            await self._lock_run(run_id)
+            existing = await self.session.scalar(
+                select(ReportShareLink).where(
+                    ReportShareLink.run_id == run_id,
+                    ReportShareLink.revoked_at.is_(None),
+                )
+            )
+            if existing is None:
+                return None
+            existing.revoked_at = _now()
+            existing.revoked_by_user_id = revoked_by_user_id
+            await self.session.flush()
+            return existing
 
     async def _lock_run(self, run_id: uuid.UUID) -> ResearchRun:
         run = await self.session.get(ResearchRun, run_id, with_for_update=True)
