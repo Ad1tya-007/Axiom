@@ -8,11 +8,14 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
+export type NavBadgeKey = "pendingReviews";
+
 export type NavItem = {
   href: string;
   label: string;
   icon: LucideIcon;
   adminOnly?: boolean;
+  badgeKey?: NavBadgeKey;
   match: (path: string) => boolean;
 };
 
@@ -27,6 +30,7 @@ export const primaryNav: readonly NavItem[] = [
     href: "/runs",
     label: "Runs",
     icon: Waypoints,
+    badgeKey: "pendingReviews",
     match: (path: string) => path.startsWith("/runs"),
   },
   {

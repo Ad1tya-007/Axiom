@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { ArrowRight, Sparkles } from "lucide-react";
+import { ApprovalInbox } from "@/features/research/ApprovalInbox";
 import { PromptComposer } from "@/features/research/PromptComposer";
 import { RunTable } from "@/features/research/RunTable";
 import { SampleStrip } from "@/features/research/SampleStrip";
@@ -9,13 +10,26 @@ import { RESEARCH_TEMPLATES } from "@/lib/research-templates";
 import { useWorkspace } from "@/lib/workspace";
 
 export function ResearchHome() {
-  const { runs, getReport, loadError } = useWorkspace();
+  const {
+    runs,
+    runsSummary,
+    pendingReviewRuns,
+    pendingReviewCount,
+    getReport,
+    loadError,
+  } = useWorkspace();
   const recent = runs.slice(0, 6);
   const reports = recent.map((run) => getReport(run.id)).filter((report) => report != null);
   const showWelcome = runs.length === 0;
 
   return (
     <div className="page home-page">
+      {pendingReviewRuns.length > 0 ? (
+        <div className="home-inbox-wrap">
+          <ApprovalInbox runs={pendingReviewRuns} totalCount={pendingReviewCount} />
+        </div>
+      ) : null}
+
       <div className="home-stage">
         <header className="home-hero">
           <h1 className="hero-title">What would you like to investigate?</h1>
@@ -73,7 +87,7 @@ export function ResearchHome() {
       </div>
 
       <div className="home-lower">
-        <SampleStrip runs={recent} reports={reports} />
+        <SampleStrip runs={recent} reports={reports} summary={runsSummary} />
 
         <section aria-labelledby="recent-heading" className="home-recent">
           <div className="section-row">

@@ -36,6 +36,7 @@ import type {
   Report,
   Run,
   RunConfig,
+  RunsSummary,
   RunTrace,
   SeedDocument,
   ShareRevokeResult,
@@ -279,15 +280,31 @@ export function resetPassword(input: { token: string; newPassword: string }) {
   });
 }
 
-export function listRuns(options?: { limit?: number; mine?: boolean }) {
+export function listRuns(options?: {
+  limit?: number;
+  mine?: boolean;
+  cursor?: string | null;
+}) {
   const params = new URLSearchParams();
-  params.set("limit", String(options?.limit ?? 50));
+  params.set("limit", String(options?.limit ?? 20));
   if (options?.mine) params.set("mine", "true");
+  if (options?.cursor) params.set("cursor", options.cursor);
   return request<{ runs: Run[]; nextCursor: string | null }>(`/api/runs?${params.toString()}`);
+}
+
+export function getRunsSummary(options?: { mine?: boolean }) {
+  const params = new URLSearchParams();
+  if (options?.mine) params.set("mine", "true");
+  const qs = params.toString();
+  return request<RunsSummary>(`/api/runs/summary${qs ? `?${qs}` : ""}`);
 }
 
 export function getRun(id: string) {
   return request<Run>(`/api/runs/${id}`);
+}
+
+export function deleteRun(id: string) {
+  return request<void>(`/api/runs/${id}`, { method: "DELETE" });
 }
 
 export function getGraph(id: string) {
