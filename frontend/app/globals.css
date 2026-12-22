@@ -5290,6 +5290,182 @@ ol.dossier-list {
   color: var(--signal);
 }
 
+[data-slot="popover-content"] {
+  z-index: 50;
+  width: min(22.5rem, calc(100vw - 24px));
+  padding: 14px;
+  border: 1px solid var(--border-default);
+  border-radius: 12px;
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-overlay);
+  outline: none;
+}
+
+.share-popover-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.share-popover-copy,
+.share-popover-error {
+  margin: 8px 0 12px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+
+.share-popover-error {
+  color: var(--danger, #b42318);
+}
+
+.share-popover-active {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.share-link-input {
+  width: 100%;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.share-popover-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.share-page {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas);
+}
+
+.share-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 28px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-raised);
+}
+
+.share-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-primary);
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.share-brand-mark {
+  width: 22px;
+  height: 22px;
+}
+
+.share-question,
+.share-notice,
+.critic-summary {
+  margin: 10px 0 0;
+  color: var(--text-secondary);
+}
+
+.critic-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.critic-counts {
+  margin-top: 4px;
+}
+
+.critic-gaps,
+.critic-issues {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.critic-gaps li,
+.critic-issues li {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+@media print {
+  html,
+  body {
+    height: auto;
+    background: #fff;
+    color: #111;
+  }
+
+  .print-hide,
+  .desktop-sidebar,
+  .rail-sidebar,
+  .topbar,
+  .share-topbar,
+  .toast-viewport,
+  [data-slot="drawer-viewport"],
+  [data-slot="drawer-backdrop"],
+  [data-slot="popover-content"],
+  [data-slot="tooltip-content"] {
+    display: none !important;
+  }
+
+  .shell,
+  .main-column,
+  .share-page,
+  .page {
+    display: block;
+    height: auto;
+    overflow: visible;
+    padding: 0;
+    background: #fff;
+  }
+
+  .report-shell {
+    display: block;
+    max-width: none;
+  }
+
+  .report-main,
+  .rail-card {
+    width: 100%;
+  }
+
+  .rail-card {
+    margin-top: 24px;
+  }
+
+  .source-card,
+  .rail-source-btn,
+  .cite {
+    break-inside: avoid;
+  }
+
+  a[href]::after {
+    content: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

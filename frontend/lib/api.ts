@@ -35,6 +35,9 @@ import type {
   RunConfig,
   RunTrace,
   SeedDocument,
+  ShareRevokeResult,
+  ShareStatus,
+  SharedReport,
   SseTicketResponse,
 } from "@/lib/types";
 
@@ -292,6 +295,52 @@ export function getReport(id: string) {
   return request<Report>(`/api/runs/${id}/report`);
 }
 
+export function getRunShare(id: string) {
+  return request<ShareStatus>(`/api/runs/${id}/share`);
+}
+
+export function createRunShare(id: string, rotate = false) {
+  return request<ShareStatus>(`/api/runs/${id}/share`, {
+    method: "POST",
+    body: JSON.stringify({ rotate }),
+  });
+}
+
+export function revokeRunShare(id: string) {
+  return request<ShareRevokeResult>(`/api/runs/${id}/share`, {
+    method: "DELETE",
+  });
+}
+
+export function getSharedReport(token: string) {
+  return request<SharedReport>(`/api/share/${encodeURIComponent(token)}`);
+}
+
+async function fetchMarkdown(path: string, errorMessage: string) {
+  const response = await fetch(`${API_BASE}${path}`, {
+    credentials: "include",
+  });
+  if (!response.ok) {
+    if (response.status === 401) notifyUnauthorized(path);
+    throw new ApiError(response.status, errorMessage);
+  }
+  return response.text();
+}
+
+export function fetchRunReportMarkdown(id: string) {
+  return fetchMarkdown(
+    `/api/runs/${id}/report/download`,
+    "The report Markdown could not be loaded.",
+  );
+}
+
+export function fetchSharedReportMarkdown(token: string) {
+  return fetchMarkdown(
+    `/api/share/${encodeURIComponent(token)}/download`,
+    "The shared report Markdown could not be loaded.",
+  );
+}
+
 export function getTrace(id: string) {
   return request<RunTrace>(`/api/runs/${id}/trace`);
 }
@@ -476,6 +525,14 @@ export function downloadRunReport(id: string) {
     `/api/runs/${id}/report/download`,
     `axiom-${id}.md`,
     "The report could not be downloaded.",
+  );
+}
+
+export function downloadSharedReport(token: string) {
+  return downloadFile(
+    `/api/share/${encodeURIComponent(token)}/download`,
+    "axiom-shared-report.md",
+    "The shared report could not be downloaded.",
   );
 }
 

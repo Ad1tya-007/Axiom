@@ -203,6 +203,27 @@ export type ReportBlock =
       rows: string[][];
     };
 
+export type ReportCriticGap = {
+  evidenceId: string;
+  semanticSupport: string;
+  claim: string;
+  sourceTitle: string;
+};
+
+export type ReportCritic = {
+  summary: string;
+  issues: string[];
+  verdictCounts: {
+    supported: number;
+    snippetOnly: number;
+    unsupported: number;
+    supports: number;
+    contradicts: number;
+    unclear: number;
+  };
+  gaps: ReportCriticGap[];
+};
+
 export type Report = {
   runId: string;
   title: string;
@@ -213,7 +234,47 @@ export type Report = {
   blocks: ReportBlock[];
   sources: Source[];
   limitations: string[];
+  critic?: ReportCritic | null;
   approvalAudit?: ReportApprovalAudit;
+};
+
+export type ShareLink = {
+  id: string;
+  token: string;
+  sharePath: string;
+  createdAt: string;
+};
+
+export type ShareStatus = {
+  runId: string;
+  shareable: boolean;
+  active: boolean;
+  share: ShareLink | null;
+};
+
+export type ShareRevokeResult = {
+  runId: string;
+  active: boolean;
+  revoked: boolean;
+  revokedAt: string | null;
+};
+
+export type SharedReport = {
+  sharedAt: string;
+  question: string;
+  title: string;
+  summary: string;
+  generatedAt: string;
+  completedAt: string | null;
+  model: string | null;
+  demoMode: boolean;
+  citationCoverage: { cited: number; claims: number };
+  outline: { id: string; label: string }[];
+  blocks: ReportBlock[];
+  sources: Source[];
+  limitations: string[];
+  critic: ReportCritic | null;
+  approvalAudit: ReportApprovalAudit | null;
 };
 
 export type PlanDiff = {
