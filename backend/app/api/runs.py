@@ -299,6 +299,16 @@ async def _create_run_impl(
         pre_llm_check=_preflight_billing,
     )
     config = run_config.model_dump(by_alias=True, exclude_none=True)
+    if run_config.synthesis_guidance:
+        safe_guidance = await _guard_secondary_input(
+            run_config.synthesis_guidance,
+            field_name="synthesis guidance",
+            user=user,
+        )
+        if safe_guidance:
+            config["synthesisGuidance"] = safe_guidance
+        else:
+            config.pop("synthesisGuidance", None)
     if follow_up_context is not None:
         config["followUpContext"] = follow_up_context
     run = await create_run_with_entitlement(

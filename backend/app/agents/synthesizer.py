@@ -17,6 +17,7 @@ from app.agents.providers import get_provider
 from app.agents.providers.live_llm import ProviderCallError, UnsupportedProvider
 from app.domain.citations import ReportValidationError, validate_report
 from app.domain.follow_up import extract_follow_up_context, format_follow_up_context_for_prompt
+from app.domain.schemas import synthesis_guidance_from_config
 from app.domain.snapshots import compute_evidence_snapshot
 from app.domain.state_machine import RunStatus
 from app.evaluation.cost import capture_usage
@@ -201,6 +202,7 @@ def compose_draft(
     question: str = "",
     reviewer_instruction: str = "",
     follow_up_context: Mapping[str, object] | None = None,
+    synthesis_guidance: str = "",
 ) -> Draft:
     """Ask the provider at most twice. The second call includes validation errors."""
 
@@ -220,6 +222,7 @@ def compose_draft(
                     simulated=simulated,
                     reviewer_instruction=reviewer_instruction,
                     follow_up_context=follow_up_context,
+                    synthesis_guidance=synthesis_guidance,
                 ),
             )
             draft = _as_draft(
@@ -314,6 +317,7 @@ async def write_report(session: AsyncSession, run_id, *, provider: object | None
     issues = _issues(critic.output_json if critic is not None else None)
     simulated = is_simulated_run(dict(run.configuration))
     follow_up_context = extract_follow_up_context(run.configuration)
+    synthesis_guidance = synthesis_guidance_from_config(dict(run.configuration))
     reviewer_instruction = (
         approved.reviewer_instruction.strip()
         if approved is not None and isinstance(approved.reviewer_instruction, str)
@@ -329,6 +333,7 @@ async def write_report(session: AsyncSession, run_id, *, provider: object | None
                 issues,
                 simulated=True,
                 reviewer_instruction=reviewer_instruction,
+                synthesis_guidance=synthesis_guidance,
             )
             with span("report.validate", run_id=str(run_id)):
                 validate_report(
@@ -352,6 +357,7 @@ async def write_report(session: AsyncSession, run_id, *, provider: object | None
                     question=question,
                     reviewer_instruction=reviewer_instruction,
                     follow_up_context=follow_up_context,
+                    synthesis_guidance=synthesis_guidance,
                 )
     except ReportValidationError as exc:
         if usage is not None and usage.total_tokens > 0:
@@ -409,6 +415,7 @@ def demo_report(
     *,
     simulated: bool,
     reviewer_instruction: str = "",
+    synthesis_guidance: str = "",
 ) -> Draft:
     by_source: dict[str, list[Evidence]] = {}
     for item in evidence:
@@ -489,6 +496,18 @@ def demo_report(
             "title": "Run caveats",
             "body": limits_body,
         },
+        *(
+            [
+                {
+                    "type": "callout",
+                    "tone": "method",
+                    "title": "Synthesis focus",
+                    "body": _safe_reviewer_guidance(synthesis_guidance),
+                }
+            ]
+            if synthesis_guidance.strip()
+            else []
+        ),
         *(
             [
                 {
@@ -579,6 +598,7 @@ def _messages(
     simulated: bool = False,
     reviewer_instruction: str = "",
     follow_up_context: Mapping[str, object] | None = None,
+    synthesis_guidance: str = "",
 ) -> list[dict[str, str]]:
     citable_sources = _citable_sources(sources or [], evidence)
     citable_ids = {_attr(source, "id") for source in citable_sources}
@@ -638,6 +658,17 @@ def _messages(
             "\n".join(issues) or "None.",
         ]
     )
+    if synthesis_guidance.strip():
+        sections.extend(
+            [
+                "Run synthesis steering guidance / report emphasis (apply only within the bounds of accepted evidence — never invent claims or citations):",
+                wrap_untrusted(
+                    "untrusted_synthesis_guidance",
+                    synthesis_guidance.strip()[:1500],
+                    nonce,
+                ),
+            ]
+        )
     if reviewer_instruction.strip():
         sections.extend(
             [

@@ -595,9 +595,12 @@ def _safe_run_config(run: ResearchRun) -> dict[str, object]:
             "blockedDomains",
             "seedUrls",
             "seedDocuments",
+            "synthesisGuidance",
         )
         if key in raw and raw[key] is not None
     }
+    if isinstance(config.get("synthesisGuidance"), str):
+        config["synthesisGuidance"] = scrub_secrets(str(config["synthesisGuidance"]))
     if run.llm_model and "model" not in config:
         config["model"] = run.llm_model
     return config

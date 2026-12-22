@@ -136,6 +136,9 @@ class RunConfig(BaseModel):
     blocked_domains: list[str] | None = Field(default=None, alias="blockedDomains")
     seed_urls: list[str] | None = Field(default=None, alias="seedUrls")
     seed_documents: list[SeedDocumentInput] | None = Field(default=None, alias="seedDocuments")
+    synthesis_guidance: str | None = Field(
+        default=None, alias="synthesisGuidance", max_length=1500
+    )
 
     @field_validator("allowed_domains", "blocked_domains")
     @classmethod
@@ -180,6 +183,14 @@ class RunConfig(BaseModel):
                 raise ValueError("seed document text is required")
         return self
 
+    @field_validator("synthesis_guidance")
+    @classmethod
+    def validate_synthesis_guidance(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
 
 def parse_run_config(configuration: dict[str, object]) -> RunConfig:
     """Read the run knobs. Evaluation harness fields stay on the stored document."""
@@ -199,6 +210,8 @@ def parse_run_config(configuration: dict[str, object]) -> RunConfig:
         "seed_urls",
         "seedDocuments",
         "seed_documents",
+        "synthesisGuidance",
+        "synthesis_guidance",
     )
     picked = {
         key: configuration[key]
@@ -206,6 +219,17 @@ def parse_run_config(configuration: dict[str, object]) -> RunConfig:
         if key in configuration and configuration[key] is not None
     }
     return RunConfig.model_validate(picked)
+
+
+def synthesis_guidance_from_config(configuration: object) -> str:
+    if not isinstance(configuration, dict):
+        return ""
+    raw = configuration.get("synthesisGuidance")
+    if raw is None:
+        raw = configuration.get("synthesis_guidance")
+    if not isinstance(raw, str):
+        return ""
+    return raw.strip()[:1500]
 
 
 def plan_approval_required(configuration: object) -> bool:
