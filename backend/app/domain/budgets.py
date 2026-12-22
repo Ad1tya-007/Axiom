@@ -7,14 +7,27 @@ run screen shows in the failure banner. This module does not persist anything.
 from __future__ import annotations
 
 import random
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import ValidationError
 
 from app.domain.schemas import RunConfig
 
 TOOL_CALL_CAPS = {"tight": 12, "standard": 30, "extended": 60}
+DEPTH_BUDGET_SOURCE_TARGETS: dict[tuple[str, str], int] = {
+    ("survey", "tight"): 2,
+    ("survey", "standard"): 2,
+    ("survey", "extended"): 3,
+    ("standard", "tight"): 2,
+    ("standard", "standard"): 3,
+    ("standard", "extended"): 4,
+    ("deep", "tight"): 2,
+    ("deep", "standard"): 3,
+    ("deep", "extended"): 4,
+}
 ITERATION_CAP = 12
 PLAN_REPAIR_CAP = 1
 REPLAN_CAP = 2
@@ -74,6 +87,10 @@ class Budget:
     def from_config(cls, config: RunConfig, *, started_at: datetime) -> Budget:
         return cls(config, started_at=started_at)
 
+    @property
+    def remaining_tool_calls(self) -> int:
+        return max(0, self.tool_call_cap - self.tool_calls)
+
     def consume_tool_call(self) -> int:
         if self.tool_calls >= self.tool_call_cap:
             raise BudgetExhausted(
@@ -122,6 +139,53 @@ class Budget:
                 cap="wall_clock",
                 limit=10,
             )
+
+
+@dataclass(frozen=True)
+class RetrievalPlan:
+    """Depth- and budget-scaled retrieval targets for one research task."""
+
+    target_sources: int
+    search_max_results: int
+    search_depth: Literal["basic", "advanced"]
+
+
+def retrieval_plan_for_task(
+    budget: Budget,
+    *,
+    remaining_tasks: int = 1,
+) -> RetrievalPlan:
+    """Scale per-task source count and search depth to run depth and remaining tool budget.
+
+    Reserves 1 tool call for `web_search` and allocates the remaining fair share of
+    `budget.remaining_tool_calls` across unfinished research tasks so earlier tasks
+    do not starve later tasks or prematurely exhaust tight/standard/extended caps.
+    """
+
+    desired = DEPTH_BUDGET_SOURCE_TARGETS.get(
+        (budget.config.depth, budget.config.budget),
+        2,
+    )
+    tasks_left = max(1, remaining_tasks)
+    remaining_calls = budget.remaining_tool_calls
+    search_depth: Literal["basic", "advanced"] = (
+        "advanced" if budget.config.depth == "deep" else "basic"
+    )
+    if remaining_calls <= 1:
+        return RetrievalPlan(
+            target_sources=0,
+            search_max_results=1,
+            search_depth=search_depth,
+        )
+    per_task_calls = max(2, remaining_calls // tasks_left)
+    affordable_fetches = max(1, per_task_calls - 1)
+    target_sources = max(1, min(desired, affordable_fetches, remaining_calls - 1))
+    search_max_results = min(8, max(2, target_sources + 2))
+    return RetrievalPlan(
+        target_sources=target_sources,
+        search_max_results=search_max_results,
+        search_depth=search_depth,
+    )
 
 
 def classify_error(exc: BaseException) -> ErrorClass:
