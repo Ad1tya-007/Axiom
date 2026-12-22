@@ -25,6 +25,7 @@ from app.persistence.models import (
     Approval,
     Evidence,
     Report,
+    ReportShareLink,
     ResearchRun,
     ResearchTask,
     Source,
@@ -1070,6 +1071,344 @@ def _report_approval_audit(approval: Approval) -> dict[str, object]:
     }
 
 
+def _escape_md_label(value: str) -> str:
+    return (
+        value.replace("\\", "\\\\")
+        .replace("[", "\\[")
+        .replace("]", "\\]")
+        .replace("\n", " ")
+        .strip()
+    )
+
+
+def _escape_md_url(value: str) -> str:
+    cleaned = sanitize_url(value).strip()
+    if not cleaned:
+        return ""
+    return (
+        cleaned.replace(" ", "%20")
+        .replace("(", "%28")
+        .replace(")", "%29")
+    )
+
+
+def export_report_filename(title: str, *, fallback: str = "axiom-shared-report") -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:64]
+    return f"axiom-{slug}.md" if slug else f"{fallback}.md"
+
+
+def render_export_markdown(report: object, sources: list[Source]) -> str:
+    """Resolve internal {{source-uuid}} tokens into numbered Markdown links + References footer."""
+
+    raw_markdown = str(getattr(report, "markdown", "") or "")
+    ordered_sources = _ordered_sources(sources)
+    by_id: dict[str, tuple[int, str]] = {}
+    references: list[dict[str, str]] = []
+
+    for index, source in enumerate(ordered_sources, start=1):
+        sid = str(source.id)
+        md_url = _escape_md_url(source.url)
+        by_id[sid] = (index, md_url)
+        references.append(
+            {
+                "index": str(index),
+                "title": scrub_secrets(source.title or source.url or f"Source {index}"),
+                "url": md_url,
+                "publisher": scrub_secrets(source.publisher or ""),
+                "domain": source.domain or "",
+            }
+        )
+
+    citation_map = getattr(report, "citation_map", None)
+    if isinstance(citation_map, dict):
+        for token in _CITE_TOKEN.findall(raw_markdown):
+            if token in by_id:
+                continue
+            mapped_url = citation_map.get(token)
+            if isinstance(mapped_url, str) and mapped_url.strip():
+                next_index = len(references) + 1
+                md_url = _escape_md_url(mapped_url)
+                by_id[token] = (next_index, md_url)
+                references.append(
+                    {
+                        "index": str(next_index),
+                        "title": md_url or f"Source {next_index}",
+                        "url": md_url,
+                        "publisher": "",
+                        "domain": "",
+                    }
+                )
+
+    def _replace_token(match: re.Match[str]) -> str:
+        token = match.group(1)
+        resolved = by_id.get(token)
+        if resolved is None:
+            return match.group(0)
+        index, md_url = resolved
+        if md_url:
+            return f"[{index}]({md_url})"
+        return f"[{index}]"
+
+    resolved_body = _CITE_TOKEN.sub(_replace_token, raw_markdown).rstrip()
+    if not references:
+        return f"{resolved_body}\n" if resolved_body else ""
+
+    ref_lines = ["## References", ""]
+    for ref in references:
+        label = _escape_md_label(ref["title"]) or f"Source {ref['index']}"
+        link = f"[{label}]({ref['url']})" if ref["url"] else label
+        publisher = ref["publisher"].strip()
+        domain = ref["domain"].strip()
+        if publisher and domain and publisher.lower() != domain.lower():
+            attribution = f"{publisher} (`{domain}`)"
+        elif publisher:
+            attribution = publisher
+        elif domain:
+            attribution = f"`{domain}`"
+        else:
+            attribution = ""
+        suffix = f" — {attribution}" if attribution else ""
+        ref_lines.append(f"{ref['index']}. {link}{suffix}")
+
+    if resolved_body:
+        return f"{resolved_body}\n\n" + "\n".join(ref_lines) + "\n"
+    return "\n".join(ref_lines) + "\n"
+
+
+def _report_critic_summary(
+    tasks: list[ResearchTask],
+    evidence: list[Evidence],
+    sources: list[Source],
+) -> dict[str, object] | None:
+    critic_task = _critic_task(tasks)
+    if critic_task is None and not evidence:
+        return None
+    judgments = _judgments(critic_task)
+    by_judgment = {str(item["evidenceId"]): item for item in judgments}
+    sources_by_id = {source.id: source for source in sources}
+
+    supported = 0
+    snippet_only = 0
+    unsupported = 0
+    supports = 0
+    contradicts = 0
+    unclear = 0
+    gaps: list[dict[str, str]] = []
+
+    for item in _ordered_evidence(evidence):
+        if item.support_status == "supported":
+            supported += 1
+        elif item.support_status == "snippet_only":
+            snippet_only += 1
+        elif item.support_status == "unsupported":
+            unsupported += 1
+        judgment = by_judgment.get(str(item.id))
+        semantic = judgment.get("semanticSupport") if judgment else None
+        if semantic == "supports":
+            supports += 1
+        elif semantic == "contradicts":
+            contradicts += 1
+        elif semantic == "unclear":
+            unclear += 1
+        if semantic in {"contradicts", "unclear"}:
+            src = sources_by_id.get(item.source_id)
+            gaps.append(
+                {
+                    "evidenceId": str(item.id),
+                    "semanticSupport": semantic,
+                    "claim": scrub_secrets(item.claim),
+                    "sourceTitle": scrub_secrets(src.title) if src is not None else "",
+                }
+            )
+
+    issues: list[str] = []
+    summary = ""
+    if critic_task is not None and isinstance(critic_task.output_json, dict):
+        raw_summary = critic_task.output_json.get("summary")
+        if isinstance(raw_summary, str):
+            summary = scrub_secrets(raw_summary)
+        raw_issues = critic_task.output_json.get("unresolved")
+        if isinstance(raw_issues, list):
+            issues = [scrub_secrets(str(entry)) for entry in raw_issues if str(entry).strip()]
+    if not summary and critic_task is not None:
+        summary = scrub_secrets(_summary(critic_task))
+
+    return {
+        "summary": summary,
+        "issues": issues,
+        "verdictCounts": {
+            "supported": supported,
+            "snippetOnly": snippet_only,
+            "unsupported": unsupported,
+            "supports": supports,
+            "contradicts": contradicts,
+            "unclear": unclear,
+        },
+        "gaps": gaps,
+    }
+
+
+def _scrub_blocks(blocks: object) -> list[dict[str, object]]:
+    if not isinstance(blocks, list):
+        return []
+    cleaned: list[dict[str, object]] = []
+    for block in blocks:
+        if not isinstance(block, dict):
+            continue
+        copied = dict(block)
+        for key in ("text", "title", "body", "caption"):
+            value = copied.get(key)
+            if isinstance(value, str):
+                copied[key] = scrub_secrets(value)
+        for key in ("items", "columns"):
+            values = copied.get(key)
+            if isinstance(values, list):
+                copied[key] = [
+                    scrub_secrets(entry) if isinstance(entry, str) else entry
+                    for entry in values
+                ]
+        rows = copied.get("rows")
+        if isinstance(rows, list):
+            copied["rows"] = [
+                [
+                    scrub_secrets(cell) if isinstance(cell, str) else cell
+                    for cell in row
+                ]
+                if isinstance(row, list)
+                else row
+                for row in rows
+            ]
+        cleaned.append(copied)
+    return cleaned
+
+
+def _public_source_tool_call(tc: dict[str, object]) -> dict[str, object]:
+    """Minimal, non-sensitive telemetry for shared report citation drawers."""
+
+    return {
+        "id": str(tc["id"]),
+        "taskId": str(tc["taskId"]),
+        "attempt": int(tc["attempt"]),
+        "toolName": str(tc["toolName"]),
+        "status": str(tc["status"]),
+        "rawStatus": str(tc["rawStatus"]),
+        "query": tc.get("query") if tc.get("toolName") == "web_search" else None,
+        "url": tc.get("url") if tc.get("toolName") == "fetch_page" else None,
+        "expression": None,
+        "target": str(tc.get("target") or ""),
+        "latencyMs": tc.get("latencyMs"),
+        "retryCount": int(tc.get("retryCount") or 0),
+        "cacheHits": int(tc.get("cacheHits") or 0),
+        "policyBlocked": False,
+        "errorClass": None,
+        "errorMessage": None,
+        "createdAt": str(tc.get("createdAt") or ""),
+        "committedAt": tc.get("committedAt"),
+    }
+
+
+def present_share_status(
+    run_id: uuid.UUID,
+    share_link: ReportShareLink | None,
+    *,
+    shareable: bool,
+) -> dict[str, object]:
+    if share_link is None or share_link.revoked_at is not None:
+        return {
+            "runId": str(run_id),
+            "shareable": shareable,
+            "active": False,
+            "share": None,
+        }
+    return {
+        "runId": str(run_id),
+        "shareable": shareable,
+        "active": True,
+        "share": {
+            "id": str(share_link.id),
+            "token": share_link.token,
+            "sharePath": f"/share/{share_link.token}",
+            "createdAt": _iso(share_link.created_at),
+        },
+    }
+
+
+def present_shared_report(
+    share_link: ReportShareLink,
+    run: ResearchRun,
+    report: Report,
+    sources: list[Source],
+    *,
+    tasks: list[ResearchTask],
+    evidence: list[Evidence],
+    tool_calls: list[ToolCall],
+    approval: Approval | None,
+    demo_mode: bool,
+) -> dict[str, object]:
+    """Sanitized public read-only report payload with zero account, session, or private run data."""
+
+    stored = report.structured_sections
+    ordered_sources = _ordered_sources(sources)
+    ordered_ev = _ordered_evidence(evidence)
+    tasks_by_id = {task.id: task for task in tasks}
+    critic_task = _critic_task(tasks)
+    judgments_by_id = {str(item["evidenceId"]): item for item in _judgments(critic_task)}
+    evidence_by_source: dict[uuid.UUID, list[Evidence]] = {}
+    for item in ordered_ev:
+        evidence_by_source.setdefault(item.source_id, []).append(item)
+    presented_by_task: dict[str, list[dict[str, object]]] = {}
+    for call in _ordered_tool_calls(tool_calls):
+        presented_by_task.setdefault(call.task_id, []).append(
+            _public_source_tool_call(present_tool_call(call))
+        )
+
+    source_payloads: list[dict[str, object]] = []
+    for source in ordered_sources:
+        row: dict[str, object] = {
+            "id": str(source.id),
+            "title": scrub_secrets(source.title),
+            "domain": source.domain,
+            "url": sanitize_url(source.url),
+            "publisher": scrub_secrets(source.publisher),
+            "retrievedAt": _iso(source.retrieved_at) or "",
+            "excerpt": scrub_secrets(source.excerpt),
+        }
+        row["provenance"] = _source_provenance(
+            source,
+            evidence_by_source.get(source.id, []),
+            tasks_by_id,
+            judgments_by_id,
+            presented_by_task,
+        )
+        source_payloads.append(row)
+
+    safe_config = _safe_run_config(run)
+    model = safe_config.get("model") if isinstance(safe_config.get("model"), str) else None
+    raw_limitations = stored.get("limitations")
+    limitations = (
+        [scrub_secrets(str(line)) for line in raw_limitations if str(line).strip()]
+        if isinstance(raw_limitations, list)
+        else []
+    )
+    return {
+        "sharedAt": _iso(share_link.created_at),
+        "question": scrub_secrets(run.question),
+        "title": scrub_secrets(str(stored.get("title") or "")),
+        "summary": scrub_secrets(str(stored.get("summary") or "")),
+        "generatedAt": _iso(report.created_at),
+        "completedAt": _iso(run.completed_at),
+        "model": model,
+        "demoMode": demo_mode,
+        "citationCoverage": stored.get("citationCoverage") or {"cited": 0, "claims": 0},
+        "outline": stored.get("outline") or _OUTLINE,
+        "blocks": _scrub_blocks(stored.get("blocks")),
+        "sources": source_payloads,
+        "limitations": limitations,
+        "critic": _report_critic_summary(tasks, ordered_ev, ordered_sources),
+        "approvalAudit": _report_approval_audit(approval) if approval is not None else None,
+    }
+
+
 def present_report(
     run: ResearchRun,
     report: object,
@@ -1084,13 +1423,15 @@ def present_report(
     ordered_sources = _ordered_sources(sources)
     include_provenance = tasks is not None or evidence is not None
     source_payloads: list[dict[str, object]] = []
+    critic_summary: dict[str, object] | None = None
     if include_provenance:
         task_list = tasks or []
+        ordered_ev = _ordered_evidence(evidence or [])
         tasks_by_id = {task.id: task for task in task_list}
         critic_task = _critic_task(task_list)
         judgments_by_id = {str(item["evidenceId"]): item for item in _judgments(critic_task)}
         evidence_by_source: dict[uuid.UUID, list[Evidence]] = {}
-        for item in _ordered_evidence(evidence or []):
+        for item in ordered_ev:
             evidence_by_source.setdefault(item.source_id, []).append(item)
         presented_by_task: dict[str, list[dict[str, object]]] = {}
         for call in _ordered_tool_calls(tool_calls or []):
@@ -1105,6 +1446,7 @@ def present_report(
                 presented_by_task,
             )
             source_payloads.append(row)
+        critic_summary = _report_critic_summary(task_list, ordered_ev, ordered_sources)
     else:
         source_payloads = [_source_json(source) for source in ordered_sources]
 
@@ -1119,6 +1461,8 @@ def present_report(
         "sources": source_payloads,
         "limitations": stored["limitations"],
     }
+    if critic_summary is not None:
+        payload["critic"] = critic_summary
     if approval is not None:
         payload["approvalAudit"] = _report_approval_audit(approval)
     return payload

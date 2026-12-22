@@ -51,7 +51,9 @@ from app.presenters.frontend import (
     present_graph,
     present_report,
     present_run,
+    present_share_status,
     present_trace,
+    render_export_markdown,
 )
 
 router = APIRouter(prefix="/api")
@@ -120,6 +122,12 @@ class ReplanBody(BaseModel):
         min_length=1,
         max_length=128,
     )
+
+
+class CreateShareBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    rotate: bool = False
 
 
 async def get_session() -> AsyncSession:
@@ -661,12 +669,92 @@ async def download_report(
     session: Annotated[AsyncSession, Depends(get_session)],
     user: Annotated[User, Depends(require_user)],
 ) -> Response:
-    run, report, _sources, _approved = await _stored_report(session, run_id, user)
+    run, report, sources, _approved = await _stored_report(session, run_id, user)
     filename = f"axiom-{run.id}.md"
     return Response(
-        content=report.markdown,
+        content=render_export_markdown(report, sources),
         media_type="text/markdown; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/runs/{run_id}/share")
+async def get_run_share(
+    run_id: str,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_user)],
+) -> JSONResponse:
+    parsed = _parse_run_id(run_id)
+    run = await _require_run_access(parsed, user)
+    repo = ResearchRepository(session)
+    link = await repo.get_active_share_link(parsed)
+    shareable = run.status == "COMPLETED" and run.final_report_id is not None
+    return JSONResponse(
+        content=present_share_status(parsed, link, shareable=shareable),
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.post("/runs/{run_id}/share")
+async def create_run_share(
+    run_id: str,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_user)],
+    body: CreateShareBody | None = None,
+) -> JSONResponse:
+    parsed = _parse_run_id(run_id)
+    run = await _require_run_access(parsed, user)
+    if run.status != "COMPLETED" or run.final_report_id is None:
+        raise ApiError(
+            409,
+            "report_not_ready",
+            "Only completed runs with a final report can be shared.",
+        )
+    report = await session.get(Report, run.final_report_id)
+    if report is None:
+        raise ApiError(
+            409,
+            "report_not_ready",
+            "Only completed runs with a final report can be shared.",
+        )
+    repo = ResearchRepository(session)
+    rotate = bool(body.rotate) if body is not None else False
+    link, created = await repo.create_or_get_share_link(
+        parsed,
+        report.id,
+        created_by_user_id=user.id,
+        rotate=rotate,
+    )
+    return JSONResponse(
+        status_code=201 if created else 200,
+        content=present_share_status(parsed, link, shareable=True),
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.delete("/runs/{run_id}/share")
+async def revoke_run_share(
+    run_id: str,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_user)],
+) -> JSONResponse:
+    parsed = _parse_run_id(run_id)
+    await _require_run_access(parsed, user)
+    repo = ResearchRepository(session)
+    revoked = await repo.revoke_share_link(parsed, revoked_by_user_id=user.id)
+    revoked_at = (
+        revoked.revoked_at.isoformat().replace("+00:00", "Z")
+        if revoked is not None and revoked.revoked_at is not None
+        else None
+    )
+    return JSONResponse(
+        content={
+            "runId": str(parsed),
+            "active": False,
+            "revoked": revoked is not None,
+            "revokedAt": revoked_at,
+        },
+        headers={"Cache-Control": "no-store"},
     )
 
 
