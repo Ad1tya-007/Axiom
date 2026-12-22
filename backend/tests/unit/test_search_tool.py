@@ -10,9 +10,11 @@ class _CountingProvider:
     def __init__(self, hits: list[SearchHit] | None = None) -> None:
         self.calls = 0
         self.hits = hits or []
+        self.last_kwargs: dict[str, object] = {}
 
-    def search(self, query: str, max_results: int, **_kwargs: object) -> list[SearchHit]:
+    def search(self, query: str, max_results: int, **kwargs: object) -> list[SearchHit]:
         self.calls += 1
+        self.last_kwargs = dict(kwargs)
         return self.hits
 
 
@@ -53,3 +55,19 @@ def test_long_snippet_is_truncated_and_demo_hits_are_simulated() -> None:
     assert hits[0].title == "Notes"
     assert hits[0].url == "https://example.org/notes"
     assert hits[0].domain == "example.org"
+
+
+def test_web_search_forwards_sources_and_search_depth() -> None:
+    provider = _CountingProvider([_hit("passage", simulated=False)])
+    web_search(
+        {
+            "query": "checkpoint replay",
+            "max_results": 3,
+            "sources": "primary",
+            "search_depth": "advanced",
+        },
+        provider=provider,
+        demo_mode=False,
+    )
+    assert provider.last_kwargs["sources"] == "primary"
+    assert provider.last_kwargs["search_depth"] == "advanced"
