@@ -10,6 +10,8 @@ export function RunTable({ runs }: { runs: Run[] }) {
           <tr>
             <th scope="col">Research question</th>
             <th scope="col">Status</th>
+            <th scope="col">Model</th>
+            <th scope="col">Cost</th>
             <th scope="col">Sources</th>
             <th scope="col">Duration</th>
             <th scope="col">Updated</th>

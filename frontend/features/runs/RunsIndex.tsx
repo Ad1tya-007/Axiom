@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Input } from "@ui-sdk/react/input";
 import {
   SegmentedControl,
@@ -33,12 +34,36 @@ const filters = [
   { value: "cancelled", label: "Cancelled" },
 ] as const;
 
+type StatusFilter = (typeof filters)[number]["value"];
+
+function parseStatusFilter(raw: string | null): StatusFilter {
+  if (raw && filters.some((filter) => filter.value === raw)) {
+    return raw as StatusFilter;
+  }
+  return "all";
+}
+
 export function RunsIndex() {
+  const searchParams = useSearchParams();
+  const pathname = usePathname();
+  const router = useRouter();
   const { isAdmin } = useAuth();
-  const { runs, runsMineOnly, setRunsMineOnly } = useWorkspace();
+  const { runs, runsMineOnly, setRunsMineOnly, hasMoreRuns, loadingMoreRuns, loadMoreRuns } =
+    useWorkspace();
   const [query, setQuery] = useState("");
-  const [status, setStatus] = useState<(typeof filters)[number]["value"]>("all");
+  const status = parseStatusFilter(searchParams.get("status"));
   const [switchingScope, setSwitchingScope] = useState(false);
+
+  function setStatus(next: StatusFilter) {
+    const params = new URLSearchParams(searchParams.toString());
+    if (next === "all") {
+      params.delete("status");
+    } else {
+      params.set("status", next);
+    }
+    const queryString = params.toString();
+    router.replace(queryString ? `${pathname}?${queryString}` : pathname);
+  }
 
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -113,7 +138,7 @@ export function RunsIndex() {
             <span className="meta-label" id="status-filter-label">
               Status
             </span>
-            <Select value={status} onValueChange={(value) => value && setStatus(value as typeof status)}>
+            <Select value={status} onValueChange={(value) => value && setStatus(value as StatusFilter)}>
               <SelectTrigger aria-labelledby="status-filter-label">
                 <SelectValue />
                 <ChevronDown aria-hidden="true" />
@@ -148,6 +173,18 @@ export function RunsIndex() {
         ) : (
           <RunTable runs={visible} />
         )}
+        {hasMoreRuns ? (
+          <div className="runs-load-more">
+            <button
+              type="button"
+              className="btn"
+              disabled={loadingMoreRuns}
+              onClick={() => void loadMoreRuns()}
+            >
+              {loadingMoreRuns ? "Loading more…" : "Load more"}
+            </button>
+          </div>
+        ) : null}
       </div>
     </div>
   );

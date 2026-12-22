@@ -1,8 +1,39 @@
-import {
-  isActiveRunStatus,
-  resolveEffectiveRunStatus,
-} from "./run-notifications";
 import type { Report, Run, RunsSummary } from "./types";
+
+const ACTIVE_BACKEND_STATUSES = new Set([
+  "CREATED",
+  "PLANNING",
+  "RUNNING",
+  "SYNTHESIZING",
+]);
+
+function resolveBackendStatus(
+  run: Pick<Run, "status" | "backendStatus" | "approval" | "phase">,
+): string {
+  const normalized = run.backendStatus?.trim().toUpperCase();
+  if (normalized) return normalized;
+  const phaseLower = (run.phase ?? "").toLowerCase();
+  switch (run.status) {
+    case "awaiting_review":
+      if (run.approval?.gate === "plan" || phaseLower.includes("plan")) {
+        return "WAITING_PLAN_APPROVAL";
+      }
+      return "WAITING_APPROVAL";
+    case "completed":
+      return "COMPLETED";
+    case "failed":
+      return "FAILED";
+    case "paused":
+      return "PAUSED";
+    case "cancelled":
+      return "CANCELLED";
+    case "queued":
+      return phaseLower.includes("plan") ? "PLANNING" : "CREATED";
+    case "running":
+    default:
+      return phaseLower.includes("synth") ? "SYNTHESIZING" : "RUNNING";
+  }
+}
 
 export type PendingReviewGateInfo = {
   gate: "plan" | "evidence";
@@ -13,14 +44,14 @@ export type PendingReviewGateInfo = {
 export function isPendingApprovalRun(
   run: Pick<Run, "status" | "backendStatus" | "approval" | "phase">,
 ): boolean {
-  const effective = resolveEffectiveRunStatus(run);
+  const effective = resolveBackendStatus(run);
   return effective === "WAITING_PLAN_APPROVAL" || effective === "WAITING_APPROVAL";
 }
 
 export function pendingReviewGateInfo(
   run: Pick<Run, "status" | "backendStatus" | "approval" | "phase">,
 ): PendingReviewGateInfo {
-  const effective = resolveEffectiveRunStatus(run);
+  const effective = resolveBackendStatus(run);
   if (effective === "WAITING_PLAN_APPROVAL") {
     return {
       gate: "plan",
@@ -38,7 +69,7 @@ export function pendingReviewGateInfo(
 export function isRunDeletable(
   run: Pick<Run, "status" | "backendStatus" | "approval" | "phase">,
 ): boolean {
-  return !isActiveRunStatus(resolveEffectiveRunStatus(run));
+  return !ACTIVE_BACKEND_STATUSES.has(resolveBackendStatus(run));
 }
 
 export function getPendingReviewRuns(

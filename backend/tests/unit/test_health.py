@@ -53,6 +53,7 @@ def test_openapi_lists_health_and_runs() -> None:
         "/api/billing/webhook",
         "/api/runs",
         "/api/runs/seed-documents/extract",
+        "/api/runs/summary",
         "/api/runs/{run_id}",
         "/api/runs/{run_id}/approve",
         "/api/runs/{run_id}/cancel",
