@@ -13,6 +13,13 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.security import normalize_domains
+from app.tools.seeds import (
+    MAX_SEED_DOCUMENTS,
+    MAX_SEED_TEXT_CHARS,
+    MAX_SEED_URLS,
+    normalize_seed_urls,
+    require_seed_document_id,
+)
 
 _TASK_ID = r"^[a-z][a-z0-9-]{0,31}$"
 _ROLE_FOR_TYPE = {
@@ -29,6 +36,12 @@ def _require_http_url(value: str) -> str:
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise ValueError("url must be an http or https URL")
     return value
+
+
+def _require_source_url(value: str) -> str:
+    if value.startswith("seed://document/"):
+        return value
+    return _require_http_url(value)
 
 
 class Task(BaseModel):
@@ -84,6 +97,33 @@ SUPPORTED_MODELS: tuple[str, ...] = (
 SupportedModel = Literal["gpt-4o-mini", "gpt-4.1-mini", "gpt-4o", "gpt-4.1"]
 
 
+class SeedDocumentInput(BaseModel):
+    """One uploaded PDF or Markdown seed document stored on the run configuration."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    id: str = Field(min_length=8, max_length=64)
+    filename: str = Field(min_length=1, max_length=255)
+    media_type: str = Field(alias="mediaType", min_length=1, max_length=128)
+    char_count: int = Field(default=0, alias="charCount", ge=0, le=MAX_SEED_TEXT_CHARS)
+    page_count: int | None = Field(default=None, alias="pageCount", ge=0, le=500)
+    title: str | None = Field(default=None, max_length=500)
+    text: str | None = Field(default=None, max_length=MAX_SEED_TEXT_CHARS)
+
+    @field_validator("id")
+    @classmethod
+    def valid_id(cls, value: str) -> str:
+        return require_seed_document_id(value)
+
+    @field_validator("filename")
+    @classmethod
+    def valid_filename(cls, value: str) -> str:
+        name = value.replace("\\", "/").split("/")[-1].strip()
+        if not name:
+            raise ValueError("filename is required")
+        return name[:255]
+
+
 class RunConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
@@ -94,6 +134,8 @@ class RunConfig(BaseModel):
     require_plan_approval: bool | None = Field(default=None, alias="requirePlanApproval")
     allowed_domains: list[str] | None = Field(default=None, alias="allowedDomains")
     blocked_domains: list[str] | None = Field(default=None, alias="blockedDomains")
+    seed_urls: list[str] | None = Field(default=None, alias="seedUrls")
+    seed_documents: list[SeedDocumentInput] | None = Field(default=None, alias="seedDocuments")
 
     @field_validator("allowed_domains", "blocked_domains")
     @classmethod
@@ -102,6 +144,41 @@ class RunConfig(BaseModel):
             return None
         normalized = normalize_domains(value)
         return normalized or None
+
+    @field_validator("seed_urls")
+    @classmethod
+    def validate_seed_urls(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        if len(value) > MAX_SEED_URLS:
+            raise ValueError(f"at most {MAX_SEED_URLS} seed URLs are allowed")
+        normalized = normalize_seed_urls(value)
+        return normalized or None
+
+    @field_validator("seed_documents")
+    @classmethod
+    def validate_seed_documents(
+        cls, value: list[SeedDocumentInput] | None
+    ) -> list[SeedDocumentInput] | None:
+        if value is None:
+            return None
+        if len(value) > MAX_SEED_DOCUMENTS:
+            raise ValueError(f"at most {MAX_SEED_DOCUMENTS} seed documents are allowed")
+        seen: set[str] = set()
+        cleaned: list[SeedDocumentInput] = []
+        for item in value:
+            if item.id in seen:
+                continue
+            seen.add(item.id)
+            cleaned.append(item)
+        return cleaned or None
+
+    @model_validator(mode="after")
+    def seed_documents_include_text(self) -> RunConfig:
+        for document in self.seed_documents or []:
+            if not (document.text or "").strip():
+                raise ValueError("seed document text is required")
+        return self
 
 
 def parse_run_config(configuration: dict[str, object]) -> RunConfig:
@@ -118,6 +195,10 @@ def parse_run_config(configuration: dict[str, object]) -> RunConfig:
         "allowed_domains",
         "blockedDomains",
         "blocked_domains",
+        "seedUrls",
+        "seed_urls",
+        "seedDocuments",
+        "seed_documents",
     )
     picked = {
         key: configuration[key]
@@ -148,6 +229,48 @@ def domain_policy_from_config(configuration: object) -> tuple[list[str], list[st
     allowed = normalize_domains(raw_allowed) if isinstance(raw_allowed, list) else []
     blocked = normalize_domains(raw_blocked) if isinstance(raw_blocked, list) else []
     return allowed, blocked
+
+
+def seed_sources_from_config(configuration: object) -> tuple[list[str], list[dict[str, object]]]:
+    if not isinstance(configuration, dict):
+        return [], []
+    raw_urls = configuration.get("seedUrls")
+    if raw_urls is None:
+        raw_urls = configuration.get("seed_urls")
+    raw_docs = configuration.get("seedDocuments")
+    if raw_docs is None:
+        raw_docs = configuration.get("seed_documents")
+    urls = normalize_seed_urls([str(item) for item in raw_urls]) if isinstance(raw_urls, list) else []
+    documents: list[dict[str, object]] = []
+    if isinstance(raw_docs, list):
+        for item in raw_docs:
+            if isinstance(item, dict) and item.get("id") and item.get("text"):
+                documents.append(dict(item))
+    return urls, documents
+
+
+def public_run_configuration(configuration: object) -> dict[str, object]:
+    """Copy a stored run configuration without uploaded document bodies."""
+
+    raw = dict(configuration) if isinstance(configuration, dict) else {}
+    docs = raw.get("seedDocuments")
+    if docs is None:
+        docs = raw.get("seed_documents")
+    if isinstance(docs, list):
+        cleaned: list[dict[str, object]] = []
+        for item in docs:
+            if not isinstance(item, dict):
+                continue
+            cleaned.append(
+                {
+                    key: item[key]
+                    for key in ("id", "filename", "mediaType", "charCount", "pageCount", "title")
+                    if key in item and item[key] is not None
+                }
+            )
+        raw["seedDocuments"] = cleaned
+        raw.pop("seed_documents", None)
+    return raw
 
 
 class EditablePlanTask(BaseModel):
@@ -228,14 +351,14 @@ class Source(BaseModel):
     @field_validator("url")
     @classmethod
     def http_url(cls, value: str) -> str:
-        return _require_http_url(value)
+        return _require_source_url(value)
 
     @field_validator("canonical_url")
     @classmethod
     def http_canonical_url(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        return _require_http_url(value)
+        return _require_source_url(value)
 
 
 class Evidence(BaseModel):

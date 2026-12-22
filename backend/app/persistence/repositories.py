@@ -19,9 +19,11 @@ from app.domain.budgets import REPLAN_CAP, WALL_CLOCK
 from app.domain.graph_validation import validate_human_plan
 from app.domain.schemas import (
     EditablePlanTask,
+    SeedDocumentInput,
     Task as PlannedTask,
     plan_approval_required,
 )
+from app.tools.seeds import MAX_SEED_DOCUMENTS
 from app.domain.snapshots import compute_evidence_snapshot, compute_plan_snapshot
 from app.domain.state_machine import (
     InvalidTransition,
@@ -885,6 +887,8 @@ class ResearchRepository:
         edited_tasks: Sequence[EditablePlanTask] | None = None,
         allowed_domains: list[str] | None = None,
         blocked_domains: list[str] | None = None,
+        seed_urls: list[str] | None = None,
+        seed_documents: Sequence[SeedDocumentInput] | None = None,
     ) -> ResearchRun:
         """Approve a pending plan (with optional inline edits and domain guardrails) and start execution."""
 
@@ -1095,6 +1099,52 @@ class ResearchRepository:
                 else:
                     config.pop("blockedDomains", None)
                     config.pop("blocked_domains", None)
+            if seed_urls is not None:
+                if seed_urls:
+                    config["seedUrls"] = list(seed_urls)
+                else:
+                    config.pop("seedUrls", None)
+                    config.pop("seed_urls", None)
+            if seed_documents is not None:
+                stored_docs = config.get("seedDocuments")
+                if not isinstance(stored_docs, list):
+                    stored_docs = config.get("seed_documents")
+                stored_by_id = {
+                    str(item.get("id")): item
+                    for item in stored_docs
+                    if isinstance(item, dict) and item.get("id")
+                } if isinstance(stored_docs, list) else {}
+                merged_docs: list[dict[str, object]] = []
+                for item in seed_documents:
+                    payload = item.model_dump(by_alias=True, exclude_none=True)
+                    if not str(payload.get("text") or "").strip():
+                        previous = stored_by_id.get(item.id)
+                        previous_text = (
+                            str(previous.get("text") or "")
+                            if isinstance(previous, dict)
+                            else ""
+                        )
+                        if not previous_text.strip():
+                            raise TransitionConflict(
+                                run_id,
+                                "Seed document text is missing for a retained upload.",
+                            )
+                        payload["text"] = previous_text
+                        if isinstance(previous, dict):
+                            for key in ("filename", "mediaType", "charCount", "pageCount", "title"):
+                                if key not in payload and previous.get(key) is not None:
+                                    payload[key] = previous[key]
+                    merged_docs.append(payload)
+                if len(merged_docs) > MAX_SEED_DOCUMENTS:
+                    raise TransitionConflict(
+                        run_id,
+                        f"at most {MAX_SEED_DOCUMENTS} seed documents are allowed",
+                    )
+                if merged_docs:
+                    config["seedDocuments"] = merged_docs
+                else:
+                    config.pop("seedDocuments", None)
+                    config.pop("seed_documents", None)
             config.pop("planFeedback", None)
             run.configuration = config
 
@@ -1107,6 +1157,12 @@ class ResearchRepository:
                 "diff": plan_diff,
                 "allowedDomains": config.get("allowedDomains", []),
                 "blockedDomains": config.get("blockedDomains", []),
+                "seedUrls": config.get("seedUrls", []),
+                "seedDocumentIds": [
+                    str(item.get("id"))
+                    for item in config.get("seedDocuments", [])
+                    if isinstance(item, dict) and item.get("id")
+                ],
             }
             approval.resolved_at = now
 

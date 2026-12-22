@@ -14,7 +14,12 @@ from app.core.logging import (
     scrub_secrets,
 )
 from app.domain.budgets import ITERATION_CAP, REPLAN_CAP, TOOL_CALL_CAPS
-from app.domain.schemas import domain_policy_from_config, parse_run_config
+from app.domain.schemas import (
+    domain_policy_from_config,
+    parse_run_config,
+    public_run_configuration,
+    seed_sources_from_config,
+)
 from app.domain.state_machine import frontend_status
 from app.persistence.models import (
     Approval,
@@ -59,7 +64,7 @@ def present_run(
     retries: int = 0,
 ) -> dict[str, object]:
     labels = frontend_status(run.status)
-    config = dict(run.configuration)
+    config = public_run_configuration(run.configuration)
     if run.llm_model and "model" not in config:
         config["model"] = run.llm_model
     payload = {
@@ -158,7 +163,7 @@ def _supervisor_node(
         "maxAttempts": 2,
         "durationMs": None,
         "summary": run.error_summary or "",
-        "input": {"question": run.question, "config": run.configuration},
+        "input": {"question": run.question, "config": public_run_configuration(run.configuration)},
         "output": output,
         "sources": [],
         "toolCalls": [],
@@ -285,8 +290,8 @@ def _duration_ms(run: ResearchRun) -> int | None:
     return int((end - run.started_at).total_seconds() * 1000)
 
 
-def _source_json(source: Source) -> dict[str, str]:
-    return {
+def _source_json(source: Source) -> dict[str, object]:
+    payload: dict[str, object] = {
         "id": str(source.id),
         "title": source.title,
         "domain": source.domain,
@@ -295,6 +300,14 @@ def _source_json(source: Source) -> dict[str, str]:
         "retrievedAt": _iso(source.retrieved_at) or "",
         "excerpt": source.excerpt,
     }
+    metadata = source.metadata_json if isinstance(source.metadata_json, dict) else {}
+    if metadata.get("seed_source") is True:
+        payload["origin"] = "seed"
+        if metadata.get("seed_kind"):
+            payload["seedKind"] = metadata.get("seed_kind")
+        if metadata.get("filename"):
+            payload["filename"] = metadata.get("filename")
+    return payload
 
 
 _OUTLINE = [
@@ -354,6 +367,7 @@ def plan_approval_payload(
     """The pre-execution plan proposal shown before researchers invoke any tools."""
 
     allowed_domains, blocked_domains = domain_policy_from_config(dict(run.configuration))
+    seed_urls, seed_documents = seed_sources_from_config(dict(run.configuration))
     payload: dict[str, object] = {
         "gate": "plan",
         "status": approval.status,
@@ -372,6 +386,15 @@ def plan_approval_payload(
         ],
         "allowedDomains": allowed_domains,
         "blockedDomains": blocked_domains,
+        "seedUrls": seed_urls,
+        "seedDocuments": [
+            {
+                key: item[key]
+                for key in ("id", "filename", "mediaType", "charCount", "pageCount", "title")
+                if key in item and item[key] is not None
+            }
+            for item in seed_documents
+        ],
         "replanCount": replan_count,
         "maxReplans": REPLAN_CAP,
     }
@@ -433,7 +456,7 @@ def _ordered_evidence(evidence: list[Evidence]) -> list[Evidence]:
     return sorted(evidence, key=lambda item: (item.created_at, str(item.id)))
 
 
-def _collected_source(source: Source) -> dict[str, str]:
+def _collected_source(source: Source) -> dict[str, object]:
     payload = _source_json(source)
     payload["fetchStatus"] = source.fetch_status
     return payload
@@ -520,7 +543,7 @@ def has_collected_data(collected: dict[str, object]) -> bool:
 
 
 def _safe_run_config(run: ResearchRun) -> dict[str, object]:
-    raw = run.configuration if isinstance(run.configuration, dict) else {}
+    raw = public_run_configuration(run.configuration)
     config = {
         key: raw[key]
         for key in (
@@ -531,6 +554,8 @@ def _safe_run_config(run: ResearchRun) -> dict[str, object]:
             "requirePlanApproval",
             "allowedDomains",
             "blockedDomains",
+            "seedUrls",
+            "seedDocuments",
         )
         if key in raw and raw[key] is not None
     }
@@ -1165,6 +1190,7 @@ def present_trace(
         else {}
     )
     allowed_domains, blocked_domains = domain_policy_from_config(dict(run.configuration))
+    seed_urls, seed_documents = seed_sources_from_config(dict(run.configuration))
     replan_count = sum(1 for item in plan_approvals if item.status == "revised")
 
     evidence_approvals = [
@@ -1253,6 +1279,15 @@ def present_trace(
                 "fetchStatus": source.fetch_status,
                 "excluded": str(source.id) in excluded_source_ids,
                 "producingTaskIds": producing_task_ids,
+                **(
+                    {
+                        "origin": "seed",
+                        "seedKind": (source.metadata_json or {}).get("seed_kind"),
+                        "filename": (source.metadata_json or {}).get("filename"),
+                    }
+                    if isinstance(source.metadata_json, dict) and source.metadata_json.get("seed_source") is True
+                    else {}
+                ),
             }
         )
 
@@ -1420,6 +1455,15 @@ def present_trace(
                 "allowedDomains": allowed_domains,
                 "blockedDomains": blocked_domains,
             },
+            "seedUrls": seed_urls,
+            "seedDocuments": [
+                {
+                    key: item[key]
+                    for key in ("id", "filename", "mediaType", "charCount", "pageCount", "title")
+                    if key in item and item[key] is not None
+                }
+                for item in seed_documents
+            ],
         },
         "tasks": trace_tasks,
         "toolCalls": presented_calls,
