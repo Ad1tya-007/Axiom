@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import re
 import unicodedata
 from collections.abc import Callable, Sequence
@@ -12,6 +13,8 @@ from typing import Literal
 from urllib.parse import urljoin
 
 import httpx
+from pypdf import PdfReader
+from pypdf.errors import PdfReadError, PdfStreamError
 
 from app.agents.providers.demo import CORPUS
 from app.core.config import get_settings
@@ -31,6 +34,11 @@ Transport = Callable[[str, float], "HttpResponse"]
 _MAX_REDIRECTS = 3
 _TIMEOUT_SECONDS = 10.0
 MAX_EXTRACTED_TEXT_CHARS = 20_000
+MAX_PDF_BYTES = 5_000_000
+MAX_PDF_PAGES = 50
+_PDF_CONTENT_TYPES = frozenset({"application/pdf", "application/x-pdf"})
+_TEXT_CONTENT_TYPES = frozenset({"text/plain", "text/markdown", "text/x-markdown"})
+_MARKDOWN_HEADING = re.compile(r"(?m)^\s*#\s+(.+?)\s*$")
 _SKIP_TAGS = frozenset(
     {"script", "style", "noscript", "template", "iframe", "svg", "object", "embed"}
 )
@@ -157,6 +165,79 @@ class _TextExtractor(HTMLParser):
             self.text_parts.append(data)
 
 
+class PdfExtractionError(ValueError):
+    """A PDF payload could not be safely extracted within configured bounds."""
+
+
+def extract_pdf(
+    data: bytes,
+    *,
+    max_bytes: int = MAX_PDF_BYTES,
+    max_pages: int = MAX_PDF_PAGES,
+    max_chars: int = MAX_EXTRACTED_TEXT_CHARS,
+) -> tuple[str, str, int]:
+    """Safely extract bounded title, text, and total page count from PDF bytes."""
+
+    if not data:
+        raise PdfExtractionError("PDF payload is empty.")
+    if len(data) > max_bytes:
+        raise PdfExtractionError(f"PDF exceeds the {max_bytes}-byte limit.")
+    if b"%PDF-" not in data[:1024]:
+        raise PdfExtractionError("Payload is not a valid PDF document.")
+    try:
+        reader = PdfReader(io.BytesIO(data), strict=False)
+    except (PdfReadError, PdfStreamError, ValueError, TypeError, KeyError, IndexError) as exc:
+        raise PdfExtractionError(f"Malformed PDF document: {exc}") from exc
+    if reader.is_encrypted:
+        try:
+            decrypted = reader.decrypt("")
+        except Exception as exc:
+            raise PdfExtractionError("Encrypted PDF documents are not supported.") from exc
+        if not decrypted:
+            raise PdfExtractionError("Encrypted PDF documents are not supported.")
+    try:
+        page_count = len(reader.pages)
+    except Exception as exc:
+        raise PdfExtractionError(f"Could not read PDF pages: {exc}") from exc
+    if page_count <= 0:
+        raise PdfExtractionError("PDF document contains no pages.")
+
+    raw_title = ""
+    try:
+        metadata = reader.metadata
+        if metadata is not None and getattr(metadata, "title", None):
+            raw_title = str(metadata.title)
+    except Exception:
+        raw_title = ""
+    title = _clean_extracted_text([raw_title], max_chars=500) if raw_title else ""
+
+    parts: list[str] = []
+    collected_chars = 0
+    char_budget = max_chars + 1024
+    for page in reader.pages[:max_pages]:
+        try:
+            page_text = page.extract_text() or ""
+        except Exception:
+            continue
+        if page_text.strip():
+            parts.append(page_text)
+            collected_chars += len(page_text)
+            if collected_chars >= char_budget:
+                break
+
+    text = _clean_extracted_text(parts, max_chars=max_chars)
+    if not text:
+        raise PdfExtractionError("PDF contains no extractable text.")
+    return title, text, page_count
+
+
+def extract_markdown_title(text: str) -> str:
+    match = _MARKDOWN_HEADING.search(text)
+    if match is None:
+        return ""
+    return _clean_extracted_text([match.group(1)], max_chars=500)
+
+
 def extract_html(markup: str, *, max_chars: int = MAX_EXTRACTED_TEXT_CHARS) -> tuple[str, str | None, str]:
     parser = _TextExtractor()
     parser.feed(markup)
@@ -170,6 +251,7 @@ def fetch_page(
     url: str,
     max_bytes: int = 500_000,
     *,
+    max_pdf_bytes: int = MAX_PDF_BYTES,
     demo_mode: bool | None = None,
     resolver: Resolver | None = None,
     transport: Transport | None = None,
@@ -196,6 +278,7 @@ def fetch_page(
         max_bytes,
         resolver or default_resolve,
         transport or _httpx_transport,
+        max_pdf_bytes=max_pdf_bytes,
         allowed_domains=allowed_domains,
         blocked_domains=blocked_domains,
     )
@@ -222,6 +305,7 @@ def _live_fetch(
     resolver: Resolver,
     transport: Transport,
     *,
+    max_pdf_bytes: int = MAX_PDF_BYTES,
     allowed_domains: Sequence[str] | None = None,
     blocked_domains: Sequence[str] | None = None,
 ) -> FetchResult:
@@ -237,7 +321,9 @@ def _live_fetch(
             response = transport(current, _TIMEOUT_SECONDS)
             location = _redirect_target(current, response)
             if location is None:
-                return _from_response(current, response, max_bytes)
+                return _from_response(
+                    current, response, max_bytes, max_pdf_bytes=max_pdf_bytes
+                )
             if hop == _MAX_REDIRECTS:
                 return _error(url, "too many redirects", ErrorClass.PERMANENT)
             current = location
@@ -273,31 +359,67 @@ def _redirect_target(url: str, response: HttpResponse) -> str | None:
     return urljoin(url, location)
 
 
-def _from_response(url: str, response: HttpResponse, max_bytes: int) -> FetchResult:
+def _from_response(
+    url: str,
+    response: HttpResponse,
+    max_bytes: int,
+    *,
+    max_pdf_bytes: int = MAX_PDF_BYTES,
+) -> FetchResult:
     content_type = ""
     for key, value in response.headers.items():
         if key.lower() == "content-type":
             content_type = value.split(";", 1)[0].strip().lower()
             break
-    if content_type not in {"text/html", "text/plain"}:
-        return _status(url, "unsupported_type", ErrorClass.PERMANENT, simulated=False)
-    body = response.body[:max_bytes].decode("utf-8", errors="replace")
-    if content_type == "text/plain":
+    if content_type in _PDF_CONTENT_TYPES:
+        try:
+            title, text, _page_count = extract_pdf(
+                response.body,
+                max_bytes=max_pdf_bytes,
+                max_pages=MAX_PDF_PAGES,
+                max_chars=MAX_EXTRACTED_TEXT_CHARS,
+            )
+        except PdfExtractionError as exc:
+            return _error(url, str(exc), ErrorClass.PERMANENT)
+        return _ok(url, title, url, text, simulated=False)
+    if content_type in _TEXT_CONTENT_TYPES:
+        body = response.body[:max_bytes].decode("utf-8", errors="replace")
+        title = extract_markdown_title(body) if "markdown" in content_type else ""
         return _ok(
             url,
-            "",
+            title,
             url,
             _clean_extracted_text([body], max_chars=MAX_EXTRACTED_TEXT_CHARS),
             simulated=False,
         )
+    if content_type != "text/html":
+        return _status(url, "unsupported_type", ErrorClass.PERMANENT, simulated=False)
+    body = response.body[:max_bytes].decode("utf-8", errors="replace")
     title, canonical, text = extract_html(body)
     return _ok(url, title, canonical or url, text, simulated=False)
 
 
 def _httpx_transport(url: str, timeout: float) -> HttpResponse:
+    limit = MAX_PDF_BYTES + 1
+    chunks: list[bytes] = []
+    total = 0
     with httpx.Client(timeout=timeout, follow_redirects=False) as client:
-        response = client.get(url)
-    return HttpResponse(response.status_code, dict(response.headers), response.content)
+        with client.stream("GET", url) as response:
+            status_code = response.status_code
+            headers = dict(response.headers)
+            for chunk in response.iter_bytes():
+                if not chunk:
+                    continue
+                remaining = limit - total
+                if remaining <= 0:
+                    break
+                if len(chunk) > remaining:
+                    chunks.append(chunk[:remaining])
+                    total += remaining
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+    return HttpResponse(status_code, headers, b"".join(chunks))
 
 
 def _hash(text: str) -> str:
@@ -336,8 +458,18 @@ def _policy_blocked(url: str, message: str, *, simulated: bool) -> FetchResult:
     )
 
 
-def _error(url: str, _message: str, error_class: ErrorClass) -> FetchResult:
-    return _status(url, "error", error_class, simulated=False)
+def _error(url: str, message: str, error_class: ErrorClass) -> FetchResult:
+    return FetchResult(
+        url=url,
+        title="",
+        canonical_url=None,
+        text="",
+        content_hash=_hash(""),
+        fetch_status="error",
+        error_class=error_class,
+        simulated=False,
+        error_message=message,
+    )
 
 
 def _status(url: str, status: FetchStatus, error_class: ErrorClass, *, simulated: bool) -> FetchResult:
