@@ -36,6 +36,21 @@ export function formatPercent(numerator: number, denominator: number) {
   return `${Math.round((numerator / denominator) * 100)}%`;
 }
 
+export function formatCostEstimate(
+  costEstimate: string | null | undefined,
+  options?: { demoMode?: boolean; running?: boolean },
+) {
+  if (options?.running) return "—";
+  if (options?.demoMode) return "$0.00";
+  if (!costEstimate) return "—";
+  const value = Number(costEstimate);
+  if (!Number.isFinite(value)) return "—";
+  if (value <= 0) return "$0.00";
+  if (value < 0.0001) return "<$0.0001";
+  if (value < 0.1) return `$${value.toFixed(4)}`;
+  return `$${value.toFixed(2)}`;
+}
+
 export const depthLabel = {
   survey: "Survey",
   standard: "Standard",

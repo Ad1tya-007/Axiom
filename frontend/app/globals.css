@@ -1135,7 +1135,7 @@ html[data-sidebar="collapsed"] .rail-sidebar {
 table.data {
   width: 100%;
   border-collapse: collapse;
-  min-width: 640px;
+  min-width: 860px;
 }
 
 table.data th {
@@ -3657,6 +3657,19 @@ ol.dossier-list {
 .triage-chip:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.runs-load-more {
+  display: flex;
+  justify-content: center;
+  padding-top: 4px;
+}
+
+.run-model-cell,
+.run-cost-cell {
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 /* PR 3: Execution traceability, tool telemetry & provenance */
