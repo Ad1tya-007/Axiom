@@ -169,4 +169,8 @@ test("run cost formatting and SampleStrip source keep non-admin users off /evalu
   assert.match(runRow, /Delete run/);
   assert.match(runRow, /formatCostEstimate/);
   assert.match(runRow, /run\.config\?\.model/);
+
+  const runTable = fs.readFileSync(path.join(frontendRoot, "features/research/RunTable.tsx"), "utf8");
+  assert.match(runTable, /Delete this run\?/);
+  assert.match(runTable, /DialogBackdrop/);
 });
