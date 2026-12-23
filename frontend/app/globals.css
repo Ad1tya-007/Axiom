@@ -3363,6 +3363,19 @@ ol.dossier-list {
   line-height: 1.4;
 }
 
+textarea.plan-input {
+  display: block;
+  resize: none;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  field-sizing: content;
+}
+
+.plan-question-input {
+  min-height: 52px;
+}
+
 .plan-input:focus {
   outline: none;
   border-color: var(--signal);
@@ -3516,6 +3529,33 @@ ol.dossier-list {
   margin-top: 10px;
   padding-top: 10px;
   border-top: 1px solid var(--border-subtle);
+}
+
+.approval-revision-form textarea,
+.approval-revision-form [data-slot="textarea"],
+.plan-replan-form textarea,
+.plan-replan-form [data-slot="textarea"] {
+  display: block;
+  width: 100%;
+  min-height: 84px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control, 8px);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.approval-revision-form textarea:focus,
+.approval-revision-form [data-slot="textarea"]:focus,
+.plan-replan-form textarea:focus,
+.plan-replan-form [data-slot="textarea"]:focus {
+  outline: none;
+  border-color: var(--signal);
+  box-shadow: 0 0 0 2px var(--signal-ring);
 }
 
 .approval-revision-targets {
@@ -5801,6 +5841,18 @@ ol.dossier-list {
   white-space: nowrap;
 }
 
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.nav-item .nav-link {
+  flex: 1;
+  min-width: 0;
+}
+
 .nav-badge {
   display: inline-flex;
   align-items: center;
@@ -5817,6 +5869,14 @@ ol.dossier-list {
   font-weight: 650;
   line-height: 1;
   flex-shrink: 0;
+}
+
+.nav-badge-link {
+  text-decoration: none;
+}
+
+.nav-badge-link:hover {
+  background: color-mix(in srgb, var(--status-warning) 28%, var(--surface-raised));
 }
 
 .rail-badge {
@@ -5999,6 +6059,147 @@ ol.dossier-list {
   padding: 10px 16px;
   border-top: 1px solid var(--border-subtle);
   background: var(--surface-1);
+}
+
+/* Dedicated plan and evidence review workspace */
+.review-workspace {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+  background: var(--canvas);
+}
+
+.review-header .meta-label {
+  margin: 0 0 6px;
+}
+
+.review-workspace-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(260px, 0.7fr);
+  gap: 16px;
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  padding: 16px 20px 12px;
+}
+
+.review-main,
+.review-rail {
+  min-width: 0;
+}
+
+.review-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.review-rail-card {
+  padding: 14px 14px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-panel);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
+}
+
+.review-rail-stat {
+  margin: 6px 0 4px;
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 560;
+}
+
+.review-rail-copy {
+  margin: 6px 0 8px;
+  font-size: 13px;
+}
+
+.review-workspace .approval-workspace,
+.review-workspace .plan-approval-banner {
+  max-height: none;
+  overflow: visible;
+  margin: 0;
+}
+
+.review-workspace .approval-dossier {
+  max-height: none;
+}
+
+.review-sticky-actions {
+  flex-shrink: 0;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  min-height: 64px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-raised);
+}
+
+.review-sticky-actions .run-actions {
+  width: 100%;
+  justify-content: flex-end;
+}
+
+.review-callout .plan-approval-sub {
+  max-width: 68ch;
+}
+
+.review-settled .run-actions {
+  justify-content: flex-start;
+}
+
+@media (max-width: 1099px) {
+  .review-workspace .plan-task-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .review-workspace-body {
+    grid-template-columns: 1fr;
+    padding: 12px 16px 8px;
+  }
+
+  .review-sticky-actions {
+    padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .review-sticky-actions .run-actions {
+    justify-content: stretch;
+  }
+
+  .review-sticky-actions .btn {
+    flex: 1;
+  }
+}
+
+@media (max-width: 767px) {
+  .review-header,
+  .review-workspace-body,
+  .review-sticky-actions {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .review-workspace .plan-task-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .review-workspace .plan-task-row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .review-workspace .plan-task-id,
+  .review-workspace .plan-remove-btn {
+    grid-column: 2;
+  }
+
+  .review-workspace .plan-title-input,
+  .review-workspace .plan-question-input {
+    width: 100%;
+    min-width: 0;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

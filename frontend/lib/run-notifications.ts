@@ -159,11 +159,23 @@ export function extractViewedRunReportId(pathname: string | null | undefined): s
   }
 }
 
+export function extractViewedRunReviewId(pathname: string | null | undefined): string | null {
+  if (!pathname) return null;
+  const match = pathname.match(/^\/runs\/([^/]+)\/review\/?$/);
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+}
+
 export function shouldSuppressRunNotification(
   runId: string,
   pathname: string | null | undefined,
 ): boolean {
-  const viewedRunId = extractViewedRunExecutionId(pathname);
+  const viewedRunId =
+    extractViewedRunExecutionId(pathname) ?? extractViewedRunReviewId(pathname);
   return viewedRunId !== null && viewedRunId === runId;
 }
 
@@ -222,7 +234,7 @@ export function buildRunNotification(
         title: "Plan ready for approval",
         description,
         actionLabel: "Review plan",
-        actionHref: `/runs/${encodedId}`,
+        actionHref: `/runs/${encodedId}/review`,
         durationMs: null,
       };
     case "WAITING_APPROVAL":
@@ -234,7 +246,7 @@ export function buildRunNotification(
         title: "Evidence ready for approval",
         description,
         actionLabel: "Review evidence",
-        actionHref: `/runs/${encodedId}`,
+        actionHref: `/runs/${encodedId}/review`,
         durationMs: null,
       };
     case "PAUSED":

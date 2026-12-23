@@ -11,8 +11,10 @@ import {
   isPendingApprovalRun,
   isRunDeletable,
   pendingReviewGateInfo,
+  pendingReviewNavHref,
   resolvePendingReviewCount,
   resolveSampleStripStats,
+  runReviewHref,
 } from "../lib/workspace-inbox.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -56,6 +58,9 @@ test("pending review helpers identify plan and evidence gates and live badge cou
   assert.equal(isPendingApprovalRun(completed), false);
   assert.equal(pendingReviewGateInfo(planRun).actionLabel, "Review plan");
   assert.equal(pendingReviewGateInfo(evidenceRun).actionLabel, "Review evidence");
+  assert.equal(runReviewHref("plan-1"), "/runs/plan-1/review");
+  assert.equal(pendingReviewNavHref([planRun, evidenceRun]), "/runs/plan-1/review");
+  assert.equal(pendingReviewNavHref([]), "/runs?status=awaiting_review");
   assert.equal(isRunDeletable(completed), true);
   assert.equal(
     isRunDeletable(makeRun({ status: "running", backendStatus: "RUNNING", phase: "Research" })),
@@ -160,6 +165,21 @@ test("run cost formatting and SampleStrip source keep non-admin users off /evalu
     "utf8",
   );
   assert.match(inbox, /Needs your review/);
+  assert.match(inbox, /runReviewHref/);
+
+  const reviewPage = fs.readFileSync(
+    path.join(frontendRoot, "app/runs/[id]/review/page.tsx"),
+    "utf8",
+  );
+  assert.match(reviewPage, /ReviewWorkspace/);
+
+  const reviewWorkspace = fs.readFileSync(
+    path.join(frontendRoot, "features/runs/ReviewWorkspace.tsx"),
+    "utf8",
+  );
+  assert.match(reviewWorkspace, /Open execution graph/);
+  assert.match(reviewWorkspace, /Approve|PlanApprovalPanel/);
+  assert.match(reviewWorkspace, /review-sticky-actions/);
 
   const runsIndex = fs.readFileSync(path.join(frontendRoot, "features/runs/RunsIndex.tsx"), "utf8");
   assert.match(runsIndex, /Load more/);

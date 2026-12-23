@@ -16,7 +16,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     return <>{children}</>;
   }
 
-  const runWorkspace = /^\/runs\/[^/]+\/?$/.test(pathname);
+  const runWorkspace = /^\/runs\/[^/]+(?:\/review)?\/?$/.test(pathname);
 
   return (
     <RequireAuth>

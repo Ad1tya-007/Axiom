@@ -13,12 +13,13 @@ import { useAuth } from "@/lib/auth";
 import { getVisibleNavItems, userDisplayName, userInitials } from "@/lib/auth-helpers";
 import { themePreference } from "@/lib/preferences";
 import { useWorkspace } from "@/lib/workspace";
-import { formatBadgeCount } from "@/lib/workspace-inbox";
+import { formatBadgeCount, pendingReviewNavHref } from "@/lib/workspace-inbox";
 
 export function TopBar() {
   const pathname = usePathname();
   const { user, isAdmin, logout } = useAuth();
-  const { getRun, notice, health, pendingReviewCount } = useWorkspace();
+  const { getRun, notice, health, pendingReviewCount, pendingReviewRuns } = useWorkspace();
+  const reviewNavHref = pendingReviewNavHref(pendingReviewRuns);
   const { value: theme } = usePreference(themePreference);
   const showDemo = health?.demoMode !== false;
   const [navOpen, setNavOpen] = useState(false);
@@ -53,22 +54,33 @@ export function TopBar() {
             {[...visiblePrimaryNav, settingsNav].map((item) => {
               const count = item.badgeKey === "pendingReviews" ? pendingReviewCount : 0;
               const badgeText = formatBadgeCount(count);
+              const reviewBadge = Boolean(badgeText && item.badgeKey === "pendingReviews");
               return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className="nav-link"
-                  aria-current={item.match(pathname) ? "page" : undefined}
-                  onClick={() => setNavOpen(false)}
-                >
-                  <item.icon aria-hidden="true" />
-                  <span className="nav-link-label">{item.label}</span>
-                  {badgeText ? (
+                <div key={item.href} className="nav-item">
+                  <Link
+                    href={item.href}
+                    className="nav-link"
+                    aria-current={item.match(pathname) ? "page" : undefined}
+                    onClick={() => setNavOpen(false)}
+                  >
+                    <item.icon aria-hidden="true" />
+                    <span className="nav-link-label">{item.label}</span>
+                  </Link>
+                  {reviewBadge ? (
+                    <Link
+                      href={reviewNavHref}
+                      className="nav-badge nav-badge-link"
+                      aria-label={`${count} ${count === 1 ? "run" : "runs"} awaiting review`}
+                      onClick={() => setNavOpen(false)}
+                    >
+                      {badgeText}
+                    </Link>
+                  ) : badgeText ? (
                     <span className="nav-badge" aria-hidden="true">
                       {badgeText}
                     </span>
                   ) : null}
-                </Link>
+                </div>
               );
             })}
           </nav>
@@ -163,6 +175,13 @@ function breadcrumb(pathname: string, runId?: string) {
       { href: "/runs", label: "Runs" },
       { href: `/runs/${runId}`, label: runId },
       { href: pathname, label: "Report" },
+    ];
+  }
+  if (pathname.startsWith("/runs/") && pathname.endsWith("/review") && runId) {
+    return [
+      { href: "/runs", label: "Runs" },
+      { href: `/runs/${runId}`, label: "Execution" },
+      { href: pathname, label: "Review" },
     ];
   }
   if (pathname.startsWith("/runs/") && runId) {

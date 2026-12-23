@@ -12,17 +12,16 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { LiveDuration, LiveStarted } from "@/components/ui/LiveDuration";
 import { LoadingSkeleton } from "@/components/ui/LoadingSkeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
-import { ApprovalPanel } from "@/features/graph/ApprovalPanel";
 import { ExecutionLogPanel } from "@/features/graph/ExecutionLogPanel";
 import { FailedRunPanel } from "@/features/graph/FailedRunPanel";
 import { NodeInspector } from "@/features/graph/NodeInspector";
-import { PlanApprovalPanel } from "@/features/graph/PlanApprovalPanel";
 import { downloadCollectedEvidence, downloadRunTrace } from "@/lib/api";
 import { RunLineage } from "@/features/runs/RunLineage";
 import { formatConfig, formatDuration, formatTimestamp } from "@/lib/formatters";
 import { rerunHref } from "@/lib/run-actions";
 import type { RunStatus } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
+import { pendingReviewGateInfo, runReviewHref } from "@/lib/workspace-inbox";
 import { resolveSelectedNodeId } from "@/lib/workspace-state";
 
 const GraphCanvas = dynamic(
@@ -94,10 +93,6 @@ export function RunWorkspace({
   }
 
   const selected = graph.nodes.find((node) => node.id === selectedId) ?? null;
-  const recorded = workspace.approvalFor(run.id);
-  // A revision returns the run to a new pending review. The previous local
-  // decision must not hide Approve and Request revision on that next gate.
-  const approval = run.approval?.status === "pending" ? undefined : recorded;
   const canPause = run.status === "running" && run.backendStatus !== "SYNTHESIZING" && run.phase !== "Synthesizing";
   const canResume = run.status === "paused" || run.status === "failed";
   const canCancel = run.status === "running" || run.status === "paused" || run.status === "awaiting_review" || run.status === "queued";
@@ -109,9 +104,7 @@ export function RunWorkspace({
         collected.evidence.length > 0 ||
         collected.critic !== null),
   );
-  const isPlanApproval =
-    run.backendStatus === "WAITING_PLAN_APPROVAL" ||
-    (run.status === "awaiting_review" && run.approval?.gate === "plan");
+  const reviewGate = pendingReviewGateInfo(run);
   const allowedDomains = run.config.allowedDomains ?? [];
   const blockedDomains = run.config.blockedDomains ?? [];
   const hasDomainPolicy = allowedDomains.length > 0 || blockedDomains.length > 0;
@@ -316,23 +309,27 @@ export function RunWorkspace({
       ) : null}
       {run.status === "awaiting_review" ? (
         <div className="run-approval">
-          {isPlanApproval ? (
-            <PlanApprovalPanel
-              key={run.approval?.planSnapshotHash ?? `${run.id}-plan`}
-              approval={run.approval}
-              onApprove={(input) => workspace.approvePlanRun(run.id, input)}
-              onReplan={(note) => workspace.replanRunRequest(run.id, note)}
-            />
-          ) : (
-            <ApprovalPanel
-              key={run.approval?.snapshotHash ?? run.id}
-              approval={run.approval}
-              decision={approval}
-              onDecide={(decision, note, options) => {
-                void workspace.recordApproval(run.id, decision, note, options);
-              }}
-            />
-          )}
+          <section className="banner approval-banner review-callout" aria-label="Review required">
+            <div className="approval-head">
+              <div className="approval-copy">
+                <p className="meta-label">{reviewGate.badgeLabel}</p>
+                <strong>
+                  {reviewGate.gate === "plan"
+                    ? "The research plan is ready for a decision"
+                    : "Collected evidence is ready for a decision"}
+                </strong>
+                <p className="plan-approval-sub">
+                  Open the review workspace to inspect the {reviewGate.gate === "plan" ? "plan" : "dossier"} and
+                  approve or request a revision. The execution graph stays available below.
+                </p>
+              </div>
+              <div className="run-actions">
+                <Link className="btn btn-primary" href={runReviewHref(run.id)}>
+                  {reviewGate.actionLabel}
+                </Link>
+              </div>
+            </div>
+          </section>
         </div>
       ) : null}
 

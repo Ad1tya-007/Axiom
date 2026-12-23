@@ -9,6 +9,7 @@ import {
   buildRunNotification,
   extractViewedRunExecutionId,
   extractViewedRunReportId,
+  extractViewedRunReviewId,
   formatPromptSnippet,
   hasActiveRuns,
   hasNonTerminalRuns,
@@ -188,13 +189,13 @@ test("status transitions emit accurate toast payloads, tones, persistence, and a
 
   assert.equal(byId.get("r-plan").kind, "warning");
   assert.equal(byId.get("r-plan").title, "Plan ready for approval");
-  assert.equal(byId.get("r-plan").actionHref, "/runs/r-plan");
+  assert.equal(byId.get("r-plan").actionHref, "/runs/r-plan/review");
   assert.equal(byId.get("r-plan").actionLabel, "Review plan");
   assert.equal(byId.get("r-plan").durationMs, null);
 
   assert.equal(byId.get("r-ev").kind, "warning");
   assert.equal(byId.get("r-ev").title, "Evidence ready for approval");
-  assert.equal(byId.get("r-ev").actionHref, "/runs/r-ev");
+  assert.equal(byId.get("r-ev").actionHref, "/runs/r-ev/review");
   assert.equal(byId.get("r-ev").actionLabel, "Review evidence");
   assert.equal(byId.get("r-ev").durationMs, null);
 
@@ -292,9 +293,13 @@ test("route suppression suppresses redundant toasts on /runs/[id] but notifies o
   assert.equal(extractViewedRunExecutionId("/research"), null);
   assert.equal(extractViewedRunReportId("/runs/abc-123/report"), "abc-123");
   assert.equal(extractViewedRunReportId("/runs/abc-123"), null);
+  assert.equal(extractViewedRunReviewId("/runs/abc-123/review"), "abc-123");
+  assert.equal(extractViewedRunReviewId("/runs/abc-123/review/"), "abc-123");
+  assert.equal(extractViewedRunReviewId("/runs/abc-123"), null);
 
   assert.equal(shouldSuppressRunNotification("run-1", "/runs/run-1"), true);
   assert.equal(shouldSuppressRunNotification("run-1", "/runs/run-1/"), true);
+  assert.equal(shouldSuppressRunNotification("run-1", "/runs/run-1/review"), true);
   assert.equal(shouldSuppressRunNotification("run-1", "/runs/run-2"), false);
   assert.equal(shouldSuppressRunNotification("run-1", "/runs/run-1/report"), false);
   assert.equal(shouldSuppressRunNotification("run-1", "/research"), false);
