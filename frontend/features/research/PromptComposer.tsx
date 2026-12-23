@@ -33,12 +33,13 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { ComposerCostPreview } from "@/features/research/ComposerCostPreview";
 import { extractSeedDocument, getBillingSummary } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import {
+  buildComposerPreview,
   isBudgetLockedForBilling,
   isModelLockedForBilling,
-  remainingRunsCopy,
 } from "@/lib/billing";
 import {
   applyProfileToComposerDefaults,
@@ -189,13 +190,14 @@ export function PromptComposer({
 
   useEffect(() => {
     if (!billingSummary) return;
+    const current = getComposerDefaultsSnapshot(userId);
     const { defaults, clampedFields } = clampComposerDefaults(
-      storedDefaults,
+      current,
       billingSummary,
     );
     if (clampedFields.length === 0) return;
     persistComposerDefaults(userId, defaults);
-  }, [billingSummary, storedDefaults, userId]);
+  }, [billingSummary, userId]);
 
   useEffect(() => {
     if (!rerunId) return;
@@ -253,11 +255,18 @@ export function PromptComposer({
     };
   }, [loadRun, rerunId, userId]);
 
-  const usagePill = remainingRunsCopy(billingSummary);
   const allowedCount = parseDomainInput(allowedDomainsText).length;
   const blockedCount = parseDomainInput(blockedDomainsText).length;
   const guardrailCount = allowedCount + blockedCount;
   const attachedSeedCount = seedCount(seedUrls, seedDocuments);
+  const preview = buildComposerPreview({
+    depth,
+    model,
+    budget,
+    seedCount: attachedSeedCount,
+    summary: billingSummary,
+    startLabel: "Start research",
+  });
   const selectedProfile = useMemo(
     () => profiles.find((profile) => profile.id === selectedProfileId) ?? null,
     [profiles, selectedProfileId],
@@ -364,6 +373,12 @@ export function PromptComposer({
   }
 
   async function submit() {
+    if (preview.primaryAction.blocksSubmit) {
+      if (preview.primaryAction.href) {
+        router.push(preview.primaryAction.href);
+      }
+      return Promise.resolve();
+    }
     const clientIssue = validateComposerPrompt(question);
     if (clientIssue) {
       setFeedback(clientIssue);
@@ -734,18 +749,28 @@ export function PromptComposer({
             {question.length > 0 ? (
               <span className="char-count meta">{question.length}</span>
             ) : null}
-            <Button
-              className="btn btn-primary composer-submit"
-              onClick={() => submit()}
-              pendingAnnouncement="Starting research"
-              type="button"
-            >
-              <span data-show="idle">
-                Start research
+            {preview.primaryAction.blocksSubmit && preview.primaryAction.href ? (
+              <Link
+                href={preview.primaryAction.href}
+                className="btn btn-primary composer-submit"
+              >
+                {preview.primaryAction.label}
                 <ArrowRight aria-hidden="true" />
-              </span>
-              <span data-show="pending">Starting…</span>
-            </Button>
+              </Link>
+            ) : (
+              <Button
+                className="btn btn-primary composer-submit"
+                onClick={() => submit()}
+                pendingAnnouncement="Starting research"
+                type="button"
+              >
+                <span data-show="idle">
+                  {preview.primaryAction.label}
+                  <ArrowRight aria-hidden="true" />
+                </span>
+                <span data-show="pending">Starting…</span>
+              </Button>
+            )}
           </div>
         </div>
 
@@ -947,6 +972,8 @@ export function PromptComposer({
             ) : null}
           </div>
         ) : null}
+
+        <ComposerCostPreview preview={preview} />
       </form>
 
       {feedback ? (
@@ -988,16 +1015,9 @@ export function PromptComposer({
           ) : null}
         </div>
       ) : (
-        <div className="composer-hint-row">
-          <p id="composer-hint" className="composer-hint" style={{ margin: 0 }}>
-            Stronger models such as gpt-4.1 or gpt-4o produce deeper research plans and cited reports, with higher cost and latency. Press ⌘↵ to submit.
-          </p>
-          {usagePill ? (
-            <Link href="/settings#billing" className="composer-quota-pill">
-              {usagePill}
-            </Link>
-          ) : null}
-        </div>
+        <p id="composer-hint" className="composer-hint">
+          Stronger models such as gpt-4.1 or gpt-4o produce deeper research plans and cited reports, with higher cost and latency. Press ⌘↵ to submit.
+        </p>
       )}
 
       <div className="starter-strip" aria-label="Suggested research questions">
