@@ -28,6 +28,12 @@ from app.core.config import get_settings
 from app.core.security import normalize_domains
 from app.domain.follow_up import build_follow_up_context
 from app.domain.graph_validation import InvalidPlan
+from app.domain.run_list_query import (
+    InvalidRunListFilter,
+    backend_statuses_for_filter,
+    normalize_run_list_model,
+    normalize_run_list_query,
+)
 from app.domain.schemas import (
     CreateFollowUpRequest,
     CreateRunRequest,
@@ -380,11 +386,27 @@ async def list_runs(
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     cursor: Annotated[str | None, Query()] = None,
     mine: Annotated[bool, Query()] = False,
+    q: Annotated[str | None, Query()] = None,
+    status: Annotated[str | None, Query()] = None,
+    model: Annotated[str | None, Query()] = None,
 ) -> dict[str, object]:
     before = _decode_cursor(cursor) if cursor else None
+    try:
+        query = normalize_run_list_query(q)
+        statuses = backend_statuses_for_filter(status)
+        model_filter = normalize_run_list_model(model)
+    except InvalidRunListFilter as exc:
+        raise ApiError(422, "validation_error", str(exc)) from exc
     repo = ResearchRepository(session)
     owner_filter = user.id if (user.role != "admin" or mine) else None
-    rows = await repo.list_runs(limit=limit + 1, before=before, user_id=owner_filter)
+    rows = await repo.list_runs(
+        limit=limit + 1,
+        before=before,
+        user_id=owner_filter,
+        query=query,
+        statuses=statuses,
+        model=model_filter,
+    )
     page = rows[:limit]
     lineage_owner = user.id if user.role != "admin" else None
     follow_up_counts = await repo.count_follow_ups_by_parent(

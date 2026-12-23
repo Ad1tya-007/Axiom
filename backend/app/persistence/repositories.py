@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-from sqlalchemy import func, select, tuple_
+from sqlalchemy import String, cast, func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.sessions import generate_opaque_token, hash_token
@@ -27,6 +27,7 @@ from app.domain.schemas import (
 )
 from app.tools.seeds import MAX_SEED_DOCUMENTS
 from app.domain.snapshots import compute_evidence_snapshot, compute_plan_snapshot
+from app.domain.run_list_query import escape_like_pattern
 from app.domain.state_machine import (
     InvalidTransition,
     RunEvent,
@@ -592,12 +593,32 @@ class ResearchRepository:
         limit: int,
         before: tuple[datetime, uuid.UUID] | None = None,
         user_id: uuid.UUID | None = None,
+        query: str | None = None,
+        statuses: tuple[str, ...] | None = None,
+        model: str | None = None,
     ) -> list[ResearchRun]:
         statement = select(ResearchRun).order_by(
             ResearchRun.created_at.desc(), ResearchRun.id.desc()
         )
         if user_id is not None:
             statement = statement.where(ResearchRun.user_id == user_id)
+        if query:
+            pattern = f"%{escape_like_pattern(query)}%"
+            statement = statement.where(
+                or_(
+                    ResearchRun.question.ilike(pattern, escape="\\"),
+                    cast(ResearchRun.id, String).ilike(pattern, escape="\\"),
+                )
+            )
+        if statuses:
+            statement = statement.where(ResearchRun.status.in_(statuses))
+        if model:
+            statement = statement.where(
+                or_(
+                    ResearchRun.llm_model == model,
+                    ResearchRun.configuration["model"].as_string() == model,
+                )
+            )
         if before is not None:
             created_at, run_id = before
             statement = statement.where(

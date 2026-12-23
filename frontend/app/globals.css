@@ -3171,6 +3171,11 @@ ol.dossier-list {
   text-align: center;
 }
 
+[data-slot="command-empty"]:not([data-empty]),
+[data-slot="command-status"]:empty {
+  display: none;
+}
+
 [data-slot="command-list"] {
   max-height: 320px;
   overflow: auto;

@@ -1,4 +1,5 @@
 import { buildApprovePayload, buildRevisePayload } from "@/lib/approval-selection";
+import { listRunsQueryString } from "@/lib/run-list-query";
 import {
   buildAdminBillingAccountsQueryString,
   buildAdminBillingWebhooksQueryString,
@@ -284,12 +285,15 @@ export function listRuns(options?: {
   limit?: number;
   mine?: boolean;
   cursor?: string | null;
+  q?: string;
+  status?: string;
+  model?: string;
+  signal?: AbortSignal;
 }) {
-  const params = new URLSearchParams();
-  params.set("limit", String(options?.limit ?? 20));
-  if (options?.mine) params.set("mine", "true");
-  if (options?.cursor) params.set("cursor", options.cursor);
-  return request<{ runs: Run[]; nextCursor: string | null }>(`/api/runs?${params.toString()}`);
+  return request<{ runs: Run[]; nextCursor: string | null }>(
+    `/api/runs?${listRunsQueryString(options)}`,
+    options?.signal ? { signal: options.signal } : undefined,
+  );
 }
 
 export function getRunsSummary(options?: { mine?: boolean }) {

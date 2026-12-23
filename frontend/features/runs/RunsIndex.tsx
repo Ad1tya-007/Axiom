@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Input } from "@ui-sdk/react/input";
 import {
@@ -17,65 +18,125 @@ import {
 } from "@ui-sdk/react/select";
 import { ChevronDown, Search } from "lucide-react";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { LoadingSkeleton } from "@/components/ui/LoadingSkeleton";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { RunTable } from "@/features/research/RunTable";
 import { useAuth } from "@/lib/auth";
-import type { RunStatus } from "@/lib/types";
+import {
+  RUN_MODEL_FILTERS,
+  RUN_STATUS_FILTERS,
+  buildRunsPageHref,
+  hasActiveRunListFilters,
+  parseRunModelFilter,
+  parseRunStatusFilter,
+  parseRunsPageQuery,
+  resolveRunsEmptyKind,
+  type RunModelFilter,
+  type RunStatusFilter,
+  type RunsPageQuery,
+} from "@/lib/run-list-query";
+import type { Run } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 
-const filters = [
-  { value: "all", label: "All statuses" },
-  { value: "running", label: "Running" },
-  { value: "awaiting_review", label: "Awaiting review" },
-  { value: "paused", label: "Paused" },
-  { value: "completed", label: "Completed" },
-  { value: "failed", label: "Failed" },
-  { value: "queued", label: "Queued" },
-  { value: "cancelled", label: "Cancelled" },
-] as const;
-
-type StatusFilter = (typeof filters)[number]["value"];
-
-function parseStatusFilter(raw: string | null): StatusFilter {
-  if (raw && filters.some((filter) => filter.value === raw)) {
-    return raw as StatusFilter;
-  }
-  return "all";
-}
+const SEARCH_DEBOUNCE_MS = 300;
 
 export function RunsIndex() {
   const searchParams = useSearchParams();
   const pathname = usePathname();
   const router = useRouter();
   const { isAdmin } = useAuth();
-  const { runs, runsMineOnly, setRunsMineOnly, hasMoreRuns, loadingMoreRuns, loadMoreRuns } =
-    useWorkspace();
-  const [query, setQuery] = useState("");
-  const status = parseStatusFilter(searchParams.get("status"));
+  const {
+    runs,
+    runsMineOnly,
+    runsSummary,
+    setRunsMineOnly,
+    hasMoreRuns,
+    loadingMoreRuns,
+    loadMoreRuns,
+    searchRuns,
+  } = useWorkspace();
+  const urlQuery = useMemo(() => parseRunsPageQuery(searchParams), [searchParams]);
+  const [draftQuery, setDraftQuery] = useState(urlQuery.q);
+  const [seenUrlQuery, setSeenUrlQuery] = useState(urlQuery.q);
   const [switchingScope, setSwitchingScope] = useState(false);
+  const [filteredRuns, setFilteredRuns] = useState<Run[]>([]);
+  const [filteredCursor, setFilteredCursor] = useState<string | null>(null);
+  const [loadedFilterKey, setLoadedFilterKey] = useState("");
+  const [filteredLoadingMore, setFilteredLoadingMore] = useState(false);
+  const [filteredError, setFilteredError] = useState("");
+  const filtersActive = hasActiveRunListFilters(urlQuery);
+  const filterKey = `${urlQuery.q}|${urlQuery.status}|${urlQuery.model}|${runsMineOnly ? "mine" : "all"}`;
+  const filteredLoading = filtersActive && loadedFilterKey !== filterKey;
 
-  function setStatus(next: StatusFilter) {
-    const params = new URLSearchParams(searchParams.toString());
-    if (next === "all") {
-      params.delete("status");
-    } else {
-      params.set("status", next);
-    }
-    const queryString = params.toString();
-    router.replace(queryString ? `${pathname}?${queryString}` : pathname);
+  if (urlQuery.q !== seenUrlQuery) {
+    setSeenUrlQuery(urlQuery.q);
+    setDraftQuery(urlQuery.q);
   }
 
-  const visible = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return runs.filter((run) => {
-      const statusOk = status === "all" || run.status === (status as RunStatus);
-      const textOk =
-        !needle ||
-        run.question.toLowerCase().includes(needle) ||
-        run.id.toLowerCase().includes(needle);
-      return statusOk && textOk;
-    });
-  }, [query, runs, status]);
+  useEffect(() => {
+    const handle = window.setTimeout(() => {
+      const nextQuery = draftQuery.trim();
+      if (nextQuery === urlQuery.q) return;
+      router.replace(
+        buildRunsPageHref(pathname, {
+          ...urlQuery,
+          q: nextQuery,
+        }),
+      );
+    }, SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(handle);
+  }, [draftQuery, pathname, router, urlQuery]);
+
+  function replaceQuery(next: RunsPageQuery) {
+    router.replace(buildRunsPageHref(pathname, next));
+  }
+
+  function setStatus(next: RunStatusFilter) {
+    replaceQuery({ ...urlQuery, q: draftQuery.trim(), status: next });
+  }
+
+  function setModel(next: RunModelFilter) {
+    replaceQuery({ ...urlQuery, q: draftQuery.trim(), model: next });
+  }
+
+  function clearFilters() {
+    setDraftQuery("");
+    replaceQuery({ q: "", status: "all", model: "all" });
+  }
+
+  useEffect(() => {
+    if (!filtersActive) return;
+    const controller = new AbortController();
+    void searchRuns({
+      q: urlQuery.q,
+      status: urlQuery.status,
+      model: urlQuery.model,
+      mine: runsMineOnly,
+      signal: controller.signal,
+    })
+      .then((listed) => {
+        if (controller.signal.aborted) return;
+        setFilteredRuns(listed.runs);
+        setFilteredCursor(listed.nextCursor);
+        setFilteredError("");
+        setLoadedFilterKey(filterKey);
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setFilteredError(error instanceof Error ? error.message : "Could not search runs.");
+        setLoadedFilterKey(filterKey);
+      });
+    return () => controller.abort();
+  }, [
+    filterKey,
+    filtersActive,
+    runsMineOnly,
+    searchRuns,
+    urlQuery.model,
+    urlQuery.q,
+    urlQuery.status,
+    runs,
+  ]);
 
   async function handleScopeChange(value: string) {
     const nextMine = value === "mine";
@@ -87,6 +148,45 @@ export function RunsIndex() {
       setSwitchingScope(false);
     }
   }
+
+  async function handleLoadMore() {
+    if (!filtersActive) {
+      await loadMoreRuns();
+      return;
+    }
+    if (!filteredCursor || filteredLoadingMore) return;
+    setFilteredLoadingMore(true);
+    try {
+      const listed = await searchRuns({
+        q: urlQuery.q,
+        status: urlQuery.status,
+        model: urlQuery.model,
+        mine: runsMineOnly,
+        cursor: filteredCursor,
+      });
+      const existingIds = new Set(filteredRuns.map((item) => item.id));
+      setFilteredRuns((current) => [
+        ...current,
+        ...listed.runs.filter((item) => !existingIds.has(item.id)),
+      ]);
+      setFilteredCursor(listed.nextCursor);
+    } catch (error) {
+      setFilteredError(error instanceof Error ? error.message : "Could not load more runs.");
+    } finally {
+      setFilteredLoadingMore(false);
+    }
+  }
+
+  const visible = filtersActive ? filteredRuns : runs;
+  const showLoadMore = filtersActive ? filteredCursor !== null : hasMoreRuns;
+  const loadingMore = filtersActive ? filteredLoadingMore : loadingMoreRuns;
+  const emptyKind = resolveRunsEmptyKind({
+    loading: filtersActive ? filteredLoading : runsSummary === null && runs.length === 0,
+    visibleCount: visible.length,
+    hasFilters: filtersActive,
+    workspaceRunCount: runs.length,
+    totalRuns: runsSummary?.totalRuns ?? null,
+  });
 
   return (
     <div className="page">
@@ -129,8 +229,8 @@ export function RunsIndex() {
                 id="run-search"
                 className="search-input search-input-with-icon"
                 placeholder="Filter by question or run id"
-                value={query}
-                onValueChange={setQuery}
+                value={draftQuery}
+                onValueChange={setDraftQuery}
               />
             </div>
           </div>
@@ -138,13 +238,37 @@ export function RunsIndex() {
             <span className="meta-label" id="status-filter-label">
               Status
             </span>
-            <Select value={status} onValueChange={(value) => value && setStatus(value as StatusFilter)}>
+            <Select
+              value={urlQuery.status}
+              onValueChange={(value) => value && setStatus(parseRunStatusFilter(value))}
+            >
               <SelectTrigger aria-labelledby="status-filter-label">
                 <SelectValue />
                 <ChevronDown aria-hidden="true" />
               </SelectTrigger>
               <SelectContent>
-                {filters.map((filter) => (
+                {RUN_STATUS_FILTERS.map((filter) => (
+                  <SelectItem key={filter.value} value={filter.value}>
+                    {filter.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="field">
+            <span className="meta-label" id="model-filter-label">
+              Model
+            </span>
+            <Select
+              value={urlQuery.model}
+              onValueChange={(value) => value && setModel(parseRunModelFilter(value))}
+            >
+              <SelectTrigger aria-labelledby="model-filter-label">
+                <SelectValue />
+                <ChevronDown aria-hidden="true" />
+              </SelectTrigger>
+              <SelectContent>
+                {RUN_MODEL_FILTERS.map((filter) => (
                   <SelectItem key={filter.value} value={filter.value}>
                     {filter.label}
                   </SelectItem>
@@ -153,19 +277,25 @@ export function RunsIndex() {
             </Select>
           </div>
         </div>
-        {visible.length === 0 ? (
+        {filteredError ? <p className="body-copy">{filteredError}</p> : null}
+        {emptyKind === "loading" ? (
+          <LoadingSkeleton label="Loading runs" />
+        ) : emptyKind === "workspace" ? (
+          <EmptyState
+            title="No runs yet"
+            body="Start a research run to build your history. Completed reports stay here so you can reopen, rerun, or share them."
+            action={
+              <Link href="/research" className="btn btn-primary">
+                Start research
+              </Link>
+            }
+          />
+        ) : emptyKind === "matches" ? (
           <EmptyState
             title="No runs match"
-            body="No API run matches that status or phrase. Clear the filter to see the list again."
+            body="No run in the full history matches that search, status, or model. Try a different filter, or clear the filters to see the list again."
             action={
-              <button
-                type="button"
-                className="btn"
-                onClick={() => {
-                  setQuery("");
-                  setStatus("all");
-                }}
-              >
+              <button type="button" className="btn" onClick={clearFilters}>
                 Clear filter
               </button>
             }
@@ -173,15 +303,15 @@ export function RunsIndex() {
         ) : (
           <RunTable runs={visible} />
         )}
-        {hasMoreRuns ? (
+        {showLoadMore && emptyKind === "none" ? (
           <div className="runs-load-more">
             <button
               type="button"
               className="btn"
-              disabled={loadingMoreRuns}
-              onClick={() => void loadMoreRuns()}
+              disabled={loadingMore}
+              onClick={() => void handleLoadMore()}
             >
-              {loadingMoreRuns ? "Loading more…" : "Load more"}
+              {loadingMore ? "Loading more…" : "Load more"}
             </button>
           </div>
         ) : null}
