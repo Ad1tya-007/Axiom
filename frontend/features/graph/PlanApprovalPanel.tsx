@@ -272,20 +272,20 @@ export function PlanApprovalPanel({
                 />
               </div>
               <div className="plan-task-fields">
-                <input
-                  type="text"
+                <textarea
                   className="plan-input plan-title-input"
                   aria-label={`Task ${index + 1} title`}
                   placeholder="Task title"
+                  rows={1}
                   value={task.title}
                   disabled={!task.included}
                   onChange={(event) => updateTask(task.key, { title: event.target.value })}
                 />
-                <input
-                  type="text"
+                <textarea
                   className="plan-input plan-question-input"
                   aria-label={`Task ${index + 1} question`}
                   placeholder="Sub-question for the researcher"
+                  rows={2}
                   value={task.question}
                   disabled={!task.included}
                   onChange={(event) => updateTask(task.key, { question: event.target.value })}

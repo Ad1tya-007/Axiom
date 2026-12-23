@@ -3363,6 +3363,19 @@ ol.dossier-list {
   line-height: 1.4;
 }
 
+textarea.plan-input {
+  display: block;
+  resize: none;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  field-sizing: content;
+}
+
+.plan-question-input {
+  min-height: 52px;
+}
+
 .plan-input:focus {
   outline: none;
   border-color: var(--signal);
@@ -6167,6 +6180,25 @@ ol.dossier-list {
   .review-sticky-actions {
     padding-left: 12px;
     padding-right: 12px;
+  }
+
+  .review-workspace .plan-task-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .review-workspace .plan-task-row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .review-workspace .plan-task-id,
+  .review-workspace .plan-remove-btn {
+    grid-column: 2;
+  }
+
+  .review-workspace .plan-title-input,
+  .review-workspace .plan-question-input {
+    width: 100%;
+    min-width: 0;
   }
 }
 
