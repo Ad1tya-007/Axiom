@@ -13,6 +13,8 @@ import { useAuth } from "@/lib/auth";
 import { getVisibleNavItems, userDisplayName, userInitials } from "@/lib/auth-helpers";
 import { themePreference } from "@/lib/preferences";
 import { useWorkspace } from "@/lib/workspace";
+import { formatPromptSnippet } from "@/lib/run-notifications";
+import type { Run } from "@/lib/types";
 import { formatBadgeCount, pendingReviewNavHref } from "@/lib/workspace-inbox";
 
 export function TopBar() {
@@ -25,7 +27,7 @@ export function TopBar() {
   const [navOpen, setNavOpen] = useState(false);
   const runMatch = pathname.match(/^\/runs\/([^/]+)/);
   const run = runMatch ? getRun(decodeURIComponent(runMatch[1])) : undefined;
-  const crumbs = breadcrumb(pathname, run?.id);
+  const crumbs = breadcrumb(pathname, run);
   const isHome = pathname === "/research";
   const isDark = theme === "dark";
   const visiblePrimaryNav = getVisibleNavItems(primaryNav, user);
@@ -142,15 +144,20 @@ export function TopBar() {
           <span key={crumb.href} style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
             {index > 0 ? <span className="crumb-sep" aria-hidden="true">/</span> : null}
             {index === crumbs.length - 1 ? (
-              <span aria-current="page" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              <span
+                aria-current="page"
+                title={"title" in crumb ? crumb.title : undefined}
+                style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+              >
                 {crumb.label}
               </span>
             ) : (
-              <Link href={crumb.href}>{crumb.label}</Link>
+              <Link href={crumb.href} title={"title" in crumb ? crumb.title : undefined}>
+                {crumb.label}
+              </Link>
             )}
           </span>
         ))}
-        {run ? <span className="crumb-id">{run.id}</span> : null}
       </nav>
 
       <div className="topbar-spacer" />
@@ -167,27 +174,40 @@ export function TopBar() {
   );
 }
 
-function breadcrumb(pathname: string, runId?: string) {
+function breadcrumb(pathname: string, run?: Run) {
   if (pathname === "/research") return [{ href: "/research", label: "Research" }];
   if (pathname === "/runs") return [{ href: "/runs", label: "Runs" }];
-  if (pathname.startsWith("/runs/") && pathname.endsWith("/report") && runId) {
+  if (pathname.startsWith("/runs/") && pathname.endsWith("/report") && run) {
+    const question = formatPromptSnippet(run.question, 48);
     return [
       { href: "/runs", label: "Runs" },
-      { href: `/runs/${runId}`, label: runId },
+      { href: `/runs/${run.id}`, label: question, title: run.question },
       { href: pathname, label: "Report" },
     ];
   }
-  if (pathname.startsWith("/runs/") && pathname.endsWith("/review") && runId) {
+  if (pathname.startsWith("/runs/") && pathname.endsWith("/review") && run) {
+    const question = formatPromptSnippet(run.question, 48);
     return [
       { href: "/runs", label: "Runs" },
-      { href: `/runs/${runId}`, label: "Execution" },
+      { href: `/runs/${run.id}`, label: question, title: run.question },
       { href: pathname, label: "Review" },
     ];
   }
-  if (pathname.startsWith("/runs/") && runId) {
+  if (pathname.startsWith("/runs/") && run) {
+    const question = formatPromptSnippet(run.question, 48);
     return [
       { href: "/runs", label: "Runs" },
-      { href: `/runs/${runId}`, label: "Execution" },
+      { href: `/runs/${run.id}`, label: "Execution" },
+      { href: pathname, label: question, title: run.question },
+    ];
+  }
+  if (pathname.startsWith("/runs/")) {
+    return [
+      { href: "/runs", label: "Runs" },
+      {
+        href: pathname,
+        label: pathname.endsWith("/report") ? "Report" : pathname.endsWith("/review") ? "Review" : "Run",
+      },
     ];
   }
   if (pathname.startsWith("/evaluations")) return [{ href: "/evaluations", label: "Evaluations" }];
