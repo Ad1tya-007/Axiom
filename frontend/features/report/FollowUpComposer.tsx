@@ -17,9 +17,15 @@ import {
 } from "@ui-sdk/react/segmented-control";
 import { Textarea } from "@ui-sdk/react/textarea";
 import { AlertCircle, ArrowRight, ChevronDown, Cpu, Gauge } from "lucide-react";
+import Link from "next/link";
+import { ComposerCostPreview } from "@/features/research/ComposerCostPreview";
 import { getBillingSummary } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { isBudgetLockedForBilling, isModelLockedForBilling } from "@/lib/billing";
+import {
+  buildComposerPreview,
+  isBudgetLockedForBilling,
+  isModelLockedForBilling,
+} from "@/lib/billing";
 import { modelOptions } from "@/lib/formatters";
 import {
   formatRejectionFeedback,
@@ -27,6 +33,7 @@ import {
   type PromptFeedback,
 } from "@/lib/prompt-guard";
 import { composerConfigFromRun, followUpAnchorId } from "@/lib/run-actions";
+import { seedCount } from "@/lib/seed-sources";
 import type { BillingSummary, ModelId, Report, Run, RunConfig } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 
@@ -80,8 +87,26 @@ export function FollowUpComposer({
 
   const unresolved = report.followUpContext?.unresolvedIssues ?? [];
   const limitations = report.limitations.filter((item) => item.trim());
+  const inheritedSeedCount = seedCount(
+    initial.seedUrls ?? [],
+    initial.seedDocuments ?? [],
+  );
+  const preview = buildComposerPreview({
+    depth,
+    model,
+    budget,
+    seedCount: inheritedSeedCount,
+    summary: billingSummary,
+    startLabel: "Start follow-up",
+  });
 
   async function submit() {
+    if (preview.primaryAction.blocksSubmit) {
+      if (preview.primaryAction.href) {
+        router.push(preview.primaryAction.href);
+      }
+      return;
+    }
     const clientIssue = validateComposerPrompt(question);
     if (clientIssue) {
       setFeedback(clientIssue);
@@ -261,20 +286,32 @@ export function FollowUpComposer({
           </div>
 
           <div className="composer-submit-group">
-            <Button
-              className="btn btn-primary composer-submit"
-              onClick={() => submit()}
-              pendingAnnouncement="Starting follow-up"
-              type="button"
-            >
-              <span data-show="idle">
-                Start follow-up
+            {preview.primaryAction.blocksSubmit && preview.primaryAction.href ? (
+              <Link
+                href={preview.primaryAction.href}
+                className="btn btn-primary composer-submit"
+              >
+                {preview.primaryAction.label}
                 <ArrowRight aria-hidden="true" />
-              </span>
-              <span data-show="pending">Starting…</span>
-            </Button>
+              </Link>
+            ) : (
+              <Button
+                className="btn btn-primary composer-submit"
+                onClick={() => submit()}
+                pendingAnnouncement="Starting follow-up"
+                type="button"
+              >
+                <span data-show="idle">
+                  {preview.primaryAction.label}
+                  <ArrowRight aria-hidden="true" />
+                </span>
+                <span data-show="pending">Starting…</span>
+              </Button>
+            )}
           </div>
         </div>
+
+        <ComposerCostPreview preview={preview} compact />
       </form>
 
       {feedback ? (
