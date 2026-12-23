@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Button } from "@ui-sdk/react/button";
 import { Textarea } from "@ui-sdk/react/textarea";
 import { Paperclip, Plus, RotateCcw, Shield, Trash2, X } from "lucide-react";
@@ -41,10 +42,14 @@ export function PlanApprovalPanel({
   approval,
   onApprove,
   onReplan,
+  layout = "banner",
+  actionsContainer = null,
 }: {
   approval?: RunApproval;
   onApprove: (input: Omit<ApprovePlanInput, "planSnapshotHash">) => Promise<boolean>;
   onReplan: (note: string) => Promise<boolean>;
+  layout?: "banner" | "workspace";
+  actionsContainer?: HTMLElement | null;
 }) {
   const { profiles } = useWorkspace();
   const [drafts, setDrafts] = useState<DraftTask[]>(() => initialDrafts(approval));
@@ -178,8 +183,35 @@ export function PlanApprovalPanel({
     }
   }
 
+  const decisionActions: ReactNode = (
+    <div className="run-actions">
+      <Button
+        className="btn btn-primary"
+        type="button"
+        disabled={submitting}
+        onClick={() => void handleApprove()}
+      >
+        Approve &amp; run plan
+      </Button>
+      <Button
+        className="btn"
+        type="button"
+        disabled={!canReplan || submitting}
+        onClick={() => setReplanning((open) => !open)}
+      >
+        <RotateCcw aria-hidden="true" className="btn-inline-icon" />
+        {canReplan ? "Re-plan" : `Re-plan limit (${maxReplans}/${maxReplans})`}
+      </Button>
+    </div>
+  );
+
   return (
-    <section className="banner approval-banner plan-approval-banner" aria-label="Plan review required">
+    <section
+      className={`banner approval-banner plan-approval-banner${
+        layout === "workspace" ? " approval-workspace" : ""
+      }`}
+      aria-label="Plan review required"
+    >
       <div className="approval-head">
         <div className="approval-copy">
           <p className="meta-label">Plan review required</p>
@@ -192,26 +224,9 @@ export function PlanApprovalPanel({
             {replanCount > 0 ? ` · Re-plans used: ${replanCount}/${maxReplans}` : ""}
           </p>
         </div>
-        <div className="run-actions">
-          <Button
-            className="btn btn-primary"
-            type="button"
-            disabled={submitting}
-            onClick={() => void handleApprove()}
-          >
-            Approve &amp; run plan
-          </Button>
-          <Button
-            className="btn"
-            type="button"
-            disabled={!canReplan || submitting}
-            onClick={() => setReplanning((open) => !open)}
-          >
-            <RotateCcw aria-hidden="true" className="btn-inline-icon" />
-            {canReplan ? "Re-plan" : `Re-plan limit (${maxReplans}/${maxReplans})`}
-          </Button>
-        </div>
+        {actionsContainer ? null : decisionActions}
       </div>
+      {actionsContainer ? createPortal(decisionActions, actionsContainer) : null}
 
       {replanning && canReplan ? (
         <form className="plan-replan-form" onSubmit={(event) => void handleReplanSubmit(event)}>
@@ -224,7 +239,7 @@ export function PlanApprovalPanel({
             onValueChange={setFeedback}
             rows={2}
             placeholder="Ask to narrow the scope, add a comparison axis, or focus on primary documentation."
-            style={{ marginTop: 6 }}
+            className="review-note-input"
           />
           <div className="plan-replan-actions">
             <button

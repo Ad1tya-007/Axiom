@@ -13,13 +13,14 @@ import { useAuth } from "@/lib/auth";
 import { getVisibleNavItems, userDisplayName, userInitials } from "@/lib/auth-helpers";
 import { sidebarPreference, themePreference } from "@/lib/preferences";
 import { useWorkspace } from "@/lib/workspace";
-import { formatBadgeCount } from "@/lib/workspace-inbox";
+import { formatBadgeCount, pendingReviewNavHref } from "@/lib/workspace-inbox";
 
 export function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
   const { user, isAdmin, logout } = useAuth();
-  const { health, pendingReviewCount } = useWorkspace();
+  const { health, pendingReviewCount, pendingReviewRuns } = useWorkspace();
+  const reviewNavHref = pendingReviewNavHref(pendingReviewRuns);
   const [proBadge, setProBadge] = useState(false);
 
   useEffect(() => {
@@ -110,30 +111,32 @@ export function Sidebar() {
           {visiblePrimaryNav.map((item) => {
             const count = navBadgeCount(item.badgeKey);
             const badgeText = formatBadgeCount(count);
+            const reviewBadge = Boolean(badgeText && item.badgeKey === "pendingReviews");
             return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className="nav-link"
-                aria-current={item.match(pathname) ? "page" : undefined}
-                aria-label={
-                  badgeText
-                    ? `${item.label}, ${count} ${count === 1 ? "run" : "runs"} awaiting review`
-                    : undefined
-                }
-              >
-                <item.icon aria-hidden="true" />
-                <span className="nav-link-label">{item.label}</span>
-                {badgeText ? (
-                  <span
-                    className="nav-badge"
-                    aria-hidden="true"
+              <div key={item.href} className="nav-item">
+                <Link
+                  href={item.href}
+                  className="nav-link"
+                  aria-current={item.match(pathname) ? "page" : undefined}
+                >
+                  <item.icon aria-hidden="true" />
+                  <span className="nav-link-label">{item.label}</span>
+                </Link>
+                {reviewBadge ? (
+                  <Link
+                    href={reviewNavHref}
+                    className="nav-badge nav-badge-link"
+                    aria-label={`${count} ${count === 1 ? "run" : "runs"} awaiting review`}
                     title={`${count} ${count === 1 ? "run" : "runs"} awaiting review`}
                   >
                     {badgeText}
+                  </Link>
+                ) : badgeText ? (
+                  <span className="nav-badge" aria-hidden="true">
+                    {badgeText}
                   </span>
                 ) : null}
-              </Link>
+              </div>
             );
           })}
         </nav>
@@ -212,13 +215,15 @@ export function Sidebar() {
           {visiblePrimaryNav.map((item) => {
             const count = navBadgeCount(item.badgeKey);
             const badgeText = formatBadgeCount(count);
+            const reviewBadge = Boolean(badgeText && item.badgeKey === "pendingReviews");
+            const href = reviewBadge ? reviewNavHref : item.href;
             return (
               <Tooltip key={item.href}>
                 <TooltipTrigger
                   className="nav-link"
                   render={
                     <Link
-                      href={item.href}
+                      href={href}
                       aria-current={item.match(pathname) ? "page" : undefined}
                       aria-label={
                         badgeText

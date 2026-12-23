@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Button } from "@ui-sdk/react/button";
 import { Textarea } from "@ui-sdk/react/textarea";
 import { CollectedEvidence } from "@/features/graph/CollectedEvidence";
@@ -24,6 +25,8 @@ export function ApprovalPanel({
   approval,
   decision,
   onDecide,
+  layout = "banner",
+  actionsContainer = null,
 }: {
   approval?: RunApproval;
   decision?: ApprovalDecision;
@@ -32,6 +35,8 @@ export function ApprovalPanel({
     note: string,
     options?: ApprovalDecisionOptions,
   ) => void;
+  layout?: "banner" | "workspace";
+  actionsContainer?: HTMLElement | null;
 }) {
   const [revising, setRevising] = useState(false);
   const [guidance, setGuidance] = useState("");
@@ -95,13 +100,39 @@ export function ApprovalPanel({
     setExcludedEvidenceIds(next.excludedEvidenceIds);
   }
 
+  const decisionActions: ReactNode = decision ? (
+    <p className="approval-recorded">
+      Recorded as {decision.decision === "approved" ? "approved" : "a revision request"}
+      {decision.note ? `: ${decision.note}` : ""}.
+    </p>
+  ) : (
+    <div className="run-actions">
+      <Button
+        className="btn btn-primary"
+        type="button"
+        disabled={!selection.canApprove}
+        onClick={handleApprove}
+      >
+        Approve synthesis
+      </Button>
+      <Button className="btn" type="button" onClick={() => setRevising((open) => !open)}>
+        Request revision
+      </Button>
+    </div>
+  );
+
   return (
-    <section className="banner approval-banner" aria-label="Review required">
+    <section
+      className={`banner approval-banner${layout === "workspace" ? " approval-workspace" : ""}`}
+      aria-label="Review required"
+    >
       <div className="approval-head">
         <div className="approval-copy">
           <p className="meta-label">Review required</p>
           <strong>Evidence is ready for a decision</strong>
-          {criticSummary ? <p className="dossier-clamp">{criticSummary}</p> : null}
+          {criticSummary && layout !== "workspace" ? (
+            <p className="dossier-clamp">{criticSummary}</p>
+          ) : null}
           {approval?.note ? <p className="dossier-clamp">{approval.note}</p> : null}
           {isEditable && collected ? (
             <div className="approval-selection-row">
@@ -132,27 +163,9 @@ export function ApprovalPanel({
             </div>
           ) : null}
         </div>
-        {decision ? (
-          <p className="approval-recorded">
-            Recorded as {decision.decision === "approved" ? "approved" : "a revision request"}
-            {decision.note ? `: ${decision.note}` : ""}.
-          </p>
-        ) : (
-          <div className="run-actions">
-            <Button
-              className="btn btn-primary"
-              type="button"
-              disabled={!selection.canApprove}
-              onClick={handleApprove}
-            >
-              Approve synthesis
-            </Button>
-            <Button className="btn" type="button" onClick={() => setRevising((open) => !open)}>
-              Request revision
-            </Button>
-          </div>
-        )}
+        {actionsContainer ? null : decisionActions}
       </div>
+      {actionsContainer ? createPortal(decisionActions, actionsContainer) : null}
 
       {!decision && !revising ? (
         <div className="approval-guidance">
@@ -216,7 +229,7 @@ export function ApprovalPanel({
             onValueChange={setRevisionNote}
             rows={3}
             placeholder="Ask for the missing primary note, or name the claim to drop."
-            style={{ marginTop: 6 }}
+            className="review-note-input"
           />
           <div style={{ marginTop: 8 }}>
             <button className="btn" type="submit" disabled={revisionNote.trim().length === 0}>

@@ -41,6 +41,17 @@ export type PendingReviewGateInfo = {
   actionLabel: string;
 };
 
+export function runReviewHref(runId: string): string {
+  return `/runs/${encodeURIComponent(runId)}/review`;
+}
+
+export function pendingReviewNavHref(
+  pendingRuns: readonly Pick<Run, "id">[],
+): string {
+  if (pendingRuns[0]) return runReviewHref(pendingRuns[0].id);
+  return "/runs?status=awaiting_review";
+}
+
 export function isPendingApprovalRun(
   run: Pick<Run, "status" | "backendStatus" | "approval" | "phase">,
 ): boolean {

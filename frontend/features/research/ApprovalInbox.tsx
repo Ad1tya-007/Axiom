@@ -4,7 +4,7 @@ import Link from "next/link";
 import { AlertCircle, ArrowRight, ClipboardCheck, ListChecks } from "lucide-react";
 import { formatTimestamp } from "@/lib/formatters";
 import type { Run } from "@/lib/types";
-import { pendingReviewGateInfo } from "@/lib/workspace-inbox";
+import { pendingReviewGateInfo, runReviewHref } from "@/lib/workspace-inbox";
 
 const MAX_INLINE_REVIEWS = 4;
 
@@ -55,6 +55,7 @@ export function ApprovalInbox({
         {visible.map((run) => {
           const gate = pendingReviewGateInfo(run);
           const GateIcon = gate.gate === "plan" ? ListChecks : ClipboardCheck;
+          const reviewHref = runReviewHref(run.id);
           return (
             <li key={run.id} className="approval-inbox-item">
               <div className="approval-inbox-item-copy">
@@ -73,12 +74,12 @@ export function ApprovalInbox({
                   ) : null}
                   <span className="meta">Updated {formatTimestamp(run.updatedAt)}</span>
                 </div>
-                <Link href={`/runs/${run.id}`} className="approval-inbox-question">
+                <Link href={reviewHref} className="approval-inbox-question">
                   {run.question}
                 </Link>
               </div>
               <Link
-                href={`/runs/${run.id}`}
+                href={reviewHref}
                 className="btn btn-primary approval-inbox-action"
               >
                 {gate.actionLabel}
