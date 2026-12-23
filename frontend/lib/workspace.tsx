@@ -144,6 +144,15 @@ type Workspace = {
   ) => Promise<GuardrailProfile>;
   removeGuardrailProfile: (id: string) => Promise<void>;
   loadMoreRuns: () => Promise<void>;
+  searchRuns: (options?: {
+    limit?: number;
+    cursor?: string | null;
+    q?: string;
+    status?: string;
+    model?: string;
+    mine?: boolean;
+    signal?: AbortSignal;
+  }) => Promise<{ runs: Run[]; nextCursor: string | null }>;
   deleteRunById: (id: string) => Promise<boolean>;
   setRunsMineOnly: (mine: boolean) => Promise<void>;
   recordApproval: (
@@ -575,6 +584,26 @@ const baseActions = {
         profilesLoaded: true,
       });
     }
+  },
+  async searchRuns(options?: {
+    limit?: number;
+    cursor?: string | null;
+    q?: string;
+    status?: string;
+    model?: string;
+    mine?: boolean;
+    signal?: AbortSignal;
+  }) {
+    const mine = options?.mine ?? cache.runsMineOnly;
+    return listRuns({
+      limit: options?.limit,
+      cursor: options?.cursor,
+      q: options?.q,
+      status: options?.status,
+      model: options?.model,
+      mine,
+      signal: options?.signal,
+    });
   },
   async loadMoreRuns() {
     const cursor = cache.runsNextCursor;
