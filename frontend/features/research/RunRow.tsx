@@ -6,7 +6,7 @@ import { DropdownMenu } from "@/components/ui/DropdownMenu";
 import { LiveDuration } from "@/components/ui/LiveDuration";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { formatCostEstimate, formatDuration, formatTimestamp } from "@/lib/formatters";
-import { rerunHref } from "@/lib/run-actions";
+import { compareHref, rerunHref } from "@/lib/run-actions";
 import type { Run } from "@/lib/types";
 import { useWorkspace } from "@/lib/workspace";
 import { isRunDeletable } from "@/lib/workspace-inbox";
@@ -71,6 +71,12 @@ export function RunRow({
           items={[
             { value: "open", label: "Open run" },
             { value: "report", label: run.hasReport ? "Open report" : "Report not ready", disabled: !run.hasReport },
+            ...(run.hasReport && run.parentRunId
+              ? [{ value: "compare-parent", label: "Compare with parent" }]
+              : []),
+            ...(run.hasReport && (run.followUpCount ?? 0) > 0
+              ? [{ value: "compare-follow-up", label: "Compare with follow-up" }]
+              : []),
             { value: "rerun", label: "Re-run with changes" },
             { value: "copy", label: "Copy run id" },
             {
@@ -82,6 +88,12 @@ export function RunRow({
           onAction={(value) => {
             if (value === "open") router.push(`/runs/${run.id}`);
             if (value === "report" && run.hasReport) router.push(`/runs/${run.id}/report`);
+            if (value === "compare-parent" && run.hasReport && run.parentRunId) {
+              router.push(compareHref(run.id, run.parentRunId));
+            }
+            if (value === "compare-follow-up" && run.hasReport) {
+              router.push(`/runs/${run.id}/compare`);
+            }
             if (value === "rerun") router.push(rerunHref(run.id));
             if (value === "copy") {
               void navigator.clipboard.writeText(run.id);

@@ -193,6 +193,14 @@ function breadcrumb(pathname: string, run?: Run) {
       { href: pathname, label: "Review" },
     ];
   }
+  if (pathname.startsWith("/runs/") && pathname.endsWith("/compare") && run) {
+    const question = formatPromptSnippet(run.question, 48);
+    return [
+      { href: "/runs", label: "Runs" },
+      { href: `/runs/${run.id}`, label: question, title: run.question },
+      { href: pathname, label: "Compare" },
+    ];
+  }
   if (pathname.startsWith("/runs/") && run) {
     const question = formatPromptSnippet(run.question, 48);
     return [
@@ -206,7 +214,13 @@ function breadcrumb(pathname: string, run?: Run) {
       { href: "/runs", label: "Runs" },
       {
         href: pathname,
-        label: pathname.endsWith("/report") ? "Report" : pathname.endsWith("/review") ? "Review" : "Run",
+        label: pathname.endsWith("/report")
+          ? "Report"
+          : pathname.endsWith("/review")
+            ? "Review"
+            : pathname.endsWith("/compare")
+              ? "Compare"
+              : "Run",
       },
     ];
   }

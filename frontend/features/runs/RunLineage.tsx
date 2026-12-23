@@ -1,6 +1,7 @@
 import Link from "next/link";
-import { GitBranch, CornerDownRight } from "lucide-react";
+import { GitBranch, GitCompare, CornerDownRight } from "lucide-react";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { compareHref } from "@/lib/run-actions";
 import type { FollowUpContext, RunLineageRef } from "@/lib/types";
 
 function lineageHref(item: RunLineageRef): string {
@@ -8,12 +9,16 @@ function lineageHref(item: RunLineageRef): string {
 }
 
 export function RunLineage({
+  runId,
+  hasReport,
   parentRun,
   parentRunId,
   followUps,
   followUpCount,
   followUpContext,
 }: {
+  runId?: string;
+  hasReport?: boolean;
   parentRun?: RunLineageRef;
   parentRunId?: string | null;
   followUps?: RunLineageRef[];
@@ -24,6 +29,9 @@ export function RunLineage({
   const childCount = followUpCount ?? children.length;
   const hasParent = Boolean(parentRun || parentRunId);
   if (!hasParent && childCount === 0 && !followUpContext) return null;
+
+  const parentId = parentRun?.id ?? parentRunId ?? null;
+  const canCompareParent = Boolean(runId && hasReport && parentId && (parentRun?.hasReport ?? true));
 
   return (
     <section className="run-lineage" aria-label="Investigation lineage">
@@ -43,6 +51,12 @@ export function RunLineage({
           ) : (
             <Link href={`/runs/${parentRunId}`}>parent run</Link>
           )}
+          {canCompareParent && parentId && runId ? (
+            <Link className="btn btn-sm run-lineage-compare" href={compareHref(runId, parentId)}>
+              <GitCompare aria-hidden="true" width={13} height={13} />
+              Compare with parent
+            </Link>
+          ) : null}
         </p>
       ) : null}
 
@@ -61,6 +75,12 @@ export function RunLineage({
                 <li key={child.id}>
                   <Link href={lineageHref(child)}>{child.question}</Link>
                   <StatusBadge status={child.status} />
+                  {runId && hasReport && child.hasReport ? (
+                    <Link className="btn btn-sm run-lineage-compare" href={compareHref(runId, child.id)}>
+                      <GitCompare aria-hidden="true" width={13} height={13} />
+                      Compare with follow-up
+                    </Link>
+                  ) : null}
                 </li>
               ))}
             </ul>

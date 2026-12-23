@@ -216,6 +216,8 @@ export function RunWorkspace({
               )}
             </div>
             <RunLineage
+              runId={run.id}
+              hasReport={run.hasReport}
               parentRun={run.parentRun}
               parentRunId={run.parentRunId}
               followUps={run.followUps}

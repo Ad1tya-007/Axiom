@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@ui-sdk/react/tooltip';
-import { BookOpen, Copy, Download, FileText, GitBranch, Printer, RotateCcw, ShieldCheck, Waypoints } from 'lucide-react';
+import { BookOpen, Copy, Download, FileText, GitBranch, GitCompare, Printer, RotateCcw, ShieldCheck, Waypoints } from 'lucide-react';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { StatusBadge } from '@/components/ui/StatusBadge';
@@ -16,7 +16,7 @@ import { SourceDrawer } from '@/features/report/SourceDrawer';
 import { RunLineage } from '@/features/runs/RunLineage';
 import { formatDate, formatPercent, formatTimestamp } from '@/lib/formatters';
 import { downloadRunReport, downloadRunTrace, fetchRunReportMarkdown } from '@/lib/api';
-import { followUpDraftFromCallout, rerunHref, scrollFollowUpComposerIntoView } from '@/lib/run-actions';
+import { compareHref, followUpDraftFromCallout, rerunHref, scrollFollowUpComposerIntoView } from '@/lib/run-actions';
 import { shortHash } from '@/lib/trace-format';
 import { useWorkspace } from '@/lib/workspace';
 
@@ -115,6 +115,8 @@ export function ReportLayout({ runId }: { runId: string }) {
             </div>
             <h1 className="report-title">{report.title}</h1>
             <RunLineage
+              runId={run.id}
+              hasReport={run.hasReport}
               parentRun={report.parentRun ?? run.parentRun}
               parentRunId={report.parentRunId ?? run.parentRunId}
               followUps={report.followUps ?? run.followUps}
@@ -126,6 +128,26 @@ export function ReportLayout({ runId }: { runId: string }) {
                 <Waypoints aria-hidden="true" />
                 Execution graph
               </Link>
+              {(report.parentRun ?? run.parentRun)?.hasReport || report.parentRunId || run.parentRunId ? (
+                <Link
+                  className="btn btn-sm"
+                  href={compareHref(
+                    run.id,
+                    (report.parentRun ?? run.parentRun)?.id ?? report.parentRunId ?? run.parentRunId ?? '',
+                  )}>
+                  <GitCompare aria-hidden="true" />
+                  Compare with parent
+                </Link>
+              ) : null}
+              {(report.followUps ?? run.followUps ?? [])
+                .filter((child) => child.hasReport)
+                .slice(0, 1)
+                .map((child) => (
+                  <Link key={child.id} className="btn btn-sm" href={compareHref(run.id, child.id)}>
+                    <GitCompare aria-hidden="true" />
+                    Compare with follow-up
+                  </Link>
+                ))}
               <SharePopover runId={run.id} announce={announce} />
               <Tooltip>
                 <TooltipTrigger
