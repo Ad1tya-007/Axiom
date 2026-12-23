@@ -161,12 +161,11 @@ export function extractReportSections(report: Report): RawSection[] {
     const claims = blockText(block);
     if (claims.length === 0) continue;
     if (!current) {
-      const tone = block.type === "callout" ? block.tone : undefined;
-      if (tone === "findings") {
+      if (block.type === "callout" && block.tone === "findings") {
         current = { id: "findings", label: block.title || "Key findings", claims: [] };
-      } else if (tone === "limitation") {
+      } else if (block.type === "callout" && block.tone === "limitation") {
         current = { id: "limits", label: block.title || "Limitations", claims: [] };
-      } else if (tone === "conflict") {
+      } else if (block.type === "callout" && block.tone === "conflict") {
         current = { id: "conflict", label: block.title || "Conflicting sources", claims: [] };
       } else {
         current = { id: "body", label: "Report", claims: [] };
