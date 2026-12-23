@@ -6,6 +6,7 @@ import {
   domainListToInput,
   followUpDraftFromCallout,
   hasLineage,
+  compareHref,
   rerunHref,
   stripCitationTokens,
 } from "../lib/run-actions.ts";
@@ -13,6 +14,10 @@ import { mergeListedRuns } from "../lib/workspace-state.ts";
 
 test("rerunHref encodes the source run id for the research composer", () => {
   assert.equal(rerunHref("run/1"), "/research?rerun=run%2F1");
+});
+
+test("compareHref encodes both run ids for the comparison view", () => {
+  assert.equal(compareHref("run/1", "run 2"), "/runs/run%2F1/compare?with=run%202");
 });
 
 test("followUpDraftFromCallout strips citation tokens and names the parent question", () => {

@@ -9,6 +9,10 @@ export function rerunHref(runId: string): string {
   return `/research?rerun=${encodeURIComponent(runId)}`;
 }
 
+export function compareHref(runId: string, otherId: string): string {
+  return `/runs/${encodeURIComponent(runId)}/compare?with=${encodeURIComponent(otherId)}`;
+}
+
 export function followUpAnchorId(): string {
   return "follow-up-composer";
 }
