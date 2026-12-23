@@ -17,6 +17,7 @@ import { FailedRunPanel } from "@/features/graph/FailedRunPanel";
 import { NodeInspector } from "@/features/graph/NodeInspector";
 import { downloadCollectedEvidence, downloadRunTrace } from "@/lib/api";
 import { RunLineage } from "@/features/runs/RunLineage";
+import { RunProgressRail } from "@/features/runs/RunProgressRail";
 import { formatConfig, formatDuration, formatTimestamp } from "@/lib/formatters";
 import { rerunHref } from "@/lib/run-actions";
 import type { RunStatus } from "@/lib/types";
@@ -148,6 +149,12 @@ export function RunWorkspace({
     selected?.id === initialNodeId &&
     (selected.toolCalls?.length ?? 0) > 0;
 
+  const collapsedControls = [
+    !canPause ? { value: "pause", label: "Pause", disabled: true } : null,
+    !canResume ? { value: "resume", label: "Resume", disabled: true } : null,
+    !canCancel ? { value: "cancel", label: "Cancel", disabled: true } : null,
+  ].filter((item): item is { value: string; label: string; disabled: true } => item !== null);
+
   const graphPane = <GraphCanvas graph={graph} selectedId={selectedId} onSelect={select} />;
   const activity = (
     <ExecutionLogPanel
@@ -217,30 +224,31 @@ export function RunWorkspace({
             />
           </div>
           <div className="run-actions">
-            <ControlButton
-              label="Pause"
-              disabled={!canPause}
-              hint={canPause ? "Pause the worker." : "Pause is available while a run is running."}
-              onClick={() => void control("paused")}
-            />
-            <ControlButton
-              label="Resume"
-              disabled={!canResume}
-              hint={
-                run.status === "failed"
-                  ? "Resume from the failed stage without losing completed work."
-                  : canResume
-                    ? "Resume the worker."
-                    : "Resume is available while a run is paused or failed."
-              }
-              onClick={() => void control("running")}
-            />
-            <ControlButton
-              label="Cancel"
-              disabled={!canCancel}
-              hint={canCancel ? "Cancel the run." : "This run is already finished."}
-              onClick={() => void control("cancelled")}
-            />
+            {canPause ? (
+              <ControlButton
+                label="Pause"
+                hint="Pause the worker."
+                onClick={() => void control("paused")}
+              />
+            ) : null}
+            {canResume ? (
+              <ControlButton
+                label="Resume"
+                hint={
+                  run.status === "failed"
+                    ? "Resume from the failed stage without losing completed work."
+                    : "Resume the worker."
+                }
+                onClick={() => void control("running")}
+              />
+            ) : null}
+            {canCancel ? (
+              <ControlButton
+                label="Cancel"
+                hint="Cancel the run."
+                onClick={() => void control("cancelled")}
+              />
+            ) : null}
             <Link className="btn" href={rerunHref(run.id)}>
               Re-run with changes
             </Link>
@@ -258,6 +266,7 @@ export function RunWorkspace({
             )}
             <DropdownMenu
               items={[
+                ...collapsedControls,
                 { value: "copy", label: "Copy run id" },
                 { value: "save-trace", label: "Export trace (.json)" },
                 {
@@ -279,6 +288,9 @@ export function RunWorkspace({
                 },
               ]}
               onAction={(value) => {
+                if (value === "pause" && canPause) void control("paused");
+                if (value === "resume" && canResume) void control("running");
+                if (value === "cancel" && canCancel) void control("cancelled");
                 if (value === "copy") {
                   void navigator.clipboard.writeText(run.id);
                   workspace.announce(`Copied ${run.id}`);
@@ -296,6 +308,12 @@ export function RunWorkspace({
           </div>
         </div>
       </header>
+
+      <RunProgressRail
+        run={run}
+        graph={graph}
+        onResume={() => void control("running")}
+      />
 
       {run.status === "failed" ? (
         <div className="run-approval">
@@ -380,23 +398,15 @@ export function RunWorkspace({
 function ControlButton({
   label,
   hint,
-  disabled,
   onClick,
 }: {
   label: string;
   hint: string;
-  disabled?: boolean;
   onClick: () => void;
 }) {
   return (
     <Tooltip>
-      <TooltipTrigger
-        className="btn"
-        aria-disabled={disabled || undefined}
-        onClick={() => {
-          if (!disabled) onClick();
-        }}
-      >
+      <TooltipTrigger className="btn" onClick={onClick}>
         {label}
       </TooltipTrigger>
       <TooltipContent>{hint}</TooltipContent>

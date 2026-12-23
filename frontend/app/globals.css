@@ -1368,6 +1368,175 @@ table.data tbody tr:hover {
   padding: 12px 16px 0;
 }
 
+.progress-rail {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 20px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-raised);
+}
+
+.progress-rail-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  overflow-x: auto;
+}
+
+.progress-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.progress-step-rule {
+  width: 18px;
+  height: 1px;
+  flex-shrink: 0;
+  background: var(--border-default);
+}
+
+.progress-step[data-state="complete"] .progress-step-rule,
+.progress-step[data-state="current"] .progress-step-rule,
+.progress-step[data-state="paused"] .progress-step-rule,
+.progress-step[data-state="failed"] .progress-step-rule,
+.progress-step[data-state="cancelled"] .progress-step-rule {
+  background: color-mix(in srgb, var(--signal) 45%, var(--border-default));
+}
+
+.progress-step-marker {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-default);
+  background: var(--surface-1);
+  color: var(--text-muted);
+}
+
+.progress-step-marker svg {
+  width: 12px;
+  height: 12px;
+}
+
+.progress-step[data-state="complete"] .progress-step-marker {
+  border-color: color-mix(in srgb, var(--status-success) 40%, var(--border-default));
+  background: color-mix(in srgb, var(--status-success) 12%, var(--surface-raised));
+  color: var(--status-success);
+}
+
+.progress-step[data-state="current"] .progress-step-marker {
+  border-color: var(--signal);
+  background: var(--signal-soft);
+  color: var(--signal);
+  box-shadow: 0 0 0 3px var(--signal-ring);
+}
+
+.progress-step[data-state="paused"] .progress-step-marker {
+  border-color: color-mix(in srgb, var(--status-warning) 45%, var(--border-default));
+  background: color-mix(in srgb, var(--status-warning) 12%, var(--surface-raised));
+  color: var(--status-warning);
+}
+
+.progress-step[data-state="failed"] .progress-step-marker,
+.progress-step[data-state="cancelled"] .progress-step-marker {
+  border-color: color-mix(in srgb, var(--status-error) 40%, var(--border-default));
+  background: color-mix(in srgb, var(--status-error) 10%, var(--surface-raised));
+  color: var(--status-error);
+}
+
+.progress-step-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.progress-step-label {
+  font-size: 12.5px;
+  font-weight: 560;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.progress-step-state {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.progress-step[data-state="waiting"] .progress-step-label {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.progress-task-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-panel);
+  background: var(--surface-1);
+}
+
+.progress-task-copy {
+  min-width: min(100%, 220px);
+  flex: 1;
+}
+
+.progress-task-kicker {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 560;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.progress-task-title {
+  margin: 2px 0 0;
+  font-size: 13.5px;
+  font-weight: 540;
+  color: var(--text-primary);
+}
+
+.progress-task-budget {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.progress-task-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.progress-task-action-label {
+  font-size: 11px;
+  font-weight: 560;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.progress-task-wait {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
 .banner {
   margin: 12px 20px 0;
   padding: 12px 14px;
@@ -3176,6 +3345,18 @@ ol.dossier-list {
     overflow: hidden;
   }
 
+  .progress-rail {
+    padding: 10px 16px 12px;
+  }
+
+  .progress-step {
+    flex: 0 0 auto;
+  }
+
+  .progress-task-action {
+    margin-left: 0;
+  }
+
   .graph-hint {
     display: none;
   }
@@ -3242,7 +3423,8 @@ ol.dossier-list {
   }
 
   .crumbs > span:last-of-type {
-    flex-shrink: 0;
+    flex-shrink: 1;
+    min-width: 0;
   }
 
   .topbar-spacer {
