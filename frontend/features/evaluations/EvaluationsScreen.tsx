@@ -210,7 +210,7 @@ export function EvaluationsScreen() {
 
   return (
     <div className="page">
-      <div className="stack-lg" style={{ maxWidth: 1120 }}>
+      <div className="page-wide stack-lg">
         <PageHeader
           title="Evaluations"
           subtitle="Measure research quality, citation precision, and recovery behavior across user runs and benchmarks."

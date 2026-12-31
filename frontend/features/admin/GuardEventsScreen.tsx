@@ -194,7 +194,8 @@ export function GuardEventsScreen() {
   const blockedTotal = summary.rejectedCount + summary.shadowRejectedCount;
 
   return (
-    <div className="page-wide stack">
+    <div className="page">
+      <div className="page-wide stack">
       <PageHeader
         title="Guardrails Audit"
         subtitle="Inspect pre-run prompt validation verdicts, injection blocks, and rate-limit events without polluting research runs."
@@ -525,6 +526,7 @@ export function GuardEventsScreen() {
           </button>
         </div>
       ) : null}
+      </div>
     </div>
   );
 }
