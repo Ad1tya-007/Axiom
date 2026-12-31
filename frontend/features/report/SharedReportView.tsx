@@ -130,26 +130,31 @@ export function SharedReportView({ token }: { token: string }) {
                 <p className="share-question">{report.question}</p>
               ) : null}
               <div className="report-actions print-hide">
-                <button type="button" className="btn btn-sm" onClick={() => void copyMarkdown()}>
-                  <Copy aria-hidden="true" />
-                  Copy Markdown
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => {
-                    void downloadSharedReport(token).then(
-                      () => setNotice("Downloaded the report."),
-                      () => setNotice("The report could not be downloaded."),
-                    );
-                  }}>
-                  <Download aria-hidden="true" />
-                  Download Markdown
-                </button>
-                <button type="button" className="btn btn-sm" onClick={() => window.print()}>
-                  <Printer aria-hidden="true" />
-                  Print / Export PDF
-                </button>
+                <details className="report-more">
+                  <summary className="btn">More actions</summary>
+                  <div className="report-more-menu">
+                    <button type="button" className="btn btn-sm" onClick={() => void copyMarkdown()}>
+                      <Copy aria-hidden="true" />
+                      Copy Markdown
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        void downloadSharedReport(token).then(
+                          () => setNotice("Downloaded the report."),
+                          () => setNotice("The report could not be downloaded."),
+                        );
+                      }}>
+                      <Download aria-hidden="true" />
+                      Download Markdown
+                    </button>
+                    <button type="button" className="btn btn-sm" onClick={() => window.print()}>
+                      <Printer aria-hidden="true" />
+                      Print / Export PDF
+                    </button>
+                  </div>
+                </details>
               </div>
               {notice ? <p className="meta share-notice">{notice}</p> : null}
             </header>
