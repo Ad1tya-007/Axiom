@@ -3511,6 +3511,14 @@ ol.dossier-list {
     font-size: 26px;
   }
 
+  .page-header {
+    align-items: stretch;
+  }
+
+  .page-header-copy {
+    flex: 1 1 100%;
+  }
+
   .summary-strip,
   .source-cards-grid {
     grid-template-columns: 1fr;
