@@ -178,6 +178,7 @@ export function ReportCompare({ runId }: { runId: string }) {
 
   return (
     <div className="page compare-page">
+      <div className="page-wide stack-lg">
       <PageHeader
         eyebrow="Report comparison"
         title="Compare investigations"
@@ -285,6 +286,7 @@ export function ReportCompare({ runId }: { runId: string }) {
           </article>
         ))}
       </section>
+      </div>
     </div>
   );
 }

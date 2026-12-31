@@ -6,6 +6,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@ui-sdk/react/tooltip';
 import { BookOpen, Copy, Download, FileText, GitBranch, GitCompare, Printer, RotateCcw, ShieldCheck, Waypoints } from 'lucide-react';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ErrorState } from '@/components/ui/ErrorState';
+import { LoadingSkeleton } from '@/components/ui/LoadingSkeleton';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { CriticVerdicts } from '@/features/report/CriticVerdicts';
 import { FollowUpComposer } from '@/features/report/FollowUpComposer';
@@ -44,7 +45,7 @@ export function ReportLayout({ runId }: { runId: string }) {
     if (!isMissing(runId)) {
       return (
         <div className="page">
-          <p className="meta">Loading report…</p>
+          <LoadingSkeleton label="Loading report" />
         </div>
       );
     }

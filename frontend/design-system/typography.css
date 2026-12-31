@@ -19,7 +19,7 @@
 .page-title {
   margin: 0;
   font-family: var(--font-serif);
-  font-size: 30px;
+  font-size: clamp(26px, 2.6vw, 32px);
   font-weight: 400;
   letter-spacing: -0.02em;
   line-height: 1.18;

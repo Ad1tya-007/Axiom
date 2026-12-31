@@ -5,7 +5,8 @@ import Link from "next/link";
 import { BookOpen, Copy, Download, FileText, Printer, ShieldCheck } from "lucide-react";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
-import { Mark } from "@/components/shell/Mark";
+import { LoadingSkeleton } from "@/components/ui/LoadingSkeleton";
+import { PublicShell } from "@/components/shell/PublicShell";
 import { CriticVerdicts } from "@/features/report/CriticVerdicts";
 import { RichText } from "@/features/report/CitationChip";
 import { ReportSection } from "@/features/report/ReportSection";
@@ -64,31 +65,34 @@ export function SharedReportView({ token }: { token: string }) {
 
   if (loading) {
     return (
-      <div className="share-page">
-        <ShareHeader />
+      <PublicShell>
         <div className="page">
-          <p className="meta">Loading shared report…</p>
+          <LoadingSkeleton label="Loading shared report" />
         </div>
-      </div>
+      </PublicShell>
     );
   }
 
   if (!report) {
     return (
-      <div className="share-page">
-        <ShareHeader />
+      <PublicShell>
         <div className="page">
           <ErrorState
             title="Shared report unavailable"
             body={error || "This shared report link is invalid or has been revoked."}
             action={
-              <Link className="btn" href="/">
-                Back to Axiom
-              </Link>
+              <div className="share-recovery-actions">
+                <Link className="btn btn-primary" href="/">
+                  Back to Axiom
+                </Link>
+                <Link className="btn" href="/pricing">
+                  See pricing
+                </Link>
+              </div>
             }
           />
         </div>
-      </div>
+      </PublicShell>
     );
   }
 
@@ -107,8 +111,7 @@ export function SharedReportView({ token }: { token: string }) {
     );
 
   return (
-    <div className="share-page">
-      <ShareHeader />
+    <PublicShell>
       <div className="page">
         <article className="report-shell">
           <div className="report-main">
@@ -321,18 +324,6 @@ export function SharedReportView({ token }: { token: string }) {
           onOpenChange={(open) => !open && setSourceId(null)}
         />
       </div>
-    </div>
-  );
-}
-
-function ShareHeader() {
-  return (
-    <header className="share-topbar print-hide">
-      <Link href="/" className="share-brand">
-        <Mark className="share-brand-mark" />
-        <span>Axiom</span>
-      </Link>
-      <span className="meta">Read-only shared report</span>
-    </header>
+    </PublicShell>
   );
 }
