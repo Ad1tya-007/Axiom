@@ -3519,9 +3519,13 @@ ol.dossier-list {
     flex: 1;
   }
 
-  .crumbs > span:not(:last-of-type) {
-    flex-shrink: 1;
-    min-width: 0;
+  .crumbs > span:first-of-type {
+    flex-shrink: 0;
+    min-width: max-content;
+  }
+
+  .crumbs > span:first-of-type a {
+    white-space: nowrap;
   }
 
   .crumbs .crumb:not(:first-of-type):not(:last-of-type) {
