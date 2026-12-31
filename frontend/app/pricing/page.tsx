@@ -32,6 +32,16 @@ export default function PricingPage() {
               Pricing
             </Link>
           </nav>
+          <details className="landing-nav-menu">
+            <summary className="btn btn-sm">Menu</summary>
+            <nav className="landing-nav-menu-panel" aria-label="Overview">
+              <Link href="/#workflow">Workflow</Link>
+              <Link href="/#gates">Approval gates</Link>
+              <Link href="/pricing" aria-current="page">
+                Pricing
+              </Link>
+            </nav>
+          </details>
 
           <div className="landing-nav-actions">
             <button

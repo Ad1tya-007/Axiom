@@ -151,6 +151,36 @@ export function SharedReportView({ token }: { token: string }) {
               {notice ? <p className="meta share-notice">{notice}</p> : null}
             </header>
 
+            <section className="answer-section" aria-labelledby="answer-heading">
+              <div className="report-section-label">
+                <FileText aria-hidden="true" width={15} height={15} />
+                <h2 id="answer-heading">Answer</h2>
+              </div>
+              {!summaryInBody && report.summary.trim() ? (
+                <div className="report-summary">
+                  <RichText
+                    text={report.summary}
+                    sources={report.sources}
+                    onOpen={setSourceId}
+                  />
+                </div>
+              ) : null}
+              <div className="report-body">
+                {report.blocks.map((block, index) => (
+                  <ReportSection
+                    key={
+                      block.type === "heading"
+                        ? block.id || `heading-${index}`
+                        : `${block.type}-${index}`
+                    }
+                    block={block}
+                    sources={report.sources}
+                    onOpen={setSourceId}
+                  />
+                ))}
+              </div>
+            </section>
+
             {report.sources.length > 0 ? (
               <section className="sources-strip" aria-labelledby="sources-strip-heading">
                 <div className="report-section-label">
@@ -182,36 +212,6 @@ export function SharedReportView({ token }: { token: string }) {
             ) : (
               <EmptyState title="No sources" body="This shared report has no cited sources." />
             )}
-
-            <section className="answer-section" aria-labelledby="answer-heading">
-              <div className="report-section-label">
-                <FileText aria-hidden="true" width={15} height={15} />
-                <h2 id="answer-heading">Answer</h2>
-              </div>
-              {!summaryInBody && report.summary.trim() ? (
-                <div className="report-summary">
-                  <RichText
-                    text={report.summary}
-                    sources={report.sources}
-                    onOpen={setSourceId}
-                  />
-                </div>
-              ) : null}
-              <div className="report-body">
-                {report.blocks.map((block, index) => (
-                  <ReportSection
-                    key={
-                      block.type === "heading"
-                        ? block.id || `heading-${index}`
-                        : `${block.type}-${index}`
-                    }
-                    block={block}
-                    sources={report.sources}
-                    onOpen={setSourceId}
-                  />
-                ))}
-              </div>
-            </section>
           </div>
 
           <aside className="rail-card" aria-label="Report notes">

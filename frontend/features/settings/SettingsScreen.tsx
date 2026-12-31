@@ -144,7 +144,7 @@ export function SettingsScreen() {
               </button>
             </div>
 
-            <dl className="kv" style={{ marginTop: 14, gridTemplateColumns: "180px 1fr" }}>
+            <dl className="kv kv-wide">
               <dt>Role</dt>
               <dd>
                 {isAdmin
@@ -335,7 +335,7 @@ export function SettingsScreen() {
           <p className="body-copy" style={{ marginTop: 6 }}>
             Choose a model in the Research composer before starting a run. Stronger models produce better research plans and more thorough cited reports, at higher token cost and slower speed. Unspecified runs fall back to the server default (gpt-4o-mini). Demo mode simulates all model calls.
           </p>
-          <dl className="kv" style={{ marginTop: 12, gridTemplateColumns: "180px 1fr" }}>
+          <dl className="kv kv-wide">
             {modelOptions.flatMap((option) => [
               <dt key={`${option.value}-k`}>{option.value}</dt>,
               <dd key={`${option.value}-v`}>{option.note}</dd>,
@@ -348,7 +348,7 @@ export function SettingsScreen() {
           <h2 className="section-heading" style={{ marginTop: 6 }}>
             Shortcuts
           </h2>
-          <dl className="kv" style={{ marginTop: 12, gridTemplateColumns: "180px 1fr" }}>
+          <dl className="kv kv-wide">
             {shortcuts.flatMap(([key, action]) => [
               <dt key={`${key}-k`}>{key}</dt>,
               <dd key={`${key}-v`}>{action}</dd>,
