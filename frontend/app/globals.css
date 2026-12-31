@@ -3524,7 +3524,7 @@ ol.dossier-list {
     min-width: 0;
   }
 
-  .crumbs .crumb:not(:last-of-type) {
+  .crumbs .crumb:not(:first-of-type):not(:last-of-type) {
     display: none;
   }
 
@@ -3555,6 +3555,31 @@ ol.dossier-list {
     flex-direction: column;
     align-items: stretch;
     gap: 4px;
+    min-width: 0;
+  }
+
+  .composer-pill-group {
+    grid-column: 1 / -1;
+  }
+
+  .composer-pill-group [data-slot="segmented-control"] {
+    width: 100%;
+  }
+
+  .composer-pill-group [data-slot="segmented-control-item"] {
+    flex: 1;
+    min-height: var(--touch-min);
+  }
+
+  .filters {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .filter-search,
+  .filters .field,
+  .filters [data-slot="select-trigger"] {
+    width: 100%;
     min-width: 0;
   }
 
@@ -5314,6 +5339,14 @@ textarea.plan-input {
     padding: 22px;
   }
 
+  .landing-nav {
+    gap: 8px;
+  }
+
+  .landing-billing-link {
+    display: none;
+  }
+
   .toast-viewport {
     left: 12px;
     right: 12px;
@@ -6792,6 +6825,12 @@ textarea.plan-input {
   gap: 12px;
 }
 
+@media (max-width: 1023px) {
+  .run-card-list {
+    display: flex;
+  }
+}
+
 .run-card {
   display: flex;
   flex-direction: column;
@@ -6850,6 +6889,12 @@ textarea.plan-input {
   position: relative;
 }
 
+@media (max-width: 1023px) {
+  .landing-nav-menu {
+    display: block;
+  }
+}
+
 .landing-nav-menu > summary {
   list-style: none;
   cursor: pointer;
@@ -6888,6 +6933,12 @@ textarea.plan-input {
   color: var(--text-secondary);
   font-size: 13px;
   border-bottom: 1px solid var(--border-subtle);
+}
+
+@media (max-width: 1023px) {
+  .review-phone-hint {
+    display: block;
+  }
 }
 
 .dialog-title-row {

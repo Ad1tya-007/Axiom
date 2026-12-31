@@ -65,7 +65,7 @@ export default function PricingPage() {
                     Admin
                   </span>
                 ) : null}
-                <Link href="/settings" className="btn btn-sm">
+                <Link href="/settings" className="btn btn-sm landing-billing-link">
                   Billing settings
                 </Link>
                 <Link href="/research" className="btn btn-primary btn-sm">
