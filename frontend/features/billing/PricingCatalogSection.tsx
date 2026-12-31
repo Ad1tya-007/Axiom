@@ -164,8 +164,8 @@ export function PricingCatalogSection({ compact = false }: PricingCatalogSection
           {!compact ? (
             <p className="body-copy" style={{ marginTop: 8, maxWidth: "60ch" }}>
               Every account includes free monthly runs with no credit card required. Upgrade to Pro
-              for 50 monthly runs, flagship models (gpt-4o & gpt-4.1), and extended 60-call
-              budgets—or add never-expiring top-up packs whenever you need burst capacity.
+              for 50 monthly runs, flagship models (gpt-4o & gpt-4.1), and up to 60 searches
+              per run—or add never-expiring top-up packs whenever you need extra runs.
             </p>
           ) : null}
         </div>

@@ -36,7 +36,7 @@ export const DEFAULT_BILLING_CATALOG: BillingCatalog = {
       tier: "pro",
       name: "Pro",
       description:
-        "High-capacity research with flagship models and extended tool budgets.",
+        "High-capacity research with flagship models and a larger search budget.",
       monthlyRuns: 50,
       monthlyPriceCents: 1900,
       annualPriceCents: 19000,

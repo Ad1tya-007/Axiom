@@ -31,7 +31,7 @@ const pipelineStages = [
   {
     step: "03",
     name: "Research",
-    detail: "Parallel tool calls with replay",
+    detail: "Search sources and keep finished work",
     status: "completed" as const,
   },
   {
@@ -77,11 +77,11 @@ const pillars = [
     id: "traceability",
     eyebrow: "03 · Sources and review",
     icon: FileSearch,
-    title: "Trace every claim back to its source and tool call",
+    title: "Trace every claim back to its source",
     body: "See where every claim came from: quoted sources, critic checks, and your approval notes. Download a Markdown report, plus a detailed run log if you need it.",
     specs: [
       "Inline citations linked to verified source excerpts",
-      "Complete tool-call latency, cache, and policy audit",
+      "A detailed run log when you need the search history",
       "One-click Markdown report downloads",
     ],
   },
@@ -253,8 +253,8 @@ export function LandingHome() {
                 </h2>
                 <p className="body-copy" style={{ marginTop: 8, maxWidth: "56ch" }}>
                   {signedIn
-                    ? "Launch a new multi-agent investigation, inspect active execution graphs, or download verified Markdown reports and traces."
-                    : "Create a free account to run private investigations, steer research plans, and inspect every citation and tool call."}
+                    ? "Start a new investigation, check a run in progress, or download a cited Markdown report."
+                    : "Create a free account to run private investigations, steer research plans, and inspect every citation."}
                 </p>
               </div>
               <div className="landing-cta-row">

@@ -83,7 +83,7 @@ export function PublicShell({
                   </span>
                 ) : null}
                 {current === "pricing" ? (
-                  <Link href="/settings" className="btn btn-sm">
+                  <Link href="/settings" className="btn btn-sm landing-billing-link">
                     Billing settings
                   </Link>
                 ) : null}

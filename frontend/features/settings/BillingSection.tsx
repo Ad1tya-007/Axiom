@@ -378,7 +378,7 @@ export function BillingSection() {
               <div>
                 <h3 className="section-heading">Upgrade to Pro</h3>
                 <p className="meta" style={{ margin: "3px 0 0" }}>
-                  {proPlan.monthlyRuns} runs/period, gpt-4o & gpt-4.1, and 60-call extended budgets.
+                  {proPlan.monthlyRuns} runs/period, gpt-4o & gpt-4.1, and up to 60 searches per run.
                 </p>
               </div>
               <div className="billing-btn-group">
