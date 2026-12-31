@@ -97,7 +97,7 @@ export function PublicShell({
                 <Link href="/pricing" className="btn btn-sm public-pricing-link">
                   Pricing
                 </Link>
-                <Link href="/login" className="btn btn-sm">
+                <Link href="/login" className="btn btn-sm landing-signin-link">
                   Sign in
                 </Link>
                 <Link href="/signup" className="btn btn-primary btn-sm">

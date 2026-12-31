@@ -5354,8 +5354,14 @@ textarea.plan-input {
     gap: 8px;
   }
 
-  .landing-billing-link {
+  .landing-billing-link,
+  .landing-signin-link {
     display: none;
+  }
+
+  .landing-nav-actions .btn,
+  .landing-nav-menu > summary {
+    white-space: nowrap;
   }
 
   .toast-viewport {
