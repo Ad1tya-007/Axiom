@@ -124,56 +124,9 @@ export function ReportLayout({ runId }: { runId: string }) {
               followUpContext={report.followUpContext ?? run.followUpContext}
             />
             <div className="report-actions print-hide">
-              <Link className="btn btn-sm" href={`/runs/${run.id}`}>
-                <Waypoints aria-hidden="true" />
-                Execution graph
-              </Link>
-              {(report.parentRun ?? run.parentRun)?.hasReport || report.parentRunId || run.parentRunId ? (
-                <Link
-                  className="btn btn-sm"
-                  href={compareHref(
-                    run.id,
-                    (report.parentRun ?? run.parentRun)?.id ?? report.parentRunId ?? run.parentRunId ?? '',
-                  )}>
-                  <GitCompare aria-hidden="true" />
-                  Compare with parent
-                </Link>
-              ) : null}
-              {(report.followUps ?? run.followUps ?? [])
-                .filter((child) => child.hasReport)
-                .slice(0, 1)
-                .map((child) => (
-                  <Link key={child.id} className="btn btn-sm" href={compareHref(run.id, child.id)}>
-                    <GitCompare aria-hidden="true" />
-                    Compare with follow-up
-                  </Link>
-                ))}
-              <SharePopover runId={run.id} announce={announce} />
-              <Tooltip>
-                <TooltipTrigger
-                  className="btn btn-sm"
-                  onClick={() => {
-                    void fetchRunReportMarkdown(run.id).then(
-                      (markdown) => navigator.clipboard.writeText(markdown),
-                    ).then(
-                      () => announce('Copied resolved Markdown.'),
-                      () => announce('Markdown could not be copied.'),
-                    );
-                  }}>
-                  <Copy aria-hidden="true" />
-                  Copy Markdown
-                </TooltipTrigger>
-                <TooltipContent>
-                  Copies Markdown with numbered citation links and a References footer.
-                </TooltipContent>
-              </Tooltip>
-              <Link className="btn btn-sm" href={rerunHref(run.id)}>
-                <RotateCcw aria-hidden="true" />
-                Re-run with changes
-              </Link>
               <button
                 type="button"
-                className="btn btn-sm"
+                className="btn btn-primary"
                 onClick={() => {
                   scrollFollowUpComposerIntoView();
                   const input = document.getElementById('follow-up-question');
@@ -182,65 +135,87 @@ export function ReportLayout({ runId }: { runId: string }) {
                 <GitBranch aria-hidden="true" />
                 Continue / Follow up
               </button>
-              <Tooltip>
-                <TooltipTrigger
-                  className="btn btn-sm"
-                  onClick={() => {
-                    void downloadRunReport(run.id).then(
-                      () => announce('Downloaded the report.'),
-                      () => announce('The report could not be downloaded.'),
-                    );
-                  }}>
-                  <Download aria-hidden="true" />
-                  Download Markdown
-                </TooltipTrigger>
-                <TooltipContent>
-                  Downloads Markdown with numbered citation links and a References footer.
-                </TooltipContent>
-              </Tooltip>
-              <Tooltip>
-                <TooltipTrigger
-                  className="btn btn-sm"
-                  onClick={() => window.print()}>
-                  <Printer aria-hidden="true" />
-                  Print / Export PDF
-                </TooltipTrigger>
-                <TooltipContent>
-                  Opens the browser print dialog for a clean PDF export.
-                </TooltipContent>
-              </Tooltip>
+              <SharePopover runId={run.id} announce={announce} />
+              <details className="report-more">
+                <summary className="btn">More actions</summary>
+                <div className="report-more-menu">
+                  <Link className="btn btn-sm" href={`/runs/${run.id}`}>
+                    <Waypoints aria-hidden="true" />
+                    Execution graph
+                  </Link>
+                  {(report.parentRun ?? run.parentRun)?.hasReport || report.parentRunId || run.parentRunId ? (
+                    <Link
+                      className="btn btn-sm"
+                      href={compareHref(
+                        run.id,
+                        (report.parentRun ?? run.parentRun)?.id ?? report.parentRunId ?? run.parentRunId ?? '',
+                      )}>
+                      <GitCompare aria-hidden="true" />
+                      Compare with parent
+                    </Link>
+                  ) : null}
+                  {(report.followUps ?? run.followUps ?? [])
+                    .filter((child) => child.hasReport)
+                    .slice(0, 1)
+                    .map((child) => (
+                      <Link key={child.id} className="btn btn-sm" href={compareHref(run.id, child.id)}>
+                        <GitCompare aria-hidden="true" />
+                        Compare with follow-up
+                      </Link>
+                    ))}
+                  <Link className="btn btn-sm" href={rerunHref(run.id)}>
+                    <RotateCcw aria-hidden="true" />
+                    Re-run with changes
+                  </Link>
+                  <Tooltip>
+                    <TooltipTrigger
+                      className="btn btn-sm"
+                      onClick={() => {
+                        void fetchRunReportMarkdown(run.id).then(
+                          (markdown) => navigator.clipboard.writeText(markdown),
+                        ).then(
+                          () => announce('Copied resolved Markdown.'),
+                          () => announce('Markdown could not be copied.'),
+                        );
+                      }}>
+                      <Copy aria-hidden="true" />
+                      Copy Markdown
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      Copies Markdown with numbered citation links and a References footer.
+                    </TooltipContent>
+                  </Tooltip>
+                  <Tooltip>
+                    <TooltipTrigger
+                      className="btn btn-sm"
+                      onClick={() => {
+                        void downloadRunReport(run.id).then(
+                          () => announce('Downloaded the report.'),
+                          () => announce('The report could not be downloaded.'),
+                        );
+                      }}>
+                      <Download aria-hidden="true" />
+                      Download Markdown
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      Downloads Markdown with numbered citation links and a References footer.
+                    </TooltipContent>
+                  </Tooltip>
+                  <Tooltip>
+                    <TooltipTrigger
+                      className="btn btn-sm"
+                      onClick={() => window.print()}>
+                      <Printer aria-hidden="true" />
+                      Print / Export PDF
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      Opens the browser print dialog for a clean PDF export.
+                    </TooltipContent>
+                  </Tooltip>
+                </div>
+              </details>
             </div>
           </header>
-
-          {report.sources.length > 0 ? (
-            <section className="sources-strip" aria-labelledby="sources-strip-heading">
-              <div className="report-section-label">
-                <BookOpen aria-hidden="true" width={15} height={15} />
-                <h2 id="sources-strip-heading">Sources</h2>
-                <span className="count-pill">{report.sources.length}</span>
-              </div>
-              <div className="source-cards-grid">
-                {report.sources.map((item, index) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className="source-card"
-                    onClick={() => setSourceId(item.id)}>
-                    <span className="source-card-title">{item.title}</span>
-                    <span className="source-card-foot">
-                      <span className="source-card-domain">
-                        <span className="source-monogram" aria-hidden="true">
-                          {(item.domain || item.publisher || '?').slice(0, 1).toUpperCase()}
-                        </span>
-                        <span className="source-domain-text">{item.domain}</span>
-                      </span>
-                      <span className="source-index">{index + 1}</span>
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </section>
-          ) : null}
 
           <section className="answer-section" aria-labelledby="answer-heading">
             <div className="report-section-label">
@@ -281,6 +256,36 @@ export function ReportLayout({ runId }: { runId: string }) {
               seedQuestion={followUpSeed}
             />
           </section>
+
+          {report.sources.length > 0 ? (
+            <section className="sources-strip" aria-labelledby="sources-strip-heading">
+              <div className="report-section-label">
+                <BookOpen aria-hidden="true" width={15} height={15} />
+                <h2 id="sources-strip-heading">Sources</h2>
+                <span className="count-pill">{report.sources.length}</span>
+              </div>
+              <div className="source-cards-grid">
+                {report.sources.map((item, index) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="source-card"
+                    onClick={() => setSourceId(item.id)}>
+                    <span className="source-card-title">{item.title}</span>
+                    <span className="source-card-foot">
+                      <span className="source-card-domain">
+                        <span className="source-monogram" aria-hidden="true">
+                          {(item.domain || item.publisher || '?').slice(0, 1).toUpperCase()}
+                        </span>
+                        <span className="source-domain-text">{item.domain}</span>
+                      </span>
+                      <span className="source-index">{index + 1}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          ) : null}
         </div>
 
         <aside className="rail-card" aria-label="Report notes">

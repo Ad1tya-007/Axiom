@@ -210,7 +210,7 @@ export function FollowUpComposer({
         <div className="composer-row">
           <div className="composer-controls">
             <div className="composer-pill-group">
-              <span className="sr-only" id="follow-up-depth-label">
+              <span className="composer-control-label" id="follow-up-depth-label">
                 Depth
               </span>
               <SegmentedControl
@@ -226,7 +226,7 @@ export function FollowUpComposer({
             </div>
 
             <div className="composer-select">
-              <span className="sr-only" id="follow-up-budget-label">
+              <span className="composer-control-label" id="follow-up-budget-label">
                 Budget
               </span>
               <Select
@@ -251,7 +251,7 @@ export function FollowUpComposer({
             </div>
 
             <div className="composer-select">
-              <span className="sr-only" id="follow-up-model-label">
+              <span className="composer-control-label" id="follow-up-model-label">
                 Model
               </span>
               <Select

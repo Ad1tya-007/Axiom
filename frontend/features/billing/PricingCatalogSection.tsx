@@ -348,7 +348,7 @@ export function PricingCatalogSection({ compact = false }: PricingCatalogSection
               </div>
               <div>
                 {!signedIn ? (
-                  <Link href="/signup?next=/pricing" className="btn btn-sm">
+                  <Link href="/signup?next=/pricing" className="btn btn-sm pricing-pack-btn">
                     Sign up to buy
                   </Link>
                 ) : isAdmin ? (
@@ -356,7 +356,7 @@ export function PricingCatalogSection({ compact = false }: PricingCatalogSection
                 ) : (
                   <button
                     type="button"
-                    className="btn btn-sm"
+                    className="btn btn-sm pricing-pack-btn"
                     disabled={busyKey !== null || !pack.available}
                     onClick={() => void handleBuyPack(pack.code)}
                   >

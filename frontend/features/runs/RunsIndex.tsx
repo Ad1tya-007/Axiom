@@ -219,7 +219,7 @@ export function RunsIndex() {
           }
         />
         <div className="filters">
-          <div className="field" style={{ flex: 1, minWidth: 220 }}>
+          <div className="field filter-search">
             <label className="meta-label" htmlFor="run-search">
               Search
             </label>

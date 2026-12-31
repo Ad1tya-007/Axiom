@@ -141,13 +141,13 @@ export function TopBar() {
 
       <nav className="crumbs" aria-label="Breadcrumb">
         {crumbs.map((crumb, index) => (
-          <span key={crumb.href} style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+          <span key={crumb.href} className="crumb">
             {index > 0 ? <span className="crumb-sep" aria-hidden="true">/</span> : null}
             {index === crumbs.length - 1 ? (
               <span
                 aria-current="page"
                 title={"title" in crumb ? crumb.title : undefined}
-                style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                className="crumb-current"
               >
                 {crumb.label}
               </span>
@@ -205,8 +205,7 @@ function breadcrumb(pathname: string, run?: Run) {
     const question = formatPromptSnippet(run.question, 48);
     return [
       { href: "/runs", label: "Runs" },
-      { href: `/runs/${run.id}`, label: "Execution" },
-      { href: pathname, label: question, title: run.question },
+      { href: `/runs/${run.id}`, label: question, title: run.question },
     ];
   }
   if (pathname.startsWith("/runs/")) {

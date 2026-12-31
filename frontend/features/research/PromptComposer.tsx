@@ -603,7 +603,7 @@ export function PromptComposer({
         <div className="composer-row">
           <div className="composer-controls">
             <div className="composer-pill-group">
-              <span className="sr-only" id="depth-label">Depth</span>
+              <span className="composer-control-label" id="depth-label">Depth</span>
               <SegmentedControl
                 aria-labelledby="depth-label"
                 value={depth}
@@ -623,7 +623,7 @@ export function PromptComposer({
             </div>
 
             <div className="composer-select">
-              <span className="sr-only" id="source-label">Sources</span>
+              <span className="composer-control-label" id="source-label">Sources</span>
               <Select
                 value={sources}
                 onValueChange={(value) => {
@@ -650,7 +650,7 @@ export function PromptComposer({
             </div>
 
             <div className="composer-select">
-              <span className="sr-only" id="budget-label">Budget</span>
+              <span className="composer-control-label" id="budget-label">Budget</span>
               <Select
                 value={budget}
                 onValueChange={(value) => {
@@ -679,7 +679,7 @@ export function PromptComposer({
             </div>
 
             <div className="composer-select">
-              <span className="sr-only" id="model-label">Model</span>
+              <span className="composer-control-label" id="model-label">Model</span>
               <Select
                 value={model}
                 onValueChange={(value) => {

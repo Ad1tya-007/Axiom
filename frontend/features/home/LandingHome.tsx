@@ -114,6 +114,15 @@ export function LandingHome() {
             <a href="#traceability">Traceability</a>
             <a href="#pricing">Pricing</a>
           </nav>
+          <details className="landing-nav-menu">
+            <summary className="btn btn-sm">Menu</summary>
+            <nav className="landing-nav-menu-panel" aria-label="Overview">
+              <a href="#workflow">Workflow</a>
+              <a href="#gates">Approval gates</a>
+              <a href="#traceability">Traceability</a>
+              <a href="#pricing">Pricing</a>
+            </nav>
+          </details>
 
           <div className="landing-nav-actions">
             <button

@@ -137,6 +137,10 @@ export function ReviewWorkspace({ runId }: { runId: string }) {
         </div>
       </header>
 
+      <p className="review-phone-hint">
+        Review the details below, then use the actions at the bottom of the screen to approve or ask for changes.
+      </p>
+
       <div className="review-workspace-body">
         <div className="review-main">
           {isPlanApproval ? (

@@ -179,7 +179,7 @@ export function RunWorkspace({
             <h1>{run.question}</h1>
             <div className="run-meta">
               <StatusBadge status={run.status} />
-              <span className="meta">{run.id}</span>
+              <span className="meta run-id">{run.id}</span>
               <span className="meta">{formatConfig(run.config)}</span>
               {toolCalls != null && toolCallCap != null ? (
                 <span className={`meta run-budget-pill${budgetHigh ? " is-warning" : ""}`}>
@@ -258,14 +258,7 @@ export function RunWorkspace({
               <Link className="btn btn-primary" href={`/runs/${run.id}/report`}>
                 Open report
               </Link>
-            ) : (
-              <Tooltip>
-                <TooltipTrigger className="btn" aria-disabled="true">
-                  Open report
-                </TooltipTrigger>
-                <TooltipContent>No report exists for this run yet.</TooltipContent>
-              </Tooltip>
-            )}
+            ) : null}
             <DropdownMenu
               items={[
                 ...collapsedControls,
