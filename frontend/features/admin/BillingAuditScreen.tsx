@@ -233,7 +233,8 @@ export function BillingAuditScreen() {
   const configuredPrices = overview ? countConfiguredPrices(overview.config) : 0;
 
   return (
-    <div className="page-wrap">
+    <div className="page">
+      <div className="page-wide stack">
       <PageHeader
         title="Billing Audit"
         subtitle="Inspect subscription accounts, top-up credit ledger balances, and Stripe webhook deliveries without exposing secrets."
@@ -698,6 +699,7 @@ export function BillingAuditScreen() {
           </button>
         </div>
       ) : null}
+      </div>
     </div>
   );
 }

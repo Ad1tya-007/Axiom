@@ -38,7 +38,7 @@ const GraphCanvas = dynamic(
 );
 
 function subscribeWide(onChange: () => void) {
-  const media = window.matchMedia("(min-width: 1100px)");
+  const media = window.matchMedia("(min-width: 1024px)");
   media.addEventListener("change", onChange);
   return () => media.removeEventListener("change", onChange);
 }
@@ -60,7 +60,7 @@ export function RunWorkspace({
   const [inspectOpen, setInspectOpen] = useState(false);
   const wide = useSyncExternalStore(
     subscribeWide,
-    () => window.matchMedia("(min-width: 1100px)").matches,
+    () => window.matchMedia("(min-width: 1024px)").matches,
     () => true,
   );
   const watchRun = workspace.watchRun;
