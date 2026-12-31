@@ -368,7 +368,7 @@ function BudgetCard({
           </p>
         </>
       ) : (
-        <p className="meta">Tool-call budget is not available for this run yet.</p>
+        <p className="meta">Search budget is not available for this run yet.</p>
       )}
     </section>
   );

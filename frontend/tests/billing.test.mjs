@@ -170,7 +170,7 @@ test("composer preview reports caps, bands, quota, and primary action changes", 
   assert.equal(healthy.seedLabel, "1 seed");
   assert.equal(healthy.primaryAction.kind, "start");
   assert.equal(healthy.primaryAction.label, "Start research");
-  assert.match(healthy.shortCopy, /30-call cap/);
+  assert.match(healthy.shortCopy, /30 searches/);
   assert.match(healthy.shortCopy, /2 top-up credits/);
 
   const locked = buildComposerPreview({
@@ -182,7 +182,7 @@ test("composer preview reports caps, bands, quota, and primary action changes", 
   });
   assert.deepEqual(locked.lockedWarnings, [
     "gpt-4.1 requires Pro",
-    "Extended 60-call budget requires Pro",
+    "Extended 60-search budget requires Pro",
   ]);
   assert.equal(locked.primaryAction.kind, "upgrade");
   assert.equal(locked.primaryAction.label, "Upgrade to start");
@@ -240,7 +240,7 @@ test("composer preview reports caps, bands, quota, and primary action changes", 
     summary: { ...freeSummary, billingEnabled: false },
   });
   assert.equal(disabled.billingEnforced, false);
-  assert.equal(disabled.remainingRunsLabel, "Quota enforcement off");
+  assert.equal(disabled.remainingRunsLabel, "Run limits are off");
   assert.equal(disabled.primaryAction.kind, "start");
   assert.deepEqual(disabled.lockedWarnings, []);
 });

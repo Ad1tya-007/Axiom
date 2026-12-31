@@ -41,7 +41,7 @@ export function TopBar() {
         <DrawerBackdrop />
         <DrawerContent className="mobile-nav-drawer">
           <DrawerTitle className="sr-only">Navigation</DrawerTitle>
-          <div className="drawer-header-row" style={{ marginBottom: 12 }}>
+          <div className="drawer-header-row">
             <Link href="/research" className="brand" onClick={() => setNavOpen(false)}>
               <Mark className="brand-mark" />
               <span className="brand-copy">
@@ -86,7 +86,7 @@ export function TopBar() {
               );
             })}
           </nav>
-          <div className="sidebar-foot" style={{ marginTop: "auto", paddingTop: 16 }}>
+          <div className="sidebar-foot drawer-foot">
             <button
               type="button"
               className="nav-link sidebar-action-btn"
@@ -96,7 +96,7 @@ export function TopBar() {
               <span>{isDark ? "Light mode" : "Dark mode"}</span>
             </button>
             {user ? (
-              <div className="sidebar-account" style={{ marginTop: 4 }}>
+              <div className="sidebar-account">
                 <Link
                   href="/settings"
                   className="sidebar-account-link"
@@ -127,7 +127,7 @@ export function TopBar() {
               </div>
             ) : null}
             {showDemo ? (
-              <p className="demo-chip" style={{ marginTop: 4 }}>
+              <p className="demo-chip">
                 <span className="demo-dot" aria-hidden="true" />
                 <span className="demo-chip-copy">
                   <span className="demo-chip-title">Demo mode</span>

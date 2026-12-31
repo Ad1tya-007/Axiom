@@ -266,8 +266,8 @@ export function BillingSection() {
 
       {summary && !summary.billingEnabled ? (
         <p className="banner banner-info" style={{ marginTop: 12, marginBottom: 0 }}>
-          Billing enforcement is currently disabled in this environment (`BILLING_ENABLED=false`).
-          All models and unlimited runs are active for testing.
+          Billing is turned off in this environment. All models and unlimited runs are available
+          while you try the product.
         </p>
       ) : null}
 
@@ -349,7 +349,7 @@ export function BillingSection() {
               {summary.usage.unlimited
                 ? isAdmin
                   ? "Administrator accounts bypass run quotas and model/budget limits."
-                  : "Quota enforcement is off in this environment."
+                  : "Run limits are off in this environment."
                 : `Resets ${formatDate(summary.usage.periodEnd)} · ${summary.usage.remainingIncluded ?? 0} remaining`}
             </p>
           </div>

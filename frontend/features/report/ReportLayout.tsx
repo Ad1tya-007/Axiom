@@ -325,7 +325,7 @@ export function ReportLayout({ runId }: { runId: string }) {
             <div className="provenance-card-head">
               <ShieldCheck aria-hidden="true" width={14} height={14} />
               <p className="meta-label" style={{ margin: 0 }}>
-                Provenance &amp; approval
+                Approval record
               </p>
             </div>
             {report.approvalAudit ? (
@@ -383,7 +383,7 @@ export function ReportLayout({ runId }: { runId: string }) {
                 );
               }}>
               <Download aria-hidden="true" width={13} height={13} />
-              Download trace (JSON)
+              Download run log
             </button>
           </div>
 
