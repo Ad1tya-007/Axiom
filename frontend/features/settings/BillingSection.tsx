@@ -266,8 +266,8 @@ export function BillingSection() {
 
       {summary && !summary.billingEnabled ? (
         <p className="banner banner-info" style={{ marginTop: 12, marginBottom: 0 }}>
-          Billing enforcement is currently disabled in this environment (`BILLING_ENABLED=false`).
-          All models and unlimited runs are active for testing.
+          Billing is turned off in this environment. All models and unlimited runs are available
+          while you try the product.
         </p>
       ) : null}
 
@@ -349,7 +349,7 @@ export function BillingSection() {
               {summary.usage.unlimited
                 ? isAdmin
                   ? "Administrator accounts bypass run quotas and model/budget limits."
-                  : "Quota enforcement is off in this environment."
+                  : "Run limits are off in this environment."
                 : `Resets ${formatDate(summary.usage.periodEnd)} · ${summary.usage.remainingIncluded ?? 0} remaining`}
             </p>
           </div>
@@ -378,7 +378,7 @@ export function BillingSection() {
               <div>
                 <h3 className="section-heading">Upgrade to Pro</h3>
                 <p className="meta" style={{ margin: "3px 0 0" }}>
-                  {proPlan.monthlyRuns} runs/period, gpt-4o & gpt-4.1, and 60-call extended budgets.
+                  {proPlan.monthlyRuns} runs/period, gpt-4o & gpt-4.1, and up to 60 searches per run.
                 </p>
               </div>
               <div className="billing-btn-group">

@@ -13,10 +13,8 @@ export function EmptyState({
     <div className="empty panel">
       <p className="meta-label">Nothing to show</p>
       <h2>{title}</h2>
-      <p className="body-copy" style={{ marginTop: 6, maxWidth: "62ch" }}>
-        {body}
-      </p>
-      {action ? <div style={{ marginTop: 14 }}>{action}</div> : null}
+      <p className="body-copy empty-copy">{body}</p>
+      {action ? <div className="empty-action">{action}</div> : null}
     </div>
   );
 }

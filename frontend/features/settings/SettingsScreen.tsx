@@ -129,7 +129,7 @@ export function SettingsScreen() {
                       )}
                     </span>
                   </div>
-                  <p className="meta" style={{ marginTop: 2 }}>
+                  <p className="meta settings-email">
                     {user.email}
                   </p>
                 </div>

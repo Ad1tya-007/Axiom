@@ -349,7 +349,7 @@ export function deriveInvestigationProgress(
 export function formatRemainingBudget(progress: InvestigationProgress): string {
   if (progress.remainingToolBudget == null || progress.toolCallCap == null) {
     const budget = progress.toolCallCap;
-    return budget != null ? `${budget} call cap` : "Budget unavailable";
+    return budget != null ? `${budget} searches` : "Budget unavailable";
   }
-  return `${progress.remainingToolBudget} of ${progress.toolCallCap} calls left`;
+  return `${progress.remainingToolBudget} of ${progress.toolCallCap} searches left`;
 }

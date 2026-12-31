@@ -7,6 +7,7 @@ import { Waypoints } from "lucide-react";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { LoadingSkeleton } from "@/components/ui/LoadingSkeleton";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { compareHref } from "@/lib/run-actions";
 import {
@@ -177,16 +178,12 @@ export function ReportCompare({ runId }: { runId: string }) {
 
   return (
     <div className="page compare-page">
-      <header className="compare-header">
-        <div>
-          <p className="meta-label">Report comparison</p>
-          <h1 className="page-title">Compare investigations</h1>
-          <p className="page-sub">
-            Side-by-side view of model, budget, citation coverage, critic counts, sources, and
-            aligned report sections.
-          </p>
-        </div>
-        <div className="compare-switcher">
+      <PageHeader
+        eyebrow="Report comparison"
+        title="Compare investigations"
+        subtitle="Side-by-side view of model, budget, citation coverage, critic counts, sources, and aligned report sections."
+        actions={
+          <div className="compare-switcher">
           {parentId && parentId !== otherId ? (
             <Link className="btn btn-sm" href={compareHref(run.id, parentId)}>
               Compare with parent
@@ -199,8 +196,9 @@ export function ReportCompare({ runId }: { runId: string }) {
                 Compare with follow-up
               </Link>
             ))}
-        </div>
-      </header>
+          </div>
+        }
+      />
 
       <div className="compare-columns">
         <CompareColumn run={run} report={leftReport} sideLabel="This run" />

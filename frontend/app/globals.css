@@ -579,10 +579,17 @@ html[data-sidebar="collapsed"] .rail-sidebar {
 
 .home-stage {
   width: 100%;
-  max-width: var(--width-reading);
+  max-width: var(--width-content);
   display: flex;
   flex-direction: column;
   align-items: center;
+}
+
+.home-stage .composer-wrap,
+.home-stage .home-hero,
+.home-stage .welcome-templates {
+  width: 100%;
+  max-width: var(--width-reading);
 }
 
 .home-hero {
@@ -5347,8 +5354,14 @@ textarea.plan-input {
     gap: 8px;
   }
 
-  .landing-billing-link {
+  .landing-billing-link,
+  .landing-signin-link {
     display: none;
+  }
+
+  .landing-nav-actions .btn,
+  .landing-nav-menu > summary {
+    white-space: nowrap;
   }
 
   .toast-viewport {
@@ -6967,6 +6980,44 @@ textarea.plan-input {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 18px;
+}
+
+.empty-copy {
+  margin-top: 6px;
+  max-width: 62ch;
+}
+
+.empty-action {
+  margin-top: 14px;
+}
+
+.settings-email {
+  margin-top: 2px;
+}
+
+.drawer-foot {
+  margin-top: auto;
+  padding-top: 16px;
+}
+
+.landing-footer-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.landing-footer-brand .brand-name {
+  font-size: 18px;
+}
+
+.public-pricing-link {
+  display: none;
+}
+
+@media (min-width: 1024px) {
+  .public-pricing-link {
+    display: inline-flex;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

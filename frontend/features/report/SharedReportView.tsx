@@ -245,7 +245,7 @@ export function SharedReportView({ token }: { token: string }) {
               <div className="provenance-card-head">
                 <ShieldCheck aria-hidden="true" width={14} height={14} />
                 <p className="meta-label" style={{ margin: 0 }}>
-                  Provenance &amp; approval
+                  Approval record
                 </p>
               </div>
               {report.approvalAudit ? (
@@ -332,7 +332,7 @@ function ShareHeader() {
         <Mark className="share-brand-mark" />
         <span>Axiom</span>
       </Link>
-      <span className="meta">Read-only provenance report</span>
+      <span className="meta">Read-only shared report</span>
     </header>
   );
 }

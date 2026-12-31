@@ -162,7 +162,7 @@ def present_billing_catalog(settings: Settings) -> dict[str, object]:
             {
                 "tier": "free",
                 "name": "Free",
-                "description": "Private research workspace to test durable DAG runs and approval gates.",
+                "description": "Private research workspace with plan and evidence approval.",
                 "monthlyRuns": settings.billing_free_monthly_runs,
                 "monthlyPriceCents": 0,
                 "annualPriceCents": 0,
@@ -175,15 +175,15 @@ def present_billing_catalog(settings: Settings) -> dict[str, object]:
                 "features": [
                     f"{settings.billing_free_monthly_runs} research runs per month",
                     "Fast mini models (gpt-4o-mini, gpt-4.1-mini)",
-                    "Tight (12) and Standard (30) tool-call budgets",
-                    "Two-stage plan & evidence approval gates",
-                    "Markdown report & JSON trace exports",
+                    "Tight (12) and Standard (30) search budgets",
+                    "Two-stage plan and evidence approval",
+                    "Markdown report downloads",
                 ],
             },
             {
                 "tier": "pro",
                 "name": "Pro",
-                "description": "High-capacity research with flagship models and extended tool budgets.",
+                "description": "High-capacity research with flagship models and a larger search budget.",
                 "monthlyRuns": settings.billing_pro_monthly_runs,
                 "monthlyPriceCents": monthly_cents,
                 "annualPriceCents": annual_cents,
@@ -200,7 +200,7 @@ def present_billing_catalog(settings: Settings) -> dict[str, object]:
                 "features": [
                     f"{settings.billing_pro_monthly_runs} research runs per billing period",
                     "All models including gpt-4o and gpt-4.1",
-                    "Extended tool-call budget (up to 60 calls per run)",
+                    "Extended search budget (up to 60 searches per run)",
                     "Priority self-serve invoices & billing portal",
                     "Compatible with never-expiring top-up run packs",
                 ],

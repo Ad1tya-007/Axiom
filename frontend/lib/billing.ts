@@ -14,7 +14,7 @@ export const DEFAULT_BILLING_CATALOG: BillingCatalog = {
       tier: "free",
       name: "Free",
       description:
-        "Private research workspace to test durable DAG runs and approval gates.",
+        "Private research workspace with plan and evidence approval.",
       monthlyRuns: 5,
       monthlyPriceCents: 0,
       annualPriceCents: 0,
@@ -27,16 +27,16 @@ export const DEFAULT_BILLING_CATALOG: BillingCatalog = {
       features: [
         "5 research runs per month",
         "Fast mini models (gpt-4o-mini, gpt-4.1-mini)",
-        "Tight (12) and Standard (30) tool-call budgets",
-        "Two-stage plan & evidence approval gates",
-        "Markdown report & JSON trace exports",
+        "Tight (12) and Standard (30) search budgets",
+        "Two-stage plan and evidence approval",
+        "Markdown report downloads",
       ],
     },
     {
       tier: "pro",
       name: "Pro",
       description:
-        "High-capacity research with flagship models and extended tool budgets.",
+        "High-capacity research with flagship models and a larger search budget.",
       monthlyRuns: 50,
       monthlyPriceCents: 1900,
       annualPriceCents: 19000,
@@ -49,7 +49,7 @@ export const DEFAULT_BILLING_CATALOG: BillingCatalog = {
       features: [
         "50 research runs per billing period",
         "All models including gpt-4o and gpt-4.1",
-        "Extended tool-call budget (up to 60 calls per run)",
+        "Extended search budget (up to 60 searches per run)",
         "Priority self-serve invoices & billing portal",
         "Compatible with never-expiring top-up run packs",
       ],
@@ -304,7 +304,7 @@ export function buildComposerPreview(input: ComposerPreviewInput): ComposerPrevi
   }
   if (isBudgetLockedForBilling(input.budget, summary)) {
     lockedWarnings.push(
-      `${input.budget === "extended" ? "Extended" : input.budget} ${toolCallCap}-call budget requires Pro`,
+      `${input.budget === "extended" ? "Extended" : input.budget} ${toolCallCap}-search budget requires Pro`,
     );
   }
 
@@ -314,7 +314,7 @@ export function buildComposerPreview(input: ComposerPreviewInput): ComposerPrevi
     remainingRunsLabel = "Checking quota…";
     creditBalanceLabel = "Checking credits…";
   } else if (!summary.billingEnabled) {
-    remainingRunsLabel = "Quota enforcement off";
+    remainingRunsLabel = "Run limits are off";
     creditBalanceLabel = creditLabel(summary.usage.creditBalance);
   } else if (summary.usage.unlimited) {
     remainingRunsLabel = "Unlimited runs";
@@ -392,7 +392,7 @@ export function buildComposerPreview(input: ComposerPreviewInput): ComposerPrevi
   const seedLabel =
     seedCount > 0 ? `${seedCount} seed${seedCount === 1 ? "" : "s"}` : null;
   const shortParts = [
-    `${toolCallCap}-call cap`,
+    `${toolCallCap} searches`,
     bands.label,
     remainingRunsLabel,
   ];
@@ -407,7 +407,7 @@ export function buildComposerPreview(input: ComposerPreviewInput): ComposerPrevi
     billingEnforced,
     remainingRunsLabel,
     creditBalanceLabel,
-    toolCallCapLabel: `${toolCallCap}-call cap`,
+    toolCallCapLabel: `${toolCallCap} searches`,
     seedLabel,
     costBand: bands.costBand,
     latencyBand: bands.latencyBand,
