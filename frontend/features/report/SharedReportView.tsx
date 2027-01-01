@@ -1,16 +1,23 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { BookOpen, Copy, Download, FileText, Printer, ShieldCheck } from "lucide-react";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { LoadingSkeleton } from "@/components/ui/LoadingSkeleton";
 import { PublicShell } from "@/components/shell/PublicShell";
+import { ClaimInspector } from "@/features/report/ClaimInspector";
 import { CriticVerdicts } from "@/features/report/CriticVerdicts";
-import { RichText } from "@/features/report/CitationChip";
-import { ReportSection } from "@/features/report/ReportSection";
+import { InspectableText, ReportSection } from "@/features/report/ReportSection";
 import { SourceDrawer } from "@/features/report/SourceDrawer";
+import {
+  extractReportSentences,
+  findSentenceByText,
+  inspectClaim,
+  sentencesMatchingClaim,
+} from "@/lib/claim-inspector";
 import {
   ApiError,
   downloadSharedReport,
@@ -21,12 +28,27 @@ import { formatDate, formatPercent, formatTimestamp } from "@/lib/formatters";
 import { shortHash } from "@/lib/trace-format";
 import type { SharedReport } from "@/lib/types";
 
+function subscribeCompact(onChange: () => void) {
+  const media = window.matchMedia("(max-width: 1023px)");
+  media.addEventListener("change", onChange);
+  return () => media.removeEventListener("change", onChange);
+}
+
 export function SharedReportView({ token }: { token: string }) {
+  const searchParams = useSearchParams();
   const [report, setReport] = useState<SharedReport | null>(null);
   const [sourceId, setSourceId] = useState<string | null>(null);
+  const [selectedSentence, setSelectedSentence] = useState<string | null>(null);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(true);
+  const compact = useSyncExternalStore(
+    subscribeCompact,
+    () => window.matchMedia("(max-width: 1023px)").matches,
+    () => false,
+  );
+  const requestedClaim = searchParams.get("claim")?.trim() || "";
 
   useEffect(() => {
     let cancelled = false;
@@ -52,6 +74,19 @@ export function SharedReportView({ token }: { token: string }) {
       cancelled = true;
     };
   }, [token]);
+
+  const sentences = useMemo(
+    () => (report ? extractReportSentences(report) : []),
+    [report],
+  );
+
+  useEffect(() => {
+    if (!requestedClaim || selectedSentence) return;
+    const match = findSentenceByText(sentences, requestedClaim);
+    if (!match) return;
+    setSelectedSentence(match.text);
+    setInspectorOpen(true);
+  }, [requestedClaim, selectedSentence, sentences]);
 
   async function copyMarkdown() {
     try {
@@ -97,6 +132,28 @@ export function SharedReportView({ token }: { token: string }) {
   }
 
   const source = report.sources.find((item) => item.id === sourceId) ?? null;
+  const inspection = selectedSentence
+    ? inspectClaim({
+        sentence:
+          findSentenceByText(sentences, selectedSentence) ?? {
+            id: "selected",
+            text: selectedSentence,
+            sectionId: "body",
+            sectionLabel: "Report",
+          },
+        report,
+      })
+    : null;
+
+  function inspectSentence(text: string) {
+    setSelectedSentence(text);
+    setInspectorOpen(true);
+  }
+
+  function inspectGap(claim: string) {
+    const matches = sentencesMatchingClaim(sentences, claim);
+    inspectSentence(matches[0]?.text ?? claim);
+  }
   const coverage = report.citationCoverage;
   const coverageRatio =
     coverage.claims > 0
@@ -164,12 +221,17 @@ export function SharedReportView({ token }: { token: string }) {
                 <FileText aria-hidden="true" width={15} height={15} />
                 <h2 id="answer-heading">Answer</h2>
               </div>
+              <p className="meta claim-inspect-hint">
+                Select a sentence to inspect the passages and critic verdict behind it. Citation chips still open the source.
+              </p>
               {!summaryInBody && report.summary.trim() ? (
                 <div className="report-summary">
-                  <RichText
+                  <InspectableText
                     text={report.summary}
                     sources={report.sources}
                     onOpen={setSourceId}
+                    selectedSentence={selectedSentence}
+                    onInspect={inspectSentence}
                   />
                 </div>
               ) : null}
@@ -184,6 +246,8 @@ export function SharedReportView({ token }: { token: string }) {
                     block={block}
                     sources={report.sources}
                     onOpen={setSourceId}
+                    selectedSentence={selectedSentence}
+                    onInspect={inspectSentence}
                   />
                 ))}
               </div>
@@ -247,7 +311,15 @@ export function SharedReportView({ token }: { token: string }) {
               </p>
             </div>
 
-            <CriticVerdicts critic={report.critic} />
+            <ClaimInspector
+              inspection={inspection}
+              open={inspectorOpen}
+              onOpenChange={setInspectorOpen}
+              onOpenSource={setSourceId}
+              compact={compact}
+            />
+
+            <CriticVerdicts critic={report.critic} onInspectGap={inspectGap} />
 
             <div className="panel panel-pad provenance-card">
               <div className="provenance-card-head">

@@ -1,35 +1,73 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@ui-sdk/react/tooltip';
 import { BookOpen, Copy, Download, FileText, GitBranch, GitCompare, Printer, RotateCcw, ShieldCheck, Waypoints } from 'lucide-react';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ErrorState } from '@/components/ui/ErrorState';
 import { LoadingSkeleton } from '@/components/ui/LoadingSkeleton';
 import { StatusBadge } from '@/components/ui/StatusBadge';
+import { ClaimInspector } from '@/features/report/ClaimInspector';
 import { CriticVerdicts } from '@/features/report/CriticVerdicts';
 import { FollowUpComposer } from '@/features/report/FollowUpComposer';
-import { ReportSection } from '@/features/report/ReportSection';
-import { RichText } from '@/features/report/CitationChip';
+import { InspectableText, ReportSection } from '@/features/report/ReportSection';
 import { SharePopover } from '@/features/report/SharePopover';
 import { SourceDrawer } from '@/features/report/SourceDrawer';
 import { RunLineage } from '@/features/runs/RunLineage';
+import {
+  excludedIdsFromTrace,
+  extractReportSentences,
+  findSentenceByText,
+  inspectClaim,
+  sentencesMatchingClaim,
+} from '@/lib/claim-inspector';
 import { formatDate, formatPercent, formatTimestamp } from '@/lib/formatters';
 import { downloadRunReport, downloadRunTrace, fetchRunReportMarkdown } from '@/lib/api';
 import { compareHref, followUpDraftFromCallout, rerunHref, scrollFollowUpComposerIntoView } from '@/lib/run-actions';
 import { shortHash } from '@/lib/trace-format';
 import { useWorkspace } from '@/lib/workspace';
 
+function subscribeCompact(onChange: () => void) {
+  const media = window.matchMedia('(max-width: 1023px)');
+  media.addEventListener('change', onChange);
+  return () => media.removeEventListener('change', onChange);
+}
+
 export function ReportLayout({ runId }: { runId: string }) {
-  const { getRun, getReport, announce, watchRun, isMissing } = useWorkspace();
+  const searchParams = useSearchParams();
+  const { getRun, getReport, getTrace, announce, watchRun, isMissing } = useWorkspace();
   const run = getRun(runId);
   const report = getReport(runId);
+  const trace = getTrace(runId);
   const [sourceId, setSourceId] = useState<string | null>(null);
+  const [selectedSentence, setSelectedSentence] = useState<string | null>(null);
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const [followUpSeed, setFollowUpSeed] = useState<string | null>(null);
   const [followUpNonce, setFollowUpNonce] = useState(0);
+  const compact = useSyncExternalStore(
+    subscribeCompact,
+    () => window.matchMedia('(max-width: 1023px)').matches,
+    () => false,
+  );
+  const requestedClaim = searchParams.get('claim')?.trim() || '';
 
   useEffect(() => watchRun(runId), [runId, watchRun]);
+
+  const sentences = useMemo(
+    () => (report ? extractReportSentences(report) : []),
+    [report],
+  );
+  const excluded = useMemo(() => excludedIdsFromTrace(trace), [trace]);
+
+  useEffect(() => {
+    if (!requestedClaim || selectedSentence) return;
+    const match = findSentenceByText(sentences, requestedClaim);
+    if (!match) return;
+    setSelectedSentence(match.text);
+    setInspectorOpen(true);
+  }, [requestedClaim, selectedSentence, sentences]);
 
   const openFollowUp = useCallback(
     (kind: 'conflict' | 'limitation', body: string) => {
@@ -85,6 +123,35 @@ export function ReportLayout({ runId }: { runId: string }) {
   }
 
   const source = report.sources.find((item) => item.id === sourceId) ?? null;
+  const inspection = selectedSentence
+    ? inspectClaim({
+        sentence:
+          findSentenceByText(sentences, selectedSentence) ?? {
+            id: 'selected',
+            text: selectedSentence,
+            sectionId: 'body',
+            sectionLabel: 'Report',
+          },
+        report,
+        excludedSourceIds: excluded.sourceIds,
+        excludedEvidenceIds: excluded.evidenceIds,
+      })
+    : null;
+
+  function inspectSentence(text: string) {
+    setSelectedSentence(text);
+    setInspectorOpen(true);
+  }
+
+  function inspectGap(claim: string) {
+    const matches = sentencesMatchingClaim(sentences, claim);
+    const best = matches[0];
+    if (best) {
+      inspectSentence(best.text);
+      return;
+    }
+    inspectSentence(claim);
+  }
   const coverage = report.citationCoverage;
   const coverageRatio =
     coverage.claims > 0
@@ -223,13 +290,18 @@ export function ReportLayout({ runId }: { runId: string }) {
               <FileText aria-hidden="true" width={15} height={15} />
               <h2 id="answer-heading">Answer</h2>
             </div>
+            <p className="meta claim-inspect-hint">
+              Select a sentence to inspect the passages, critic verdict, and approval exclusions behind it. Citation chips still open the source.
+            </p>
 
             {!summaryInBody && report.summary.trim() ? (
               <div className="report-summary">
-                <RichText
+                <InspectableText
                   text={report.summary}
                   sources={report.sources}
                   onOpen={setSourceId}
+                  selectedSentence={selectedSentence}
+                  onInspect={inspectSentence}
                 />
               </div>
             ) : null}
@@ -246,6 +318,8 @@ export function ReportLayout({ runId }: { runId: string }) {
                   sources={report.sources}
                   onOpen={setSourceId}
                   onFollowUp={openFollowUp}
+                  selectedSentence={selectedSentence}
+                  onInspect={inspectSentence}
                 />
               ))}
             </div>
@@ -320,7 +394,16 @@ export function ReportLayout({ runId }: { runId: string }) {
             </p>
           </div>
 
-          <CriticVerdicts critic={report.critic} />
+          <ClaimInspector
+            inspection={inspection}
+            runId={run.id}
+            open={inspectorOpen}
+            onOpenChange={setInspectorOpen}
+            onOpenSource={setSourceId}
+            compact={compact}
+          />
+
+          <CriticVerdicts critic={report.critic} onInspectGap={inspectGap} />
 
           <div className="panel panel-pad provenance-card">
             <div className="provenance-card-head">
@@ -372,6 +455,17 @@ export function ReportLayout({ runId }: { runId: string }) {
               <p className="provenance-note">
                 <span className="meta-label">Guidance</span>
                 <span>{report.approvalAudit.note.trim()}</span>
+              </p>
+            ) : null}
+            {(report.approvalAudit?.excludedEvidenceCount ?? 0) > 0 ||
+            excluded.evidenceIds.size > 0 ? (
+              <p className="meta">
+                Approval excluded{' '}
+                {report.approvalAudit?.excludedEvidenceCount ?? excluded.evidenceIds.size}{' '}
+                {(report.approvalAudit?.excludedEvidenceCount ?? excluded.evidenceIds.size) === 1
+                  ? 'passage'
+                  : 'passages'}
+                . Inspected claims mark those passages when the stored trace still names them.
               </p>
             ) : null}
             <button

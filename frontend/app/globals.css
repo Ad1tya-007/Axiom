@@ -7034,6 +7034,72 @@ textarea.plan-input {
   }
 }
 
+.claim-sentence {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.claim-sentence:hover,
+.claim-sentence:focus-visible {
+  background: var(--signal-soft);
+  outline: none;
+}
+
+.claim-sentence.is-selected {
+  background: var(--signal-soft);
+  box-shadow: inset 0 -2px 0 var(--signal);
+}
+
+.claim-inspector-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.claim-inspector-sentence {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 16px;
+  line-height: 1.45;
+}
+
+.claim-inspector-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.claim-inspector-source,
+.critic-gap-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.critic-gap-btn {
+  padding: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
