@@ -9,7 +9,13 @@ function tone(value: string): "ok" | "warning" | "error" | "info" {
   return "info";
 }
 
-export function CriticVerdicts({ critic }: { critic: ReportCritic | null | undefined }) {
+export function CriticVerdicts({
+  critic,
+  onInspectGap,
+}: {
+  critic: ReportCritic | null | undefined;
+  onInspectGap?: (claim: string, evidenceId: string) => void;
+}) {
   if (!critic) return null;
   const counts = critic.verdictCounts;
   return (
@@ -42,11 +48,27 @@ export function CriticVerdicts({ critic }: { critic: ReportCritic | null | undef
         <ul className="critic-gaps">
           {critic.gaps.map((gap) => (
             <li key={gap.evidenceId}>
-              <span className={`trace-badge is-${tone(gap.semanticSupport)}`}>
-                {gap.semanticSupport}
-              </span>
-              <span>{gap.claim}</span>
-              {gap.sourceTitle ? <span className="meta">{gap.sourceTitle}</span> : null}
+              {onInspectGap ? (
+                <button
+                  type="button"
+                  className="critic-gap-btn"
+                  onClick={() => onInspectGap(gap.claim, gap.evidenceId)}
+                >
+                  <span className={`trace-badge is-${tone(gap.semanticSupport)}`}>
+                    {gap.semanticSupport}
+                  </span>
+                  <span>{gap.claim}</span>
+                  {gap.sourceTitle ? <span className="meta">{gap.sourceTitle}</span> : null}
+                </button>
+              ) : (
+                <>
+                  <span className={`trace-badge is-${tone(gap.semanticSupport)}`}>
+                    {gap.semanticSupport}
+                  </span>
+                  <span>{gap.claim}</span>
+                  {gap.sourceTitle ? <span className="meta">{gap.sourceTitle}</span> : null}
+                </>
+              )}
             </li>
           ))}
         </ul>

@@ -1,4 +1,5 @@
 import { RichText } from "@/features/report/CitationChip";
+import { splitInspectableSentences } from "@/lib/claim-inspector";
 import type { Report, ReportBlock } from "@/lib/types";
 
 export function ReportSection({
@@ -6,11 +7,15 @@ export function ReportSection({
   sources,
   onOpen,
   onFollowUp,
+  selectedSentence,
+  onInspect,
 }: {
   block: ReportBlock;
   sources: Report["sources"];
   onOpen: (id: string) => void;
   onFollowUp?: (kind: "conflict" | "limitation", body: string) => void;
+  selectedSentence?: string | null;
+  onInspect?: (sentence: string) => void;
 }) {
   if (block.type === "heading") {
     const id =
@@ -28,7 +33,13 @@ export function ReportSection({
   if (block.type === "paragraph") {
     return (
       <div className="rich">
-        <RichText text={block.text ?? ""} sources={sources} onOpen={onOpen} />
+        <InspectableText
+          text={block.text ?? ""}
+          sources={sources}
+          onOpen={onOpen}
+          selectedSentence={selectedSentence}
+          onInspect={onInspect}
+        />
       </div>
     );
   }
@@ -37,7 +48,13 @@ export function ReportSection({
       <ul>
         {(block.items ?? []).map((item, index) => (
           <li key={`${index}-${item}`}>
-            <RichText text={item ?? ""} sources={sources} onOpen={onOpen} />
+            <InspectableText
+              text={item ?? ""}
+              sources={sources}
+              onOpen={onOpen}
+              selectedSentence={selectedSentence}
+              onInspect={onInspect}
+            />
           </li>
         ))}
       </ul>
@@ -52,7 +69,13 @@ export function ReportSection({
       <aside className="callout" data-tone={block.tone ?? "findings"}>
         <h3>{block.title || "Note"}</h3>
         <div className="rich" style={{ margin: 0 }}>
-          <RichText text={body} sources={sources} onOpen={onOpen} />
+          <InspectableText
+            text={body}
+            sources={sources}
+            onOpen={onOpen}
+            selectedSentence={selectedSentence}
+            onInspect={onInspect}
+          />
         </div>
         {followKind && onFollowUp ? (
           <button
@@ -82,7 +105,13 @@ export function ReportSection({
             <tr key={`${rowIndex}-${row.join("|")}`}>
               {row.map((cell, cellIndex) => (
                 <td key={`${cellIndex}-${cell}`}>
-                  <RichText text={cell ?? ""} sources={sources} onOpen={onOpen} />
+                  <InspectableText
+                    text={cell ?? ""}
+                    sources={sources}
+                    onOpen={onOpen}
+                    selectedSentence={selectedSentence}
+                    onInspect={onInspect}
+                  />
                 </td>
               ))}
             </tr>
@@ -90,5 +119,46 @@ export function ReportSection({
         </tbody>
       </table>
     </figure>
+  );
+}
+
+export function InspectableText({
+  text,
+  sources,
+  onOpen,
+  selectedSentence,
+  onInspect,
+}: {
+  text: string;
+  sources: Report["sources"];
+  onOpen: (id: string) => void;
+  selectedSentence?: string | null;
+  onInspect?: (sentence: string) => void;
+}) {
+  if (!onInspect) {
+    return <RichText text={text} sources={sources} onOpen={onOpen} />;
+  }
+  const sentences = splitInspectableSentences(text);
+  if (sentences.length === 0) {
+    return <RichText text={text} sources={sources} onOpen={onOpen} />;
+  }
+  return (
+    <>
+      {sentences.map((sentence, index) => {
+        const selected = selectedSentence === sentence;
+        return (
+          <button
+            key={`${index}-${sentence}`}
+            type="button"
+            className={`claim-sentence${selected ? " is-selected" : ""}`}
+            aria-pressed={selected}
+            onClick={() => onInspect(sentence)}
+          >
+            <RichText text={sentence} sources={sources} onOpen={onOpen} />
+            {index < sentences.length - 1 ? " " : null}
+          </button>
+        );
+      })}
+    </>
   );
 }

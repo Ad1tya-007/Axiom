@@ -25,6 +25,7 @@ export function CitationChip({
         aria-label={`Source ${index}: ${source.title}`}
         onClick={(event) => {
           event.preventDefault();
+          event.stopPropagation();
           onOpen(source.id);
         }}>
         {index}
