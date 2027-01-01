@@ -16,8 +16,10 @@ import { ExecutionLogPanel } from "@/features/graph/ExecutionLogPanel";
 import { FailedRunPanel } from "@/features/graph/FailedRunPanel";
 import { NodeInspector } from "@/features/graph/NodeInspector";
 import { downloadCollectedEvidence, downloadRunTrace } from "@/lib/api";
+import { LiveInvestigationView } from "@/features/runs/LiveInvestigationView";
 import { RunLineage } from "@/features/runs/RunLineage";
 import { RunProgressRail } from "@/features/runs/RunProgressRail";
+import { isLiveInvestigation } from "@/lib/live-investigation";
 import { formatConfig, formatDuration, formatTimestamp } from "@/lib/formatters";
 import { rerunHref } from "@/lib/run-actions";
 import type { RunStatus } from "@/lib/types";
@@ -58,6 +60,8 @@ export function RunWorkspace({
   const events = workspace.getActivity(runId);
   const [picked, setPicked] = useState<{ runId: string; id: string | null } | null>(null);
   const [inspectOpen, setInspectOpen] = useState(false);
+  const [consoleOpen, setConsoleOpen] = useState(false);
+  const [pinnedTaskId, setPinnedTaskId] = useState<string | null>(null);
   const wide = useSyncExternalStore(
     subscribeWide,
     () => window.matchMedia("(min-width: 1024px)").matches,
@@ -310,6 +314,24 @@ export function RunWorkspace({
         onResume={() => void control("running")}
       />
 
+      {isLiveInvestigation(run) && !consoleOpen ? (
+        <LiveInvestigationView
+          run={run}
+          graph={graph}
+          pinnedTaskId={pinnedTaskId}
+          onPinTask={setPinnedTaskId}
+          onOpenConsole={() => setConsoleOpen(true)}
+        />
+      ) : null}
+
+      {isLiveInvestigation(run) && consoleOpen ? (
+        <div className="live-console-bar">
+          <button type="button" className="btn btn-sm" onClick={() => setConsoleOpen(false)}>
+            Back to live investigation
+          </button>
+        </div>
+      ) : null}
+
       {run.status === "failed" ? (
         <div className="run-approval">
           <FailedRunPanel
@@ -346,7 +368,7 @@ export function RunWorkspace({
         </div>
       ) : null}
 
-      {wide ? (
+      {isLiveInvestigation(run) && !consoleOpen ? null : wide ? (
         <div className="workspace workspace-wide">
           <Resizable style={{ flex: 1, minHeight: 0, width: "100%" }}>
             <ResizablePanel defaultSize={70} minSize={48}>
