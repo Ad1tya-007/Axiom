@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   alignReportSections,
+  claimRewriteScore,
   compareReports,
   compareSources,
   defaultCompareTarget,
@@ -147,6 +148,28 @@ test("extractReportSections merges a summary heading instead of duplicating it",
   assert.equal(aligned.filter((section) => section.id === "summary").length, 1);
   assert.equal(aligned[0].left.length > 0, true);
   assert.equal(aligned[0].right.length > 0, true);
+});
+
+test("rewritten claims are marked uncertain instead of brand new", () => {
+  const comparison = compareReports(
+    {
+      ...leftReport,
+      summary: "Replay restores committed pages after a crash.",
+      blocks: [],
+      limitations: [],
+    },
+    {
+      ...rightReport,
+      summary: "Replay restores committed pages after crash recovery.",
+      blocks: [],
+      limitations: [],
+    },
+  );
+  const rewritten = comparison.leftClaims.find((claim) => claim.text.includes("committed pages"));
+  assert.ok(rewritten);
+  assert.equal(rewritten.match, "rewritten");
+  assert.equal(rewritten.onlyOn, null);
+  assert.ok(claimRewriteScore(rewritten.text, rewritten.counterpart ?? "") >= 0.5);
 });
 
 test("defaultCompareTarget prefers a parent report, then a completed follow-up", () => {

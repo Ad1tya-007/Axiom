@@ -15,6 +15,7 @@ import { FollowUpComposer } from '@/features/report/FollowUpComposer';
 import { InspectableText, ReportSection } from '@/features/report/ReportSection';
 import { SharePopover } from '@/features/report/SharePopover';
 import { SourceDrawer } from '@/features/report/SourceDrawer';
+import { LineageExplorer } from '@/features/runs/LineageExplorer';
 import { RunLineage } from '@/features/runs/RunLineage';
 import {
   excludedIdsFromTrace,
@@ -190,6 +191,16 @@ export function ReportLayout({ runId }: { runId: string }) {
               followUps={report.followUps ?? run.followUps}
               followUpCount={run.followUpCount}
               followUpContext={report.followUpContext ?? run.followUpContext}
+            />
+            <LineageExplorer
+              runId={run.id}
+              question={run.question}
+              hasReport={run.hasReport}
+              parentRun={report.parentRun ?? run.parentRun}
+              parentRunId={report.parentRunId ?? run.parentRunId}
+              followUps={report.followUps ?? run.followUps}
+              followUpContext={report.followUpContext ?? run.followUpContext}
+              approvalNote={report.approvalAudit?.note}
             />
             <div className="report-actions print-hide">
               <button

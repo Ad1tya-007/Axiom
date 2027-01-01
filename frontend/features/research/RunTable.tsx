@@ -139,6 +139,15 @@ function RunCard({
         <a href={`/runs/${run.id}`} className="question-link">
           {run.question}
         </a>
+        {run.parentRunId ? (
+          <p className="meta run-row-lineage">
+            Follow-up of {run.parentRun?.question || "a parent investigation"}
+          </p>
+        ) : run.followUpCount ? (
+          <p className="meta run-row-lineage">
+            {run.followUpCount} follow-up{run.followUpCount === 1 ? "" : "s"} in this family
+          </p>
+        ) : null}
         <DropdownMenu
           label={`Actions for ${run.question}`}
           items={[

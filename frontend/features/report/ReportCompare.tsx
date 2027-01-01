@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Waypoints } from "lucide-react";
@@ -9,6 +9,7 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { LoadingSkeleton } from "@/components/ui/LoadingSkeleton";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { LineageExplorer } from "@/features/runs/LineageExplorer";
 import { compareHref } from "@/lib/run-actions";
 import {
   compareReports,
@@ -63,6 +64,7 @@ export function ReportCompare({ runId }: { runId: string }) {
     if (!leftReport || !rightReport) return null;
     return compareReports(leftReport, rightReport);
   }, [leftReport, rightReport]);
+  const [sourceFilter, setSourceFilter] = useState<"all" | "shared" | "unique">("all");
 
   if (!run) {
     if (!isMissing(runId)) {
@@ -201,6 +203,17 @@ export function ReportCompare({ runId }: { runId: string }) {
         }
       />
 
+      <LineageExplorer
+        runId={run.id}
+        question={run.question}
+        hasReport={run.hasReport}
+        parentRun={run.parentRun}
+        parentRunId={run.parentRunId}
+        followUps={run.followUps}
+        followUpContext={run.followUpContext}
+        approvalNote={leftReport.approvalAudit?.note}
+      />
+
       <div className="compare-columns">
         <CompareColumn run={run} report={leftReport} sideLabel="This run" />
         <CompareColumn run={other} report={rightReport} sideLabel="Compared run" />
@@ -257,16 +270,28 @@ export function ReportCompare({ runId }: { runId: string }) {
 
       <section className="compare-sources" aria-labelledby="compare-sources-heading">
         <h2 id="compare-sources-heading">Sources</h2>
+        <div className="run-actions" role="group" aria-label="Source overlap filter">
+          {(["all", "shared", "unique"] as const).map((value) => (
+            <button
+              key={value}
+              type="button"
+              className={`btn btn-sm${sourceFilter === value ? " btn-primary" : ""}`}
+              onClick={() => setSourceFilter(value)}
+            >
+              {value === "all" ? "All sources" : value === "shared" ? "Kept on both sides" : "Only one side"}
+            </button>
+          ))}
+        </div>
         <div className="compare-columns">
           <SourceList
             title="This run"
-            shared={comparison?.sourceOverlap.shared ?? []}
-            unique={comparison?.sourceOverlap.leftOnly ?? []}
+            shared={sourceFilter === "unique" ? [] : comparison?.sourceOverlap.shared ?? []}
+            unique={sourceFilter === "shared" ? [] : comparison?.sourceOverlap.leftOnly ?? []}
           />
           <SourceList
             title="Compared run"
-            shared={comparison?.sourceOverlap.shared ?? []}
-            unique={comparison?.sourceOverlap.rightOnly ?? []}
+            shared={sourceFilter === "unique" ? [] : comparison?.sourceOverlap.shared ?? []}
+            unique={sourceFilter === "shared" ? [] : comparison?.sourceOverlap.rightOnly ?? []}
           />
         </div>
       </section>
@@ -274,14 +299,22 @@ export function ReportCompare({ runId }: { runId: string }) {
       <section className="compare-sections" aria-labelledby="compare-sections-heading">
         <h2 id="compare-sections-heading">Aligned sections</h2>
         <p className="meta">
-          Claims that appear on only one side are highlighted. Shared claims stay unmarked.
+          Shared claims stay unmarked. A rewritten sentence is labeled as a possible rewrite with an uncertain match, not as a brand-new claim.
         </p>
         {(comparison?.sections ?? []).map((section, index) => (
           <article key={`${section.id}-${index}`} className="compare-section panel">
             <h3>{section.label}</h3>
             <div className="compare-columns">
-              <ClaimList claims={section.left} empty="No matching text on this side." />
-              <ClaimList claims={section.right} empty="No matching text on this side." />
+              <ClaimList
+                claims={section.left}
+                empty="No matching text on this side."
+                runId={run.id}
+              />
+              <ClaimList
+                claims={section.right}
+                empty="No matching text on this side."
+                runId={other.id}
+              />
             </div>
           </article>
         ))}
@@ -382,14 +415,29 @@ function SourceList({
   );
 }
 
-function ClaimList({ claims, empty }: { claims: ComparedClaim[]; empty: string }) {
+function ClaimList({
+  claims,
+  empty,
+  runId,
+}: {
+  claims: ComparedClaim[];
+  empty: string;
+  runId: string;
+}) {
   if (claims.length === 0) return <p className="meta">{empty}</p>;
   return (
     <ul className="compare-claim-list">
       {claims.map((claim, index) => (
-        <li key={`${index}-${claim.text}`} className={claim.onlyOn ? "is-unique" : undefined}>
-          {claim.onlyOn ? <span className="compare-unique-pill">Only this side</span> : null}
-          <span>{claim.text}</span>
+        <li
+          key={`${index}-${claim.text}`}
+          className={claim.match === "unique" ? "is-unique" : claim.match === "rewritten" ? "is-rewritten" : undefined}
+        >
+          {claim.match === "unique" ? <span className="compare-unique-pill">Only this side</span> : null}
+          {claim.match === "rewritten" ? (
+            <span className="compare-unique-pill">Possible rewrite · match uncertain</span>
+          ) : null}
+          <Link href={`/runs/${runId}/report?claim=${encodeURIComponent(claim.text)}`}>{claim.text}</Link>
+          {claim.counterpart ? <span className="meta">Closest other sentence: {claim.counterpart}</span> : null}
         </li>
       ))}
     </ul>
