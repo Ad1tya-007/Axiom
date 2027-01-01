@@ -16,6 +16,7 @@ import { ExecutionLogPanel } from "@/features/graph/ExecutionLogPanel";
 import { FailedRunPanel } from "@/features/graph/FailedRunPanel";
 import { NodeInspector } from "@/features/graph/NodeInspector";
 import { downloadCollectedEvidence, downloadRunTrace } from "@/lib/api";
+import { LineageExplorer } from "@/features/runs/LineageExplorer";
 import { LiveInvestigationView } from "@/features/runs/LiveInvestigationView";
 import { RunLineage } from "@/features/runs/RunLineage";
 import { RunProgressRail } from "@/features/runs/RunProgressRail";
@@ -226,6 +227,15 @@ export function RunWorkspace({
               parentRunId={run.parentRunId}
               followUps={run.followUps}
               followUpCount={run.followUpCount}
+              followUpContext={run.followUpContext}
+            />
+            <LineageExplorer
+              runId={run.id}
+              question={run.question}
+              hasReport={run.hasReport}
+              parentRun={run.parentRun}
+              parentRunId={run.parentRunId}
+              followUps={run.followUps}
               followUpContext={run.followUpContext}
             />
           </div>

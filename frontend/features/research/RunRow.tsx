@@ -35,10 +35,12 @@ export function RunRow({
             {run.question}
           </HoverCardTrigger>
           {run.parentRunId ? (
-            <p className="meta run-row-lineage">Follow-up investigation</p>
+            <p className="meta run-row-lineage">
+              Follow-up of {run.parentRun?.question || "a parent investigation"}
+            </p>
           ) : run.followUpCount ? (
             <p className="meta run-row-lineage">
-              {run.followUpCount} follow-up{run.followUpCount === 1 ? "" : "s"}
+              {run.followUpCount} follow-up{run.followUpCount === 1 ? "" : "s"} in this family
             </p>
           ) : null}
           <HoverCardContent>

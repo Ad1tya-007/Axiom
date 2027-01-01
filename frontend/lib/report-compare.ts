@@ -14,9 +14,13 @@ export type ComparedSource = {
   onlyOn: CompareSide | null;
 };
 
+export type ClaimMatchKind = "shared" | "rewritten" | "unique";
+
 export type ComparedClaim = {
   text: string;
   onlyOn: CompareSide | null;
+  match: ClaimMatchKind;
+  counterpart?: string;
 };
 
 export type AlignedSection = {
@@ -196,11 +200,64 @@ function claimSet(claims: string[]): Set<string> {
   return new Set(claims.map(normalizeClaim).filter(Boolean));
 }
 
-function markClaims(claims: string[], other: Set<string>): ComparedClaim[] {
-  return claims.map((text) => ({
-    text,
-    onlyOn: other.has(normalizeClaim(text)) ? null : "left",
-  }));
+const CLAIM_STOPWORDS = new Set([
+  "the",
+  "and",
+  "for",
+  "that",
+  "this",
+  "with",
+  "from",
+  "into",
+  "than",
+  "then",
+]);
+
+function claimTokens(text: string): string[] {
+  return normalizeClaim(text)
+    .split(" ")
+    .filter((token) => token.length > 2 && !CLAIM_STOPWORDS.has(token));
+}
+
+export function claimRewriteScore(left: string, right: string): number {
+  const leftTokens = claimTokens(left);
+  const rightTokens = new Set(claimTokens(right));
+  if (leftTokens.length === 0 || rightTokens.size === 0) return 0;
+  let hits = 0;
+  for (const token of leftTokens) {
+    if (rightTokens.has(token)) hits += 1;
+  }
+  return hits / Math.max(leftTokens.length, rightTokens.size);
+}
+
+function bestRewrite(text: string, others: string[]): { text: string; score: number } | null {
+  let best: { text: string; score: number } | null = null;
+  for (const candidate of others) {
+    if (normalizeClaim(candidate) === normalizeClaim(text)) continue;
+    const score = claimRewriteScore(text, candidate);
+    if (score < 0.5) continue;
+    if (!best || score > best.score) best = { text: candidate, score };
+  }
+  return best;
+}
+
+function markClaims(claims: string[], otherClaims: string[], side: CompareSide): ComparedClaim[] {
+  const otherExact = claimSet(otherClaims);
+  return claims.map((text) => {
+    if (otherExact.has(normalizeClaim(text))) {
+      return { text, onlyOn: null, match: "shared" as const };
+    }
+    const rewrite = bestRewrite(text, otherClaims);
+    if (rewrite) {
+      return {
+        text,
+        onlyOn: null,
+        match: "rewritten" as const,
+        counterpart: rewrite.text,
+      };
+    }
+    return { text, onlyOn: side, match: "unique" as const };
+  });
 }
 
 export function compareSources(left: Source[], right: Source[]): SourceOverlap {
@@ -257,19 +314,11 @@ export function alignReportSections(left: Report, right: Report): AlignedSection
     const match =
       rightLookup.get(section.id) ?? rightLookup.get(section.label.trim().toLowerCase()) ?? null;
     if (match) usedRight.add(match);
-    const leftKeys = claimSet(section.claims);
-    const rightKeys = claimSet(match?.claims ?? []);
     aligned.push({
       id: section.id,
       label: section.label,
-      left: markClaims(section.claims, rightKeys).map((claim) => ({
-        ...claim,
-        onlyOn: claim.onlyOn ? "left" : null,
-      })),
-      right: markClaims(match?.claims ?? [], leftKeys).map((claim) => ({
-        ...claim,
-        onlyOn: claim.onlyOn ? "right" : null,
-      })),
+      left: markClaims(section.claims, match?.claims ?? [], "left"),
+      right: markClaims(match?.claims ?? [], section.claims, "right"),
     });
   }
 
@@ -279,7 +328,11 @@ export function alignReportSections(left: Report, right: Report): AlignedSection
       id: section.id,
       label: section.label,
       left: [],
-      right: section.claims.map((text) => ({ text, onlyOn: "right" as const })),
+      right: section.claims.map((text) => ({
+        text,
+        onlyOn: "right" as const,
+        match: "unique" as const,
+      })),
     });
   }
 
@@ -289,19 +342,11 @@ export function alignReportSections(left: Report, right: Report): AlignedSection
 export function compareReports(left: Report, right: Report): ReportComparison {
   const leftClaimsRaw = extractReportSections(left).flatMap((section) => section.claims);
   const rightClaimsRaw = extractReportSections(right).flatMap((section) => section.claims);
-  const leftKeys = claimSet(leftClaimsRaw);
-  const rightKeys = claimSet(rightClaimsRaw);
   return {
     sourceOverlap: compareSources(left.sources ?? [], right.sources ?? []),
     sections: alignReportSections(left, right),
-    leftClaims: markClaims(leftClaimsRaw, rightKeys).map((claim) => ({
-      ...claim,
-      onlyOn: claim.onlyOn ? "left" : null,
-    })),
-    rightClaims: markClaims(rightClaimsRaw, leftKeys).map((claim) => ({
-      ...claim,
-      onlyOn: claim.onlyOn ? "right" : null,
-    })),
+    leftClaims: markClaims(leftClaimsRaw, rightClaimsRaw, "left"),
+    rightClaims: markClaims(rightClaimsRaw, leftClaimsRaw, "right"),
   };
 }
 

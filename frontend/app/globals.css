@@ -7256,6 +7256,37 @@ textarea.plan-input {
   }
 }
 
+.lineage-explorer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.lineage-explorer-family {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lineage-explorer-family li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.lineage-explorer-family li.is-current {
+  font-weight: 560;
+}
+
+.compare-claim-list .is-rewritten {
+  border-color: var(--status-warning);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
