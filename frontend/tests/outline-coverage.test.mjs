@@ -118,6 +118,47 @@ test("outline items with no tight passage stay unlinked", () => {
   assert.equal(coverage[0].state, "unlinked");
 });
 
+test("canonical findings lose support after every holding passage is excluded", () => {
+  const outline = [
+    { id: "findings", label: "Findings" },
+    { id: "evidence", label: "Evidence" },
+    { id: "summary", label: "Executive summary" },
+    { id: "limits", label: "Limitations" },
+    { id: "sources", label: "Sources" },
+  ];
+  const before = deriveOutlineCoverage({
+    outline,
+    collected,
+    excludedSourceIds: new Set(),
+    excludedEvidenceIds: new Set(),
+  });
+  assert.equal(before.find((item) => item.id === "findings")?.state, "supported");
+  assert.equal(before.find((item) => item.id === "evidence")?.state, "supported");
+  assert.equal(before.find((item) => item.id === "summary")?.state, "uncertain");
+  assert.equal(before.find((item) => item.id === "limits")?.state, "unlinked");
+  assert.equal(before.find((item) => item.id === "sources")?.state, "supported");
+
+  const afterPassages = deriveOutlineCoverage({
+    outline,
+    collected,
+    excludedSourceIds: new Set(),
+    excludedEvidenceIds: new Set(["ev-wal", "ev-other", "ev-gap"]),
+  });
+  assert.equal(afterPassages.find((item) => item.id === "findings")?.state, "unsupported");
+  assert.equal(afterPassages.find((item) => item.id === "evidence")?.state, "unsupported");
+  assert.equal(afterPassages.find((item) => item.id === "summary")?.state, "unsupported");
+  assert.equal(afterPassages.find((item) => item.id === "sources")?.state, "supported");
+
+  const afterSource = deriveOutlineCoverage({
+    outline,
+    collected,
+    excludedSourceIds: new Set(["src-1"]),
+    excludedEvidenceIds: new Set(),
+  });
+  assert.equal(afterSource.find((item) => item.id === "sources")?.state, "unsupported");
+  assert.match(afterSource.find((item) => item.id === "sources")?.note ?? "", /excluded/);
+});
+
 test("review queue lists flagged snippet and contradicting passages", () => {
   const queue = reviewQueue(collected, new Set(), new Set());
   assert.deepEqual(

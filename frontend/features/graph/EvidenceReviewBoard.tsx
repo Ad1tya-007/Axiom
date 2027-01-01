@@ -98,7 +98,9 @@ export function EvidenceReviewBoard({
           </p>
         </div>
         {visiblePassages.length === 0 ? (
-          <p className="meta">No tightly linked passages are stored for this outline item.</p>
+          <p className="meta">
+            {selectedCoverage?.note ?? "No tightly linked passages are stored for this outline item."}
+          </p>
         ) : (
           visiblePassages.map((item) => (
             <PassageCard
