@@ -479,6 +479,9 @@ export function ReportLayout({ runId }: { runId: string }) {
                 . Inspected claims mark those passages when the stored trace still names them.
               </p>
             ) : null}
+            <Link className="btn btn-sm print-hide" href={`/runs/${run.id}`}>
+              Open recovery timeline
+            </Link>
             <button
               type="button"
               className="btn btn-sm provenance-download-btn print-hide"

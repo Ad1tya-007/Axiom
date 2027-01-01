@@ -7287,6 +7287,50 @@ textarea.plan-input {
   border-color: var(--status-warning);
 }
 
+.recovery-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px var(--page-inset-x);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-1);
+}
+
+.recovery-timeline-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.recovery-event-list {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 0 0 4px;
+  overflow-x: auto;
+  list-style: none;
+}
+
+.recovery-event-btn {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 160px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.recovery-event-btn.is-selected {
+  border-color: var(--signal);
+  background: var(--signal-soft);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

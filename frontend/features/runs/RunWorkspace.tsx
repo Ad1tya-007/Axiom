@@ -18,6 +18,8 @@ import { NodeInspector } from "@/features/graph/NodeInspector";
 import { downloadCollectedEvidence, downloadRunTrace } from "@/lib/api";
 import { LineageExplorer } from "@/features/runs/LineageExplorer";
 import { LiveInvestigationView } from "@/features/runs/LiveInvestigationView";
+import { RecoveryTimeline } from "@/features/runs/RecoveryTimeline";
+import { deriveRecoveryPlayback } from "@/lib/recovery-timeline";
 import { RunLineage } from "@/features/runs/RunLineage";
 import { RunProgressRail } from "@/features/runs/RunProgressRail";
 import { isLiveInvestigation } from "@/lib/live-investigation";
@@ -63,6 +65,7 @@ export function RunWorkspace({
   const [inspectOpen, setInspectOpen] = useState(false);
   const [consoleOpen, setConsoleOpen] = useState(false);
   const [pinnedTaskId, setPinnedTaskId] = useState<string | null>(null);
+  const [timelineIndex, setTimelineIndex] = useState<number | null>(null);
   const wide = useSyncExternalStore(
     subscribeWide,
     () => window.matchMedia("(min-width: 1024px)").matches,
@@ -160,7 +163,14 @@ export function RunWorkspace({
     !canCancel ? { value: "cancel", label: "Cancel", disabled: true } : null,
   ].filter((item): item is { value: string; label: string; disabled: true } => item !== null);
 
-  const graphPane = <GraphCanvas graph={graph} selectedId={selectedId} onSelect={select} />;
+  const playback = deriveRecoveryPlayback({
+    run,
+    graph,
+    trace,
+    index: timelineIndex,
+  });
+  const playbackGraph = playback.graph ?? graph;
+  const graphPane = <GraphCanvas graph={playbackGraph} selectedId={selectedId} onSelect={select} />;
   const activity = (
     <ExecutionLogPanel
       events={events}
@@ -341,6 +351,17 @@ export function RunWorkspace({
           </button>
         </div>
       ) : null}
+
+      <RecoveryTimeline
+        run={run}
+        graph={graph}
+        trace={trace}
+        index={timelineIndex}
+        onIndexChange={(next) => {
+          setTimelineIndex(next);
+          if (next != null) setConsoleOpen(true);
+        }}
+      />
 
       {run.status === "failed" ? (
         <div className="run-approval">
