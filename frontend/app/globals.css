@@ -7245,6 +7245,17 @@ textarea.plan-input {
   }
 }
 
+@media (max-width: 1023px) {
+  .run-screen:has(.live-investigation) {
+    overflow: auto;
+  }
+
+  .live-investigation {
+    flex: none;
+    overflow: visible;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
