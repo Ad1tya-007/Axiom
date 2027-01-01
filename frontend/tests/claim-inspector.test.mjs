@@ -98,6 +98,15 @@ test("citation tokens stay attached to inspectable sentences", () => {
   assert.deepEqual(citationIdsInText(sentences[0]), ["alce"]);
 });
 
+test("citation tokens after a sentence stay attached to that sentence", () => {
+  const sentences = splitInspectableSentences(
+    "The stored sources support the findings. {{106a6d57-3573-4970-9eb4-17ef8fbd522d}} A later sentence follows.",
+  );
+  assert.equal(sentences.length, 2);
+  assert.deepEqual(citationIdsInText(sentences[0]), ["106a6d57-3573-4970-9eb4-17ef8fbd522d"]);
+  assert.equal(sentences[1], "A later sentence follows.");
+});
+
 test("a cited source does not attach an unrelated passage to the sentence", () => {
   const sentences = extractReportSentences(report);
   const sentence = sentences.find((item) => item.text.includes("citation precision"));

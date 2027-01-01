@@ -110,10 +110,21 @@ export function citationIdsInText(text: string): string[] {
 export function splitInspectableSentences(text: string): string[] {
   const cleaned = (text ?? "").replace(/\s+/g, " ").trim();
   if (!cleaned) return [];
-  return cleaned
+  const parts = cleaned
     .split(/(?<=[.!?])\s+(?=[A-Z0-9“"'{])/)
     .map((part) => part.trim())
     .filter((part) => part.length > 0);
+  const sentences: string[] = [];
+  for (const part of parts) {
+    const leading = part.match(/^((?:\{\{[^{}]+\}\}\s*)+)(.*)$/);
+    if (sentences.length > 0 && leading) {
+      sentences[sentences.length - 1] = `${sentences[sentences.length - 1]} ${leading[1].trim()}`;
+      if (leading[2].trim()) sentences.push(leading[2].trim());
+      continue;
+    }
+    sentences.push(part);
+  }
+  return sentences;
 }
 
 function headingId(block: Extract<ReportBlock, { type: "heading" }>): string {
