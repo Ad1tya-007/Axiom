@@ -322,6 +322,9 @@ function EvidenceReviewRail({
         ) : (
           <p className="meta">No outline was stored for this gate.</p>
         )}
+        <p className="meta">
+          The review board marks outline coverage from remaining passages. An item stays unknown when no passage claim is linked tightly enough.
+        </p>
         {unresolved.length > 0 ? (
           <ul className="dossier-list">
             {unresolved.map((item) => (

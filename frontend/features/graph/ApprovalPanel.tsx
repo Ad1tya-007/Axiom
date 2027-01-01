@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { Button } from "@ui-sdk/react/button";
 import { Textarea } from "@ui-sdk/react/textarea";
 import { CollectedEvidence } from "@/features/graph/CollectedEvidence";
+import { EvidenceReviewBoard } from "@/features/graph/EvidenceReviewBoard";
 import {
   MAX_REVISION_TARGETS,
   collectTriageCounts,
@@ -319,7 +320,22 @@ export function ApprovalPanel({
         </div>
       ) : null}
 
-      {collected ? (
+      {collected && layout === "workspace" ? (
+        <EvidenceReviewBoard
+          collected={collected}
+          outline={outline}
+          editable={isEditable}
+          excludedSourceIds={excludedSourceIds}
+          excludedEvidenceIds={selection.effectiveExcludedEvidenceIds}
+          cascadedEvidenceIds={selection.cascadedEvidenceIds}
+          onToggleSource={(sourceId) =>
+            setExcludedSourceIds((current) => toggleIdInSet(current, sourceId))
+          }
+          onToggleEvidence={(evidenceId) =>
+            setExcludedEvidenceIds((current) => toggleIdInSet(current, evidenceId))
+          }
+        />
+      ) : collected ? (
         <CollectedEvidence
           collected={collected}
           outline={outline}
